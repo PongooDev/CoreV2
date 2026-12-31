@@ -1990,6 +1990,18 @@
     <ClInclude Include="..\FortniteGame\Plugins\PlayspaceSystem\Source\PlayspaceSystem\Public\PlayspaceLibrary.h">
       <Filter>FortniteGame\Plugins\PlayspaceSystem\Source\PlayspaceSystem\Public</Filter>
     </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\Crafting\Source\CraftingRuntime\Public\CraftingLibrary.h">
+      <Filter>FortniteGame\Plugins\GameFeatures\Crafting\Source\CraftingRuntime\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\Crafting\Source\CraftingRuntime\Public\CraftingObjectComponent.h">
+      <Filter>FortniteGame\Plugins\GameFeatures\Crafting\Source\CraftingRuntime\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\Crafting\Source\CraftingRuntime\Public\FortControllerComponent_CraftingNetworkEvents.h">
+      <Filter>FortniteGame\Plugins\GameFeatures\Crafting\Source\CraftingRuntime\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\Crafting\Source\CraftingRuntime\Public\FortGameStateComponent_Crafting.h">
+      <Filter>FortniteGame\Plugins\GameFeatures\Crafting\Source\CraftingRuntime\Public</Filter>
+    </ClInclude>
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\EventMode\Source\EventModeRuntime\Public\FortGameFrameworkComponent_EventMode.h">
       <Filter>FortniteGame\Plugins\GameFeatures\EventMode\Source\EventModeRuntime\Public</Filter>
     </ClInclude>
@@ -3617,6 +3629,18 @@
     <ClCompile Include="..\FortniteGame\Plugins\PlayspaceSystem\Source\PlayspaceSystem\Private\PlayspaceLibrary.cpp">
       <Filter>FortniteGame\Plugins\PlayspaceSystem\Source\PlayspaceSystem\Private</Filter>
     </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\Crafting\Source\CraftingRuntime\Private\CraftingLibrary.cpp">
+      <Filter>FortniteGame\Plugins\GameFeatures\Crafting\Source\CraftingRuntime\Private</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\Crafting\Source\CraftingRuntime\Private\CraftingObjectComponent.cpp">
+      <Filter>FortniteGame\Plugins\GameFeatures\Crafting\Source\CraftingRuntime\Private</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\Crafting\Source\CraftingRuntime\Private\FortControllerComponent_CraftingNetworkEvents.cpp">
+      <Filter>FortniteGame\Plugins\GameFeatures\Crafting\Source\CraftingRuntime\Private</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\Crafting\Source\CraftingRuntime\Private\FortGameStateComponent_Crafting.cpp">
+      <Filter>FortniteGame\Plugins\GameFeatures\Crafting\Source\CraftingRuntime\Private</Filter>
+    </ClCompile>
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\EventMode\Source\EventModeRuntime\Private\FortGameFrameworkComponent_EventMode.cpp">
       <Filter>FortniteGame\Plugins\GameFeatures\EventMode\Source\EventModeRuntime\Private</Filter>
     </ClCompile>
@@ -4429,6 +4453,9 @@
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Conversation\FortConversationTaskNode_Service.cpp">
       <Filter>FortniteGame\Source\FortniteGame\Private\Conversation</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Items\AthenaSeasonItemDefinition.cpp">
+      <Filter>FortniteGame\Source\FortniteGame\Private\Items</Filter>
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Player\FortPlayerController.cpp">
       <Filter>FortniteGame\Source\FortniteGame\Private\Player</Filter>

@@ -468,6 +468,10 @@
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\PapayaPlayerSpawningComponent.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\CorePapayaMeshRoot.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\CoreSnowMeshRoot.h" />
+    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\Crafting\Source\CraftingRuntime\Public\CraftingLibrary.h" />
+    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\Crafting\Source\CraftingRuntime\Public\CraftingObjectComponent.h" />
+    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\Crafting\Source\CraftingRuntime\Public\FortControllerComponent_CraftingNetworkEvents.h" />
+    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\Crafting\Source\CraftingRuntime\Public\FortGameStateComponent_Crafting.h" />
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\EventMode\Source\EventModeRuntime\Public\FortGameFrameworkComponent_EventMode.h" />
     <ClInclude Include="..\FortniteGame\Plugins\PlayspaceSystem\Source\PlayspaceSystem\Public\Playspace.h" />
     <ClInclude Include="..\FortniteGame\Plugins\PlayspaceSystem\Source\PlayspaceSystem\Public\PlayspaceComponent_PlayerSpawning.h" />
@@ -960,6 +964,10 @@
     <ClCompile Include="..\FortniteGame\Plugins\Online\OnlineSubsystemMcp\Source\Private\OnlineSubsystemMcp.cpp" />
     <ClCompile Include="..\FortniteGame\Plugins\OnlineGameplayFramework\Source\McpProfileSys\Private\McpProfileGroup.cpp" />
     <ClCompile Include="..\FortniteGame\Plugins\OnlineGameplayFramework\Source\SidecarSys\Private\SidecarSys.cpp" />
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\Crafting\Source\CraftingRuntime\Private\CraftingLibrary.cpp" />
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\Crafting\Source\CraftingRuntime\Private\CraftingObjectComponent.cpp" />
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\Crafting\Source\CraftingRuntime\Private\FortControllerComponent_CraftingNetworkEvents.cpp" />
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\Crafting\Source\CraftingRuntime\Private\FortGameStateComponent_Crafting.cpp" />
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\EventMode\Source\EventModeRuntime\Private\FortGameFrameworkComponent_EventMode.cpp" />
     <ClCompile Include="..\FortniteGame\Plugins\PlayspaceSystem\Source\PlayspaceSystem\Private\PlayspaceComponent_PlayerSpawning.cpp" />
     <ClCompile Include="..\FortniteGame\Plugins\PlayspaceSystem\Source\PlayspaceSystem\Private\PlayspaceControllerComponent_PlayerSpawning.cpp" />
@@ -1288,6 +1296,7 @@
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\FortAffiliationFunctionLibrary.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Pawns\FortPawnComponent_Convert.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Conversation\FortConversationTaskNode_Service.cpp" />
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Items\AthenaSeasonItemDefinition.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Player\FortPlayerController.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Player\FortPlayerControllerBuilding.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Player\FortPlayerControllerDeployableBase.cpp" />

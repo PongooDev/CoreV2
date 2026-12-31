@@ -121,6 +121,9 @@ public:
     static void HookVTables();
     static void HookNatives();
     static void LogWorldContainers(UWorld* World);
+    // Core's: the world's chests whose class has a loot group of its own (16.00's bunker chests, Loot_AthenaTreasure_Prepper):
+    // how many stand and have loot.
+    static void LogChestsWithOwnLoot(UWorld* World);
     // The container's loot group has rows in the loot tables as they are now, and every one weighs 0. False without a
     // group or a row.
     bool IsLootTierGroupZeroed();

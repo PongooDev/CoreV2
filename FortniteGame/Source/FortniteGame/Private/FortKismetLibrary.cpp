@@ -5,6 +5,7 @@
 #include "Athena/FortSafeZoneIndicatorFuture.h"
 #include "AI/FortAIDirector.h"
 #include "Athena/FortGameModeAthena.h"
+#include "Athena/Mutators/FortAthenaMutator.h"
 #include "AI/FortAIGoalManager.h"
 #include "Abilities/FortAbilitySet.h"
 #include "Abilities/FortGameplayAbility.h"
@@ -1401,6 +1402,39 @@ DEFINE_FUNCTION(UFortKismetLibrary::execK2_RemoveItemFromAllPlayers)
     P_NATIVE_END;
 }
 
+// The parameters of 5.0 on, with the WorldContextObject.
+DEFINE_FUNCTION(UFortKismetLibrary::execPickLootDrops)
+{
+    P_GET_OBJECT(UObject, Z_Param_WorldContextObject);
+    TStructArray<FFortItemEntry> OutLootToDropTemp{};
+    TStructArray<FFortItemEntry>& Z_Param_Out_OutLootToDrop = P_STACK.StepCompiledInRef<UArrayProperty, TStructArray<FFortItemEntry>>(&OutLootToDropTemp);
+    P_GET_PROPERTY(UNameProperty, Z_Param_TierGroupName);
+    P_GET_PROPERTY(UIntProperty, Z_Param_WorldLevel);
+    P_GET_PROPERTY(UIntProperty, Z_Param_ForcedLootTier);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    *static_cast<bool*>(RESULT_PARAM) = PickLootDrops(Z_Param_WorldContextObject, Z_Param_Out_OutLootToDrop, Z_Param_TierGroupName, Z_Param_WorldLevel, Z_Param_ForcedLootTier);
+    P_NATIVE_END;
+    OutLootToDropTemp.Empty();
+}
+
+DEFINE_FUNCTION(UFortKismetLibrary::execPickLootDropsWithNamedWeights)
+{
+    P_GET_OBJECT(UObject, Z_Param_WorldContextObject);
+    TStructArray<FFortItemEntry> OutLootToDropTemp{};
+    TStructArray<FFortItemEntry>& Z_Param_Out_OutLootToDrop = P_STACK.StepCompiledInRef<UArrayProperty, TStructArray<FFortItemEntry>>(&OutLootToDropTemp);
+    P_GET_PROPERTY(UNameProperty, Z_Param_TierGroupName);
+    P_GET_PROPERTY(UIntProperty, Z_Param_WorldLevel);
+    TMap<FName, float> NamedWeightsMapTemp;
+    TMap<FName, float>& Z_Param_Out_NamedWeightsMap = P_STACK.StepCompiledInRef<UProperty, TMap<FName, float>>(&NamedWeightsMapTemp);
+    P_GET_PROPERTY(UIntProperty, Z_Param_ForcedLootTier);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    *static_cast<bool*>(RESULT_PARAM) = PickLootDropsWithNamedWeights(Z_Param_WorldContextObject, Z_Param_Out_OutLootToDrop, Z_Param_TierGroupName, Z_Param_WorldLevel, Z_Param_Out_NamedWeightsMap, Z_Param_ForcedLootTier);
+    P_NATIVE_END;
+    OutLootToDropTemp.Empty();
+}
+
 DEFINE_FUNCTION(UFortKismetLibrary::execK2_SpawnPickupInWorld)
 {
     // 1.8 added bToss (its exec, 0xB16580, reads seven parameters); 1.1 to 1.7.2 have six. Reading six left a 1.8 call's
@@ -1594,6 +1628,18 @@ DEFINE_FUNCTION(UFortKismetLibrary::execUpgradeAllWeaponsVerticalToRarity)
     P_NATIVE_END;
 }
 
+DEFINE_FUNCTION(UFortKismetLibrary::execK2_RemoveItemsFromPlayerByIntStateValue)
+{
+    P_GET_OBJECT(AFortPlayerController, Z_Param_PlayerController);
+    P_GET_PROPERTY(UByteProperty, Z_Param_StateType);
+    P_GET_PROPERTY(UIntProperty, Z_Param_StateValue);
+    P_GET_UBOOL(Z_Param_bForceRemoval);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    *static_cast<int32_t*>(RESULT_PARAM) = K2_RemoveItemsFromPlayerByIntStateValue(Z_Param_PlayerController, Z_Param_StateType, Z_Param_StateValue, Z_Param_bForceRemoval);
+    P_NATIVE_END;
+}
+
 DEFINE_FUNCTION(UFortKismetLibrary::execSetExtendedSafeZoneInfo)
 {
     // 14.40's exec (0x3100D50, shared with other functions of an object and a bool).
@@ -1666,6 +1712,7 @@ void UFortKismetLibrary::HookNatives()
     // r8 = TierGroupName, r9d = WorldLevel and ForcedLootTier on the stack). Redirected to the four-parameter function,
     // every parameter was the one before it: the tier group was OutLootToDrop's address, no tier matched, and every
     // supply drop and Supply Llama opened onto nothing ("Failed to spawn tier 0 loot from Loot Crate.").
+    bool bPickLootDropsRestored = false;
     if (uint8_t* PickLootDropsCall = Finder::ImplementationCall(StaticFunction_PickLootDrops()); PickLootDropsCall && Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(PickLootDropsCall), 1, 5)))
     {
         const bool bHasWorldContext = StaticFunction_PickLootDrops()->FindPropertyByName(FName(L"WorldContextObject", FNAME_Find)) != nullptr;
@@ -1673,7 +1720,17 @@ void UFortKismetLibrary::HookNatives()
         using FPickLootDropsWithWorldContext = bool (*)(UObject*, TStructArray<FFortItemEntry>&, FName, int32_t, int32_t);
         void* const Target = bHasWorldContext ? reinterpret_cast<void*>(static_cast<FPickLootDropsWithWorldContext>(&PickLootDrops)) : reinterpret_cast<void*>(static_cast<FPickLootDrops>(&PickLootDrops));
         Hooks::RedirectCall(bHasWorldContext ? L"UFortKismetLibrary::PickLootDrops (WorldContextObject)" : L"UFortKismetLibrary::PickLootDrops", PickLootDropsCall, Target);
-
+        bPickLootDropsRestored = true;
+    }
+    // 16.00: the exec (0x4DA36AC) returns false by itself, with no call to redirect.
+    else if (UFunction* const Function = StaticFunction_PickLootDrops(); Function->NumParms == 6 && Function->FindPropertyByName(FName(L"WorldContextObject", FNAME_Find)) && Finder::ExecHasNoBody(Function))
+    {
+        Function->SetNativeFunc(&execPickLootDrops);
+        bPickLootDropsRestored = true;
+        UE_LOG(LogFort, Log, TEXT("Hook UFortKismetLibrary::PickLootDrops: native"));
+    }
+    if (bPickLootDropsRestored)
+    {
         // Load (or, without them in the pak, create) the loot tables now, not from inside a level's PostLoad.
         if (UFortGameData* GameData = UFortAssetManager::Get().GetGameData())
         {
@@ -1688,6 +1745,11 @@ void UFortKismetLibrary::HookNatives()
     {
         Hooks::RedirectCall(L"UFortKismetLibrary::PickLootDropsWithNamedWeights", Call, reinterpret_cast<void*>(&PickLootDropsWithNamedWeights));
     }
+    else if (PickLootDropsWithNamedWeightsFunction && PickLootDropsWithNamedWeightsFunction->NumParms == 7 && Finder::ExecHasNoBody(PickLootDropsWithNamedWeightsFunction))
+    {
+        PickLootDropsWithNamedWeightsFunction->SetNativeFunc(&execPickLootDropsWithNamedWeights);
+        UE_LOG(LogFort, Log, TEXT("Hook UFortKismetLibrary::PickLootDropsWithNamedWeights: native"));
+    }
 
     // ABuildingItemCollectorActor's deposit calls the folded native directly instead of the UFunction.
     UFunction* RemoveItemFromPlayer = StaticFunction_K2_RemoveItemFromPlayer();
@@ -1697,7 +1759,11 @@ void UFortKismetLibrary::HookNatives()
     const uintptr_t RemoveItemFromPlayerNative = RemoveItemFromPlayerExecCalls.empty() ? 0 : RemoveItemFromPlayerExecCalls.back().second;
     if (!RemoveItemFromPlayerNative || RemoveItemFromPlayerNative == reinterpret_cast<uintptr_t>(Natives::FFrame_Step) || RemoveItemFromPlayerNative == reinterpret_cast<uintptr_t>(Natives::FFrame_StepExplicitProperty))
     {
-        UE_LOG(LogFort, Error, TEXT("Finder: UFortKismetLibrary::K2_RemoveItemFromPlayer native not found"));
+        // 16.00: its own callers have the empty body inlined, so only the UFunction's callers get Core's (below).
+        if (!Finder::ExecHasNoBody(RemoveItemFromPlayer))
+        {
+            UE_LOG(LogFort, Error, TEXT("Finder: UFortKismetLibrary::K2_RemoveItemFromPlayer native not found"));
+        }
     }
     else
     {
@@ -1725,6 +1791,11 @@ void UFortKismetLibrary::HookNatives()
         }
         UE_LOG(LogFort, Log, TEXT("Finder: UFortKismetLibrary::K2_RemoveItemsFromPlayerByIntStateValue (0x%llX) %s"), Body - Finder::ImageBase(), bStripped ? L"is stripped, restored" : L"is native in this build");
     }
+    else if (RemoveByIntState && RemoveByIntState->NumParms == 5 && Finder::ExecHasNoBody(RemoveByIntState))
+    {
+        RemoveByIntState->SetNativeFunc(&execK2_RemoveItemsFromPlayerByIntStateValue);
+        UE_LOG(LogFort, Log, TEXT("Hook UFortKismetLibrary::K2_RemoveItemsFromPlayerByIntStateValue: native"));
+    }
 
     // Stripped from 9.21 on at least (9.21, 9.30, 9.40, 9.41, 10.00-10.40, 11.00 CL-9603448 exec 0x1FEBCC0, 11.01 0x1FECE70,
     // through 12.30; 10.40 exec 0x1E5B770): the exec reads its five parameters and calls the shared empty function. Older
@@ -1734,9 +1805,10 @@ void UFortKismetLibrary::HookNatives()
     const bool bHasResetRegenCooldown = AddRegenItem && AddRegenItem->FindPropertyByName(FName(L"bResetRegenCooldown", FNAME_Find)) != nullptr;
     const bool bAddRegenItemSignature = AddRegenItem && AddRegenItem->NumParms == (bHasResetRegenCooldown ? 5 : 4) && AddRegenItem->FindPropertyByName(FName(L"RegenItemDefinition", FNAME_Find)) != nullptr
         && AddRegenItem->FindPropertyByName(FName(L"bNotifyPlayer", FNAME_Find)) != nullptr;
-    if (uint8_t* const AddRegenItemCall = bAddRegenItemSignature ? Finder::ImplementationCall(AddRegenItem) : nullptr)
+    uint8_t* const AddRegenItemCall = bAddRegenItemSignature ? Finder::ImplementationCall(AddRegenItem) : nullptr;
+    if (const bool bNoBody = bAddRegenItemSignature && Finder::ExecHasNoBody(AddRegenItem); AddRegenItemCall || bNoBody)
     {
-        const bool bStripped = Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(AddRegenItemCall), 1, 5));
+        const bool bStripped = bNoBody || Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(AddRegenItemCall), 1, 5));
         if (bStripped)
         {
             AddRegenItem->SetNativeFunc(&execAddRegenItemToInventoryOwner);
@@ -1796,7 +1868,7 @@ void UFortKismetLibrary::HookNatives()
     if (UFunction* GiveBuildingResource = FindStaticFunction_K2_GiveBuildingResource())
     {
         uint8_t* NativeCall = Finder::ImplementationCall(GiveBuildingResource);
-        if (NativeCall && Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5)))
+        if (Finder::ExecHasNoBody(GiveBuildingResource) || (NativeCall && Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5))))
         {
             GiveBuildingResource->SetNativeFunc(&execK2_GiveBuildingResource);
             UE_LOG(LogFort, Log, TEXT("Hook UFortKismetLibrary::K2_GiveBuildingResource: native"));
@@ -1813,7 +1885,7 @@ void UFortKismetLibrary::HookNatives()
         && (UpgradeAllWeapons->NumParms == 3 || (UpgradeAllWeapons->NumParms == 4 && UpgradeAllWeapons->FindPropertyByName(FName(L"bThrottle", FNAME_Find))))
         && UpgradeAllWeapons->FindPropertyByName(FName(L"NewRarity", FNAME_Find)) && FindStaticFunction_GetUpgradedWeaponItemVerticalToRarity())
     {
-        const bool bStripped = Finder::StrippedBodyCall(UpgradeAllWeapons, &Finder::IsStubFunction) != nullptr;
+        const bool bStripped = Finder::ExecHasNoBody(UpgradeAllWeapons) || Finder::StrippedBodyCall(UpgradeAllWeapons, &Finder::IsStubFunction) != nullptr;
         if (bStripped)
         {
             UpgradeAllWeapons->SetNativeFunc(&execUpgradeAllWeaponsVerticalToRarity);
@@ -1829,7 +1901,7 @@ void UFortKismetLibrary::HookNatives()
              MakeTuple(FindStaticFunction_DropInstancedLoot(), &execDropInstancedLoot, L"UFortKismetLibrary::DropInstancedLoot", L"bAllowCombining"),
              MakeTuple(FindStaticFunction_DropInstancedLootAtLocation(), &execDropInstancedLootAtLocation, L"UFortKismetLibrary::DropInstancedLootAtLocation", L"SourceTypeFlag") })
     {
-        if (Function && Function->FindPropertyByName(FName(LastParameter, FNAME_Find)) && Finder::StrippedBodyCall(Function, &Finder::IsEmptyArrayReturn))
+        if (Function && Function->FindPropertyByName(FName(LastParameter, FNAME_Find)) && (Finder::ExecHasNoBody(Function) || Finder::StrippedBodyCall(Function, &Finder::IsEmptyArrayReturn)))
         {
             Function->SetNativeFunc(Native);
             UE_LOG(LogFort, Log, TEXT("Hook %s: native"), Name);
@@ -1843,7 +1915,7 @@ void UFortKismetLibrary::HookNatives()
     if (UFunction* const Function = FindStaticFunction_K2_SpawnPickupInWorldWithLootTier(); Function && Function->NumParms == 8 && Function->FindPropertyByName(FName(L"LootTierName", FNAME_Find))
         && Function->FindPropertyByName(FName(L"OverrideMaxStackCount", FNAME_Find)) && Function->FindPropertyByName(FName(L"bToss", FNAME_Find)) && Function->FindPropertyByName(FName(L"Source", FNAME_Find)))
     {
-        const bool bStripped = Finder::StrippedBodyCall(Function, &Finder::IsEmptyArrayReturn) != nullptr;
+        const bool bStripped = Finder::ExecHasNoBody(Function) || Finder::StrippedBodyCall(Function, &Finder::IsEmptyArrayReturn) != nullptr;
         if (bStripped)
         {
             Function->SetNativeFunc(&execK2_SpawnPickupInWorldWithLootTier);
@@ -1856,7 +1928,7 @@ void UFortKismetLibrary::HookNatives()
     if (UFunction* const Function = FindStaticFunction_SetExtendedSafeZoneInfo(); Function && Function->NumParms == 2 && Function->FindPropertyByName(FName(L"ControllerOrPawn", FNAME_Find))
         && Function->FindPropertyByName(FName(L"bEnable", FNAME_Find)) && AFortSafeZoneIndicator::HasFutureReplicator() && AFortSafeZoneIndicatorFuture::HasNextNextCircle())
     {
-        const bool bStripped = Finder::StrippedBodyCall(Function, &Finder::IsStubFunction) != nullptr;
+        const bool bStripped = Finder::ExecHasNoBody(Function) || Finder::StrippedBodyCall(Function, &Finder::IsStubFunction) != nullptr;
         const bool bRestored = bStripped && Finder::ResolveSafeZoneWhitelistedPlayersLive(AFortSafeZoneIndicator::FutureReplicatorOffset());
         if (bRestored)
         {
@@ -1968,6 +2040,12 @@ void UFortKismetLibrary::HookSpawnPickupNatives()
             reinterpret_cast<void*>(&K2_SpawnPickupInWorldCall));
     }
 
+    // 16.00 has those calls inlined away, so the whole drop is Core's there.
+    for (uint8_t* DropCall : Finder::ItemDropOnDeathInlinedDropCalls())
+    {
+        Hooks::RedirectCall(L"AFortAthenaMutator_ItemDropOnDeath's drop, its K2_SpawnPickupInWorld calls inlined away", DropCall, reinterpret_cast<void*>(&AFortAthenaMutator_ItemDropOnDeath::DropPlayerItemsOnDeath));
+    }
+
     // 6.30's Food Fight. A player who dies while their team still respawns leaves Barrier.PercentAmmoToDrop of each ammo
     // stack and the mutator's ItemsToDrop (30 wood, 30 stone and 60 metal from AthenaCompositeGD_Barrier) where they
     // fell, and keeps everything else: the Barrier mutator's AFortGameModeAthena_OnPawnDeathBeforeRespawning spawns those
@@ -1992,7 +2070,7 @@ void UFortKismetLibrary::HookSpawnPickupNatives()
     if (UFunction* SpawnPickupWithClass = FindStaticFunction_K2_SpawnPickupInWorldWithClass())
     {
         uint8_t* NativeCall = Finder::ImplementationCall(SpawnPickupWithClass);
-        if (NativeCall && Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5)))
+        if (Finder::ExecHasNoBody(SpawnPickupWithClass) || (NativeCall && Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5))))
         {
             SpawnPickupWithClass->SetNativeFunc(&execK2_SpawnPickupInWorldWithClass);
             UE_LOG(LogFort, Log, TEXT("Hook UFortKismetLibrary::K2_SpawnPickupInWorldWithClass: native"));
@@ -2017,7 +2095,7 @@ void UFortKismetLibrary::HookSpawnPickupNatives()
         // With FSpawnItemVariantParams the stripped body only frees its RequiredTags and returns null (13.20 CL-13777676
         // 0x23EB690, 13.30 CL-13884634 0x2457EC0). The exec copies the struct before it calls that, so ImplementationCall
         // names the copy.
-        else if ((NativeCall && Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5)))
+        else if (Finder::ExecHasNoBody(SpawnItemVariant) || (NativeCall && Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5)))
             || (bParamsStruct && Finder::StrippedBodyCall(SpawnItemVariant, &Finder::FreesArgumentsOnly)))
         {
             SpawnItemVariant->SetNativeFunc(&execSpawnItemVariantPickupInWorld);

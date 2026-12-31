@@ -265,6 +265,44 @@ bool UInventoryManagementLibrary::RemoveItemHK(TScriptInterface<IFortInventoryOw
     return InventoryOwner && ItemGuid && RemoveItem(*InventoryOwner, *ItemGuid, Count);
 }
 
+DEFINE_FUNCTION(UInventoryManagementLibrary::execRemoveItem)
+{
+    P_GET_TINTERFACE(IFortInventoryOwnerInterface, Z_Param_InventoryOwner);
+    P_GET_STRUCT(FGuid, Z_Param_ItemGuid);
+    P_GET_PROPERTY(UIntProperty, Z_Param_Count);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    *static_cast<bool*>(RESULT_PARAM) = RemoveItem(Z_Param_InventoryOwner, Z_Param_ItemGuid, Z_Param_Count);
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(UInventoryManagementLibrary::execGiveItemEntryToInventoryOwner)
+{
+    P_GET_TINTERFACE(IFortInventoryOwnerInterface, Z_Param_InventoryOwner);
+    FStructOnScope Z_Param_ItemInstanceTemp(FFortItemEntry::StaticStruct());
+    const FFortItemEntry& Z_Param_Out_ItemInstance = P_STACK.StepCompiledInRef<UStructProperty, FFortItemEntry>(Z_Param_ItemInstanceTemp.GetStructMemory());
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    *static_cast<bool*>(RESULT_PARAM) = GiveItemEntryToInventoryOwner(Z_Param_InventoryOwner, Z_Param_Out_ItemInstance);
+    P_NATIVE_END;
+}
+
+bool UFortItemEntryComponent::AddItemToInventoryOwner(TScriptInterface<IFortInventoryOwnerInterface> InventoryOwner)
+{
+    // As 13.40's body (0x2273930): nothing without an item.
+    const FFortItemEntry& Item = OwnedItemEntry;
+    return static_cast<UFortItemDefinition*>(Item.ItemDefinition) && UInventoryManagementLibrary::GiveItemEntryToInventoryOwner(InventoryOwner, Item);
+}
+
+DEFINE_FUNCTION(UFortItemEntryComponent::execAddItemToInventoryOwner)
+{
+    P_GET_TINTERFACE(IFortInventoryOwnerInterface, Z_Param_InventoryOwner);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    *static_cast<bool*>(RESULT_PARAM) = static_cast<UFortItemEntryComponent*>(Context)->AddItemToInventoryOwner(Z_Param_InventoryOwner);
+    P_NATIVE_END;
+}
+
 static bool CallsStub(uintptr_t Function)
 {
     for (const auto& [Call, Target] : Finder::DecodedDirectCalls(Function))
@@ -285,7 +323,21 @@ void UInventoryManagementLibrary::HookNatives()
 {
 #if WITH_SERVER_CODE
     UFunction* const Give = FindStaticFunction_GiveItemEntryToInventoryOwner();
-    UFunction* const Add = UFortItemEntryComponent::FindStaticFunction_AddItemToInventoryOwner();
+    UFunction* Add = UFortItemEntryComponent::FindStaticFunction_AddItemToInventoryOwner();
+    // 16.00 (CL-15685441): the empty give is inlined in its exec (0x4EDE804) and in AddItemToInventoryOwner (0x4D89870), whose own
+    // check of the item went with it.
+    const bool bFrame = Natives::FFrame_Step || Finder::ResolveScriptFrame();
+    if (bFrame && Finder::ExecHasNoBody(Give))
+    {
+        Give->SetNativeFunc(&execGiveItemEntryToInventoryOwner);
+        UE_LOG(LogFort, Log, TEXT("Hook UInventoryManagementLibrary::GiveItemEntryToInventoryOwner: native"));
+    }
+    if (bFrame && UFortItemEntryComponent::HasOwnedItemEntry() && Finder::ExecHasNoBody(Add))
+    {
+        Add->SetNativeFunc(&UFortItemEntryComponent::execAddItemToInventoryOwner);
+        UE_LOG(LogFort, Log, TEXT("Hook UFortItemEntryComponent::AddItemToInventoryOwner: native"));
+        Add = nullptr;
+    }
     if (uint8_t* const Call = Give ? Finder::StrippedBodyCall(Give, &Finder::IsStubFunction) : nullptr)
     {
         Hooks::RedirectCall(L"UInventoryManagementLibrary::GiveItemEntryToInventoryOwner", Call, reinterpret_cast<void*>(&GiveItemEntryToInventoryOwnerHK));
@@ -309,7 +361,18 @@ void UInventoryManagementLibrary::HookNatives()
     // owner's slot 5 with a local, drops the answer and returns true. The removal itself is the owner's RemoveInventoryItem
     // (slot 26, as TakeItemFromInventoryOwner 0x22E4B40 calls it). A Gas Can set on fire in the player's hands takes itself out
     // of the inventory with it (BGA_Petrol_Pickup's DropHeldItem): it burned and the player still had it.
-    UFunction* const Remove = FindStaticFunction_RemoveItem();
+    // 16.00 (CL-15685441) inlines that body: its exec (0x4EDF064) calls the owner's slot 5 (+28h) itself and nothing else.
+    UFunction* Remove = FindStaticFunction_RemoveItem();
+    if (bFrame && Remove && Finder::HasColdPieces() && !Finder::ImplementationCall(Remove))
+    {
+        const std::vector<int32_t> OwnerCalls = Finder::DecodedVirtualCallDisplacements(reinterpret_cast<uintptr_t>(Remove->GetNativeFunc()));
+        if (OwnerCalls.size() == 1 && OwnerCalls[0] == 5 * static_cast<int32_t>(sizeof(void*)))
+        {
+            Remove->SetNativeFunc(&execRemoveItem);
+            UE_LOG(LogFort, Log, TEXT("Hook UInventoryManagementLibrary::RemoveItem: native"));
+            Remove = nullptr;
+        }
+    }
     uint8_t* const RemoveCall = Remove ? Finder::ImplementationCall(Remove) : nullptr;
     const uintptr_t RemoveBody = RemoveCall ? Finder::RelativeTarget(reinterpret_cast<uintptr_t>(RemoveCall), 1, 5) : 0;
     const int32_t RemoveSlot = Natives::IFortInventoryOwnerInterface_RemoveInventoryItemIndex;

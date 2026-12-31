@@ -684,7 +684,7 @@ void UFortControllerComponent_InventoryService::HookNatives()
         return;
     }
     UFortAthenaAIRuntimeParametersComponent::ResolveNatives();
-    if (!Finder::StrippedCallIn(reinterpret_cast<uintptr_t>(Function->GetNativeFunc()), &Finder::IsStubFunction))
+    if (!Finder::ExecHasNoBody(Function) && !Finder::StrippedCallIn(reinterpret_cast<uintptr_t>(Function->GetNativeFunc()), &Finder::IsStubFunction))
     {
         UE_LOG(LogFort, Log, TEXT("Finder: UFortControllerComponent_InventoryService::HandlePlacementChanged is native in this build"));
         return;

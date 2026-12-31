@@ -625,7 +625,7 @@ void AFortPlayerPawnAthena::HookPickupNatives()
     // 4.2 moved the check into the pickup handling (0xA9A9A0, the overlap's last call, 0xA857C0), which asks it third
     // (0x127E100, a false stub): stubbed, the handling wants the local player's settings, which a server has none of,
     // so nothing is picked up. 4.1's handling (0xAB0E10) asks it fifth, after the overlap had already been refused.
-    const uintptr_t Handling = !StrippedCheck && !NativeCalls.empty() ? NativeCalls.back().second : 0;
+    uintptr_t Handling = !StrippedCheck && !NativeCalls.empty() ? NativeCalls.back().second : 0;
     const uintptr_t HandlingEnd = Handling >= Finder::TextBegin() && Handling < Finder::TextEnd() && Finder::FunctionStart(Handling) == Handling ? Finder::FunctionEnd(Handling) : 0;
     const std::vector<std::pair<uintptr_t, uintptr_t>> HandlingCalls = HandlingEnd > Handling ? Finder::DirectCalls(Handling, HandlingEnd) : std::vector<std::pair<uintptr_t, uintptr_t>>();
     for (size_t Index = 0; Index < HandlingCalls.size() && Index < 3 && !StrippedCheck; ++Index)
@@ -641,6 +641,23 @@ void AFortPlayerPawnAthena::HookPickupNatives()
     {
         // 15.30 (CL-15341163, 0x2C3AC90) asks the check with its body.
         StrippedCheck = IsFalseStub(InnerHandlingCalls[Index].second) || IsFortniteMobileCheck(InnerHandlingCalls[Index].second) ? InnerHandlingCalls[Index].second : 0;
+    }
+    // 16.00 (CL-15685441, exec 0x141A168) has the body inside the exec; one of its calls is the handling (0x4984BAC), which
+    // asks the check (0xEAEA04) third.
+    const auto ExecCalls = !StrippedCheck && Finder::HasColdPieces() ? Finder::DecodedDirectCalls(Exec) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+    for (size_t Call = 0; Call < ExecCalls.size() && !StrippedCheck; ++Call)
+    {
+        const uintptr_t Callee = ExecCalls[Call].second;
+        const auto CalleeCalls = Finder::FunctionStart(Callee) == Callee ? Finder::DecodedDirectCalls(Callee) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+        for (size_t Index = 0; Index < CalleeCalls.size() && Index < 3 && !StrippedCheck; ++Index)
+        {
+            StrippedCheck = IsFortniteMobileCheck(CalleeCalls[Index].second) ? CalleeCalls[Index].second : 0;
+        }
+        if (StrippedCheck)
+        {
+            Native = Exec;
+            Handling = Callee;
+        }
     }
     const bool bGatedByStub = StrippedCheck != 0;
     if (!Finder::IsStubFunction(Native) && !bGatedByStub)

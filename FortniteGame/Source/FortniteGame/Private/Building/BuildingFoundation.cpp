@@ -355,7 +355,7 @@ void ABuildingFoundation::HookNatives()
     const auto IsStripped = [](UFunction* Function)
     {
         uint8_t* NativeCall = Function ? Finder::ImplementationCall(Function) : nullptr;
-        return NativeCall && Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5));
+        return Finder::ExecHasNoBody(Function) || (NativeCall && Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5)));
     };
     UFunction* const Transform = FindStaticFunction_SetDynamicFoundationTransform();
     UFunction* const Enabled = FindStaticFunction_SetDynamicFoundationEnabled();

@@ -42,6 +42,9 @@
 #include "FortAthenaMutator_Score.h"
 #include "FortDagwoodVehicle.h"
 #include "FortGameFrameworkComponent_EventMode.h"
+#include "FortControllerComponent_CraftingNetworkEvents.h"
+#include "FortGameStateComponent_Crafting.h"
+#include "CraftingObjectComponent.h"
 #include "PlayspaceComponent_PlayerSpawning.h"
 #include "FortGameInstance.h"
 #include "FortGameMode.h"
@@ -619,6 +622,11 @@ static void InstallHooks()
             // 13.40's cars: their starting fuel (stripped). After the spawners, which find the actors' BeginPlay slot.
             AFortDagwoodVehicle::HookVTables();
             UQuestInteractableComponent::HookVTables();
+            // 16.00's crafting: the requests' server side, the giving and the match's results (stripped). After the quest
+            // component, which finds the components' BeginPlay slot.
+            UCraftingObjectComponent::HookCallSites();
+            UFortControllerComponent_CraftingNetworkEvents::HookVTables();
+            UFortGameStateComponent_Crafting::HookVTables();
             // 13.00+'s living world, the Loot Sharks: its manager's start, places and spawns (stripped). After the quest
             // component, which finds the components' BeginPlay slot.
             UFortAthenaLivingWorldManager::HookVTables();

@@ -514,7 +514,7 @@ void ABuildingSMActor::HookVTables()
 
     // 14.30's exec (0x2F0FA30) calls the shared return -1. Clip's High Caliber Harvest (GA_Perk_H_DeadDrop_T01_C) asks it
     // for the tier of the ore vein it broke, to pay the same ore again.
-    if (UFunction* const FindTier = FindStaticFunction_FindDestructionLootTier(); FindTier && Finder::StrippedBodyCall(FindTier, &ReturnsNoLootTier))
+    if (UFunction* const FindTier = FindStaticFunction_FindDestructionLootTier(); FindTier && (Finder::StrippedBodyCall(FindTier, &ReturnsNoLootTier) || Finder::ExecOnlyReturns(FindTier, -1)))
     {
         FindTier->SetNativeFunc(&execFindDestructionLootTier);
         UE_LOG(LogFortBuilding, Log, TEXT("Finder: ABuildingSMActor::FindDestructionLootTier is stripped, restored"));

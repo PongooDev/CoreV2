@@ -14,6 +14,10 @@ class ABuildingItemWeaponUpgradeActor : public ABuildingItemCollectorActor
     DefineUnrealClass(ABuildingItemWeaponUpgradeActor, FortniteGame)
 
 public:
+    DefineOptionalUProperty(UFortWorldItemDefinition*, WoodItem)
+    DefineOptionalUProperty(UFortWorldItemDefinition*, MetalItem)
+    DefineOptionalUProperty(UFortWorldItemDefinition*, BrickItem)
+
     // 21.40's virtual, server only: gives the controller the upgraded weapon ConsumeItems picked.
     void GrantOutput(AFortPlayerController* PlayerController, UFortWorldItemDefinition* UpgradedItem);
 

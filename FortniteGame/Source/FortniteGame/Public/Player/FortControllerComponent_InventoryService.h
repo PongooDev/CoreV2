@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Engine/DataTable.h"
 #include "GameplayEffect.h"
 #include "Player/FortControllerComponent_Aircraft.h"
 #include "Reflection.h"
@@ -21,6 +22,9 @@ class UFortAthenaAIRuntimeParameters_Inventory : public UObject
 public:
     DefineUProperty(FName, CurrencyPayoutRowName)
     DefineBitfieldUProperty(bShouldDropCurrencyOnDeath)
+    // The row of an FFortAthenaAILootInfoDataTableRow table (AILootOnDeathDataTable).
+    DefineUStructProperty(FDataTableRowHandle, LootInfo)
+    static bool HasLootInfo() { return StaticClass() && Member_LootInfo.IsAvailable(); }
 };
 
 class UFortAthenaAIRuntimeParametersComponent : public UActorComponent

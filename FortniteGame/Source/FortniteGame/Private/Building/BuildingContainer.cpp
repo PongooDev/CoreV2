@@ -858,6 +858,60 @@ static bool WaitForPlaylistData(ABuildingContainer* Container)
     return true;
 }
 
+void ABuildingContainer::LogChestsWithOwnLoot(UWorld* World)
+{
+#if WITH_SERVER_CODE
+    if (!Finder::HasColdPieces())
+    {
+        return;
+    }
+    // 16.00 (CL-15685441) places 13 Tiered_Chest_Athena_Prepper_C in its houses and bases, of which its map info keeps 60
+    // percent (TreasureChestSpawnInfos; 8 of 13 in the first match), and 9 buried spawners
+    // (B_Athena_BuriedChest_Prepper_Dirt_Spawner_C, _Sand_Spawner_C; 60 percent, Default.PrepperChest.MinSpawnPercent), whose
+    // Blueprints spawn B_Athena_BuriedChest_PrepperChest_C under a prop once the playlist's data and an EQS query are in. No
+    // tier rolls for a chest a Blueprint spawned until it is searched (SpawnLoot), so its group's rows are what is asked.
+    struct FChestCount
+    {
+        int32_t Chests = 0;
+        int32_t WithLoot = 0;
+        FName TierGroup;
+        ABuildingContainer* First = nullptr;
+    };
+    // IsAlreadySearched is a slot found with SpawnLoot's; without them no container gives anything.
+    const bool bGivesLoot = Natives::ABuildingContainer_SpawnLootIndex >= 0 || Finder::ResolveBuildingLootLive();
+    TMap<UClass*, FChestCount> Classes;
+    for (TObjectIterator<ABuildingContainer> It; It; ++It)
+    {
+        ABuildingContainer* const Container = *It;
+        if (Container->GetWorld() != World || Container->HasAnyFlags(static_cast<EObjectFlags>(RF_ClassDefaultObject | RF_ArchetypeObject)) || Container->IsPendingKill() || Container->bDestroyed)
+        {
+            continue;
+        }
+        AFortGameModeAthena* const GameMode = AFortGameModeAthena::GetCurrent(Container);
+        const FName TierGroup = GetSearchLootTierGroup(Container);
+        if (!GameMode || TierGroup.IsNone() || TierGroup == GameMode->RedirectLootTierGroup(FName(L"Loot_Treasure")) || !TierGroup.ToString().Contains(L"Treasure"))
+        {
+            continue;
+        }
+        FChestCount& Count = Classes.FindOrAdd(Container->GetClass());
+        ++Count.Chests;
+        Count.TierGroup = TierGroup;
+        Count.First = Count.First ? Count.First : Container;
+        TArray<FFortLootTierRow> Rows;
+        float TotalWeight = 0.0f;
+        UFortLootTier::GetLootTierRows(Rows, TotalWeight, TierGroup, Container->GetWorldManager() ? Container->GetWorldLevel() : -1, -1, Container->StaticGameplayTags, ELootQuotaLevel::GetUnlimited());
+        Count.WithLoot += bGivesLoot && TotalWeight > 0.0f && !Container->IsAlreadySearched(nullptr) ? 1 : 0;
+    }
+    for (const auto& Entry : Classes)
+    {
+        const FChestCount& Count = Entry.Value;
+        const FVector Location = Count.First->GetTransform().GetLocation();
+        UE_LOG(LogFortBuilding, Log, TEXT("Chests with their own loot: %d %s, %d with loot (%s), first at %.0f %.0f %.0f"), Count.Chests, *Entry.Key->GetName(), Count.WithLoot,
+            *Count.TierGroup.ToString(), Location.X, Location.Y, Location.Z);
+    }
+#endif
+}
+
 void ABuildingContainer::InitializeWaitingFloorLoot(UWorld* World, const wchar_t* Why)
 {
 #if WITH_SERVER_CODE

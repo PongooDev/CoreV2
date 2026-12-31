@@ -273,9 +273,13 @@ void UFortPickupInstigatorRegistryComponent::HookNatives()
     // DestroyDroppedPickups(ActorContext, TrackedIndex) is static: its body (0x17794A0) gets the actor's registry first.
     const auto DestroyCalls = Finder::DecodedDirectCalls(reinterpret_cast<uintptr_t>(DestroyDropped->GetNativeFunc()));
     const auto BodyCalls = DestroyCalls.empty() ? DestroyCalls : Finder::DecodedDirectCalls(DestroyCalls.back().second);
-    if (!AddCall || BodyCalls.empty())
+    // 16.00 (CL-15685441) has both inlined: the exec (0x4E224E0) gets the registry (0x46D2060) itself, and the item list's calls are gone.
+    const bool bInlined = !AddCall && Finder::ExecOnlyReturns(Add, -1);
+    uint8_t* const InlinedGet = bInlined ? Finder::ImplementationCall(DestroyDropped) : nullptr;
+    const uintptr_t Getter = bInlined ? (InlinedGet ? Finder::RelativeTarget(reinterpret_cast<uintptr_t>(InlinedGet), 1, 5) : 0) : BodyCalls.empty() ? 0 : BodyCalls.front().second;
+    if ((!AddCall && !bInlined) || !Getter)
     {
-        UE_LOG(LogFortPickup, Error, TEXT("Finder: the item list's call of AddPickupInstigator (%s) or the registry's getter (%s) not found, devices don't track their items"), (AddCall != nullptr) ? TEXT("true") : TEXT("false"), (!BodyCalls.empty()) ? TEXT("true") : TEXT("false"));
+        UE_LOG(LogFortPickup, Error, TEXT("Finder: the item list's call of AddPickupInstigator (%s) or the registry's getter (%s) not found, devices don't track their items"), (AddCall || bInlined) ? TEXT("true") : TEXT("false"), (Getter != 0) ? TEXT("true") : TEXT("false"));
         return;
     }
     const UFunction* const Signature = AActor::StaticClass()->FindDelegateSignature(L"OnDestroyed");
@@ -285,10 +289,18 @@ void UFortPickupInstigatorRegistryComponent::HookNatives()
         UE_LOG(LogFortPickup, Error, TEXT("Finder: the devices' destruction (%s) or the item list's IFortPickupInstigator can't be handled, devices don't track their items"), (HandleInstigatorDestroyedFunction != nullptr) ? TEXT("true") : TEXT("false"));
         return;
     }
-    Natives::UFortPickupInstigatorRegistryComponent_Get = reinterpret_cast<decltype(Natives::UFortPickupInstigatorRegistryComponent_Get)>(BodyCalls.front().second);
-    Hooks::RedirectCall(L"UFortMinigameItemListComponent's loaded list -> UFortPickupInstigatorRegistryComponent::AddPickupInstigator", AddCall, reinterpret_cast<void*>(&AddPickupInstigatorCall));
+    Natives::UFortPickupInstigatorRegistryComponent_Get = reinterpret_cast<decltype(Natives::UFortPickupInstigatorRegistryComponent_Get)>(Getter);
+    if (AddCall)
+    {
+        Hooks::RedirectCall(L"UFortMinigameItemListComponent's loaded list -> UFortPickupInstigatorRegistryComponent::AddPickupInstigator", AddCall, reinterpret_cast<void*>(&AddPickupInstigatorCall));
+    }
+    else if (!UFortMinigameItemListComponent::HookItemsLoaded())
+    {
+        UE_LOG(LogFortPickup, Error, TEXT("Finder: the item list's loaded items not found, devices don't track their items"));
+        return;
+    }
     bRestored = true;
-    UE_LOG(LogFortPickup, Log, TEXT("Finder: UFortPickupInstigatorRegistryComponent (its getter 0x%llX) is stripped, AddPickupInstigator (the item list's call at 0x%llX) and its removals restored"),
-        BodyCalls.front().second - Finder::ImageBase(), reinterpret_cast<uintptr_t>(AddCall) - Finder::ImageBase());
+    UE_LOG(LogFortPickup, Log, TEXT("Finder: UFortPickupInstigatorRegistryComponent (its getter 0x%llX) is stripped, AddPickupInstigator (the item list's call at 0x%llX, 0: its loaded items) and its removals restored"),
+        Getter - Finder::ImageBase(), AddCall ? reinterpret_cast<uintptr_t>(AddCall) - Finder::ImageBase() : 0);
 #endif
 }

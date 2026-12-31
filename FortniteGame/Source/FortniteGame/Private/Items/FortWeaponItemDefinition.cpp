@@ -213,7 +213,7 @@ void UFortWeaponItemDefinition::HookNatives()
         return;
     }
     uint8_t* Call = Finder::ImplementationCall(Function);
-    if (!Call || !Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(Call), 1, 5)))
+    if ((!Call || !Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(Call), 1, 5))) && !Finder::ExecHasNoBody(Function))
     {
         UE_LOG(LogFortLoot, Log, TEXT("Finder: UFortWeaponItemDefinition::InitializeAlterationsBasedOnLootLevel is native in this build"));
         return;

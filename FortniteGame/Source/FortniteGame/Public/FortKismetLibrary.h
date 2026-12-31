@@ -269,6 +269,9 @@ public:
     DECLARE_FUNCTION(execK2_RemoveItemFromAllPlayers);
     DECLARE_FUNCTION(execK2_SpawnPickupInWorld);
     DECLARE_FUNCTION(execK2_SpawnPickupInWorldWithClass);
+    DECLARE_FUNCTION(execK2_RemoveItemsFromPlayerByIntStateValue);
+    DECLARE_FUNCTION(execPickLootDrops);
+    DECLARE_FUNCTION(execPickLootDropsWithNamedWeights);
     DECLARE_FUNCTION(execK2_SpawnPickupInWorldWithLootTier);
     DECLARE_FUNCTION(execSpawnItemVariantPickupInWorld);
     DECLARE_FUNCTION(execK2_GiveBuildingResource);

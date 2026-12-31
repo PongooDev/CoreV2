@@ -1,17 +1,20 @@
 #pragma once
 
 #include "Components/ActorComponent.h"
+#include "GameFramework/Actor.h"
 #include "Math/Rotator.h"
 #include "Math/Vector.h"
 #include "Reflection.h"
 #include "UObject/AssetPtr.h"
 #include "UObject/ScriptDelegates.h"
+#include "Templates/SubclassOf.h"
 #include "UObject/Stack.h"
 #include "UObject/WeakObjectPtr.h"
 
 class AController;
 class AFortPlayerController;
 class AFortPlayerPawn;
+class AFortProjectileBase;
 class AFortWeapon;
 class UFortWeaponItemDefinition;
 class UFortWorldItem;
@@ -55,6 +58,7 @@ class UFortHeldObjectComponent : public UActorComponent
     DefineUFunction(DropHeldObject)
     DefineUFunction(GetGravityScale)
     DefineUFunction(GetMaxSpeed)
+    DefineUFunction(HandleGuideProjectileDestroyed)
     DefineUFunction(HandleOwnerAsBuildingActorDestroyed)
     DefineUFunction(HandleOwnerDestroyed)
     DefineUFunction(OnRep_OwningPawn)
@@ -70,6 +74,7 @@ public:
     DefineUProperty(FVector, AttachmentOffset)
     DefineUProperty(FMulticastScriptDelegate, OnHeldObjectPickedUp)
     DefineUProperty(FMulticastScriptDelegate, OnHeldObjectPlaced)
+    DefineUProperty(FMulticastScriptDelegate, OnHeldObjectAttached)
     DefineUProperty(FMulticastScriptDelegate, OnHeldObjectDropped)
     DefineUProperty(FMulticastScriptDelegate, OnHeldObjectThrown)
     // The propane tank's Blueprint (BGA_HeldObject_Explosive) turns its water interaction back on here.
@@ -87,6 +92,12 @@ public:
     DefineUProperty(TWeakObjectPtr<UFortWorldItem>, GrantedWeaponItem)
     DefineUProperty(TWeakObjectPtr<AFortWeapon>, GrantedWeapon)
     DefineUProperty(UProjectileMovementComponent*, ProjectileMovementComponent)
+    DefineOptionalUProperty(EAttachmentRule, PlayerAttachmentScaleRule)
+    // 16.00 (CL-15685441): the projectile that carries an object that isn't one itself, the Irwin chicken (B_Prj_NugGuide).
+    DefineOptionalUProperty(TSubclassOf<AFortProjectileBase>, GuideProjectileClass)
+    DefineOptionalUProperty(FVector, GuideAttachLocationOffset)
+    DefineOptionalUProperty(FRotator, GuideAttachRotationOffset)
+    DefineOptionalUProperty(AFortProjectileBase*, GuideProjectile)
 
     void PickupHeldObject(AFortPlayerPawn* PlayerPawn);
     void ThrowHeldObject(const FVector& DetachLocation, const FRotator& ThrowDirection);
@@ -96,6 +107,7 @@ public:
     void PlaceHeldObject();
     void ThrownObjectStopped(const FHitResult& ImpactResult);
     void OnThrowComplete();
+    void HandleGuideProjectileDestroyed(AActor* DestroyedActor);
     void OnWeaponUnequipped();
     void HandleOwnerDestroyed(AActor* DestroyedActor);
     void HandleOwnerAsBuildingActorDestroyed(AActor* DamagedActor, float Damage, AController* InstigatedBy, AActor* DamageCauser, const FVector& HitLocation, UPrimitiveComponent* FHitComponent,
@@ -112,6 +124,7 @@ public:
     DECLARE_FUNCTION(execPlaceHeldObject);
     DECLARE_FUNCTION(execThrownObjectStopped);
     DECLARE_FUNCTION(execOnThrowComplete);
+    DECLARE_FUNCTION(execHandleGuideProjectileDestroyed);
     DECLARE_FUNCTION(execOnWeaponUnequipped);
     DECLARE_FUNCTION(execHandleOwnerDestroyed);
     DECLARE_FUNCTION(execHandleOwnerAsBuildingActorDestroyed);
@@ -125,6 +138,9 @@ private:
     // Core's names, this one and BindOwningPawnWeaponUnequipped: the pawn's granted weapon goes.
     void RemoveGrantedWeapon(AFortPlayerController* Controller);
     void AttachToOwningPawn();
+    void ApplyMovementHeldObjectData();
+    // Core's name: the guide projectile goes and leaves the object where it is.
+    void DestroyGuideProjectile();
     void BindOwningPawnWeaponUnequipped(bool bBind);
     // LastOwningPawn: a parameter from 14.20, whose body (0x23D05D0) tells that pawn it no longer holds the object.
     void OnRep_OwningPawn(AFortPlayerPawn* LastOwningPawn);

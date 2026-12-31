@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "Items/FortHeldObjectComponent.h"
 #include "Components/SceneComponent.h"
+#include "Engine/World.h"
 #include "Finder.h"
 #include "FortKismetLibrary.h"
 #include "GameFramework/Actor.h"
@@ -16,6 +17,7 @@
 #include "Player/FortPlayerController.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
+#include "Weapons/FortProjectileAthena.h"
 #include "Weapons/FortProjectileMovementComponent.h"
 #include "UObject/Class.h"
 #include "UObject/ScriptInterface.h"
@@ -118,7 +120,8 @@ void UFortHeldObjectComponent::AttachToOwningPawn()
         }
         else
         {
-            HeldActor->AttachToComponent(Mesh, EAttachmentRule::SnapToTarget, EAttachmentRule::SnapToTarget, EAttachmentRule::SnapToTarget, FName(L"weapon_r"));
+            HeldActor->AttachToComponent(Mesh, EAttachmentRule::SnapToTarget, EAttachmentRule::SnapToTarget,
+                Member_PlayerAttachmentScaleRule.IsAvailable() ? static_cast<EAttachmentRule>(PlayerAttachmentScaleRule) : EAttachmentRule::SnapToTarget, FName(L"weapon_r"));
         }
         HeldActor->SetActorRelativeLocation(AttachmentOffset);
     }
@@ -131,6 +134,11 @@ void UFortHeldObjectComponent::AttachToOwningPawn()
     HeldActor->SetActorHiddenInGame(false);
     HeldActor->ForceNetUpdate();
     Pawn->ForceNetUpdate();
+    // From 16.00 (CL-15685441 +0x1F0), last as in 21.40: a Spire runestone tracks its obelisk and lightens its holder from it.
+    if (Member_OnHeldObjectAttached.IsAvailable())
+    {
+        OnHeldObjectAttached.ProcessMulticastDelegate(nullptr);
+    }
 #endif
 }
 
@@ -183,6 +191,9 @@ void UFortHeldObjectComponent::PickupHeldObject(AFortPlayerPawn* PlayerPawn)
         Projectile->Velocity = FVector();
         Projectile->SetUpdatedComponent(nullptr);
     }
+
+    // Picked up again while it still rides on one.
+    DestroyGuideProjectile();
 
     AFortPlayerPawn* const LastOwningPawn = GetOwningPawn();
     PreviousOwningPawn = TWeakObjectPtr<AFortPlayerPawn>(LastOwningPawn);
@@ -241,6 +252,101 @@ void UFortHeldObjectComponent::RemoveGrantedWeapon(AFortPlayerController* Contro
 #endif
 }
 
+// Through SetVelocity where the component has it: it replicates the velocity (ReplicatedVelocityData), so each client flies
+// the object itself between the owner's ReplicatedMovement updates. Best guess at the stripped throw's call (21.40's
+// ApplyMovementHeldObjectData; 12.21 doesn't replicate HeldObjectMovementReplicatedData). Velocity written alone moved it on
+// the server only, and clients saw just the movement snaps at the BuildingActor's NetUpdateFrequency of 1 (12.21 ctor
+// 0x...5F1E12EE) (#1072).
+static void LaunchProjectile(UProjectileMovementComponent* Projectile, const FVector& Velocity, float GravityScale)
+{
+    if (GravityScale > 0.0f)
+    {
+        Projectile->ProjectileGravityScale = GravityScale;
+    }
+    UFortProjectileMovementComponent* FortProjectile = Cast<UFortProjectileMovementComponent>(Projectile);
+    if (!FortProjectile || !FortProjectile->SetVelocity(Velocity))
+    {
+        Projectile->Velocity = Velocity;
+    }
+}
+
+// The server's half of 21.40's (0x14983EFF0): an object with a GuideProjectileClass rides on a projectile of that class, any
+// other flies with its own ProjectileMovementComponent under the held object's gravity (GetGravityZ divides it back out).
+void UFortHeldObjectComponent::ApplyMovementHeldObjectData()
+{
+#if WITH_SERVER_CODE
+    AActor* const HeldActor = GetOwner();
+    const FHeldObjectMovementReplicatedData& Movement = HeldObjectMovementReplicatedData;
+    const FVector Velocity = Movement.MovementVelocity;
+    UClass* const GuideClass = Member_GuideProjectileClass.IsAvailable() && Member_GuideProjectile.IsAvailable() ? static_cast<TSubclassOf<AFortProjectileBase>>(GuideProjectileClass).Get() : nullptr;
+    UWorld* const World = GuideClass && !static_cast<AFortProjectileBase*>(GuideProjectile) ? HeldActor->GetWorld() : nullptr;
+    if (World)
+    {
+        FActorSpawnParameters SpawnParameters;
+        SpawnParameters.Owner = HeldActor;
+        SpawnParameters.Instigator = GetOwningPawn();
+        FTransform Transform;
+        Transform.Rotation = static_cast<FRotator>(Movement.DetachRotation).Quaternion();
+        Transform.SetLocation(Movement.DetachLocation);
+        AFortProjectileBase* const Guide = Cast<AFortProjectileBase>(World->SpawnActor(GuideClass, &Transform, SpawnParameters));
+        UProjectileMovementComponent* const GuideMovement = Guide ? static_cast<UProjectileMovementComponent*>(Guide->ProjectileMovementComponent) : nullptr;
+        GuideProjectile = Guide;
+        if (GuideMovement)
+        {
+            HeldActor->AttachToActor(Guide, EAttachmentRule::SnapToTarget, EAttachmentRule::SnapToTarget, Member_PlayerAttachmentScaleRule.IsAvailable() ? static_cast<EAttachmentRule>(PlayerAttachmentScaleRule) : EAttachmentRule::KeepWorld);
+            HeldActor->SetActorRelativeLocation(GuideAttachLocationOffset);
+            HeldActor->SetActorRelativeRotation(GuideAttachRotationOffset);
+            HeldActor->SetActorHiddenInGame(false);
+            LaunchProjectile(GuideMovement, Velocity, GetGravityScale());
+            if (UFunction* const Destroyed = FindStaticFunction_HandleGuideProjectileDestroyed(); Destroyed && AActor::HasOnDestroyed())
+            {
+                Guide->OnDestroyed.AddUniqueDynamic(this, Destroyed->GetFName());
+            }
+            if (UFunction* const Stopped = FindStaticFunction_ThrownObjectStopped())
+            {
+                static_cast<FMulticastScriptDelegate&>(GuideMovement->OnProjectileStop).AddUniqueDynamic(this, Stopped->GetFName());
+            }
+            return;
+        }
+        UE_LOG(LogFortInventory, Warning, TEXT("Held object: failed to spawn the guide projectile of %s"), *HeldActor->GetName());
+    }
+    if (UProjectileMovementComponent* Projectile = ProjectileMovementComponent)
+    {
+        Projectile->SetUpdatedComponent(HeldActor->GetRootComponent());
+        LaunchProjectile(Projectile, Velocity, GetGravityScale());
+    }
+#endif
+}
+
+void UFortHeldObjectComponent::DestroyGuideProjectile()
+{
+#if WITH_SERVER_CODE
+    if (AFortProjectileBase* const Guide = Member_GuideProjectile.IsAvailable() ? static_cast<AFortProjectileBase*>(GuideProjectile) : nullptr)
+    {
+        HandleGuideProjectileDestroyed(Guide);
+        Guide->K2_DestroyActor();
+    }
+#endif
+}
+
+// Best guess at the stripped body: the object leaves the guide where it is. A dropped or placed chicken's guide destroys itself
+// once it stops (B_Prj_NugGuide's PrimeToKillOnStop, from the chicken's KillGuideProjectile).
+void UFortHeldObjectComponent::HandleGuideProjectileDestroyed(AActor* DestroyedActor)
+{
+#if WITH_SERVER_CODE
+    if (!DestroyedActor || static_cast<AFortProjectileBase*>(GuideProjectile) != DestroyedActor)
+    {
+        return;
+    }
+    GuideProjectile = nullptr;
+    if (AActor* const HeldActor = GetOwner())
+    {
+        HeldActor->DetachFromActor(EAttachmentRule::KeepWorld, EAttachmentRule::KeepWorld, EAttachmentRule::KeepWorld);
+        HeldActor->ForceNetUpdate();
+    }
+#endif
+}
+
 void UFortHeldObjectComponent::DetachFromOwningPawn(const FVector& DetachLocation, const FRotator& DetachRotation, const FVector& Velocity, EHeldObjectState NewState)
 {
 #if WITH_SERVER_CODE
@@ -252,32 +358,12 @@ void UFortHeldObjectComponent::DetachFromOwningPawn(const FVector& DetachLocatio
     HeldActor->DetachFromActor(EAttachmentRule::KeepWorld, EAttachmentRule::KeepWorld, EAttachmentRule::KeepWorld);
     HeldActor->SetActorLocationAndRotation(DetachLocation, DetachRotation, false, true);
 
-    // The projectile carries it from here, under the held object's own gravity (GetGravityZ divides it back out).
-    if (UProjectileMovementComponent* Projectile = ProjectileMovementComponent)
-    {
-        Projectile->SetUpdatedComponent(HeldActor->GetRootComponent());
-        const float GravityScale = GetGravityScale();
-        if (GravityScale > 0.0f)
-        {
-            Projectile->ProjectileGravityScale = GravityScale;
-        }
-        // Through SetVelocity where the component has it: it replicates the velocity (ReplicatedVelocityData), so each
-        // client flies the object itself between the owner's ReplicatedMovement updates. Best guess at the stripped
-        // throw's call (21.40's ApplyMovementHeldObjectData; 12.21 doesn't replicate HeldObjectMovementReplicatedData).
-        // Velocity written alone moved it on the server only, and clients saw just the movement snaps at the
-        // BuildingActor's NetUpdateFrequency of 1 (12.21 ctor 0x...5F1E12EE) (#1072).
-        UFortProjectileMovementComponent* FortProjectile = Cast<UFortProjectileMovementComponent>(Projectile);
-        if (!FortProjectile || !FortProjectile->SetVelocity(Velocity))
-        {
-            Projectile->Velocity = Velocity;
-        }
-    }
-
     FHeldObjectMovementReplicatedData& Movement = HeldObjectMovementReplicatedData;
     Movement.RepIncrement = static_cast<uint8_t>(Movement.RepIncrement + 1);
     Movement.DetachLocation = DetachLocation;
     Movement.DetachRotation = DetachRotation;
     Movement.MovementVelocity = Velocity;
+    ApplyMovementHeldObjectData();
 
     BindOwningPawnWeaponUnequipped(false);
     HeldObjectState = NewState;
@@ -324,6 +410,8 @@ void UFortHeldObjectComponent::ThrownObjectStopped(const FHitResult& ImpactResul
     if (HeldObjectState == EHeldObjectState::GetThrown() && Member_OnHeldObjectThrownLanded.IsAvailable())
     {
         static_cast<FMulticastScriptDelegate&>(OnHeldObjectThrownLanded).ProcessMulticastDelegate(nullptr);
+        // Best guess: nothing else ends a thrown object's guide (the chicken's Blueprint does it for a drop and a place only).
+        DestroyGuideProjectile();
     }
 #endif
 }
@@ -405,6 +493,7 @@ void UFortHeldObjectComponent::HandleOwnerDestroyed(AActor* DestroyedActor)
         HeldObjectState = EHeldObjectState::GetUnheld();
         RemoveGrantedWeapon(Controller);
     }
+    DestroyGuideProjectile();
     static_cast<FMulticastScriptDelegate&>(OnHeldObjectDestroy).ProcessMulticastDelegate(nullptr);
 #endif
 }
@@ -477,6 +566,15 @@ DEFINE_FUNCTION(UFortHeldObjectComponent::execThrownObjectStopped)
     P_NATIVE_END;
 }
 
+DEFINE_FUNCTION(UFortHeldObjectComponent::execHandleGuideProjectileDestroyed)
+{
+    P_GET_OBJECT(AActor, Z_Param_DestroyedActor);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UFortHeldObjectComponent*>(Context)->HandleGuideProjectileDestroyed(Z_Param_DestroyedActor);
+    P_NATIVE_END;
+}
+
 DEFINE_FUNCTION(UFortHeldObjectComponent::execHandleOwnerDestroyed)
 {
     P_GET_OBJECT(AActor, Z_Param_DestroyedActor);
@@ -525,6 +623,7 @@ void UFortHeldObjectComponent::HookNatives()
         { FindStaticFunction_PlaceHeldObject(), &execPlaceHeldObject },
         { FindStaticFunction_OnThrowComplete(), &execOnThrowComplete },
         { FindStaticFunction_OnWeaponUnequipped(), &execOnWeaponUnequipped },
+        { FindStaticFunction_HandleGuideProjectileDestroyed(), &execHandleGuideProjectileDestroyed },
         { FindStaticFunction_HandleOwnerDestroyed(), &execHandleOwnerDestroyed },
         { FindStaticFunction_HandleOwnerAsBuildingActorDestroyed(), &execHandleOwnerAsBuildingActorDestroyed },
         { FindStaticFunction_ThrownObjectStopped(), &execThrownObjectStopped },

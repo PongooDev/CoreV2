@@ -29129,10 +29129,14 @@ bool Finder::ResolveOutpostMcpRequestLive()
 {
     // Set together on success (4.2 leaves FDelegateBase_Allocate null, see below).
     static bool bResolved = false;
-    if (bResolved)
+    // The search reads the build's code alone, so one that failed fails again. It takes about 0.3 s on 16.00 (CL-15685441), where each of a player's four
+    // requests at their death searched anew and held the match for over a second.
+    static bool bTried = false;
+    if (bTried)
     {
-        return true;
+        return bResolved;
     }
+    bTried = true;
 
     uintptr_t AbortEnd = 0;
     bool bArgumentContext = false;

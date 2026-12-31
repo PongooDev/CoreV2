@@ -15,6 +15,7 @@
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerState.h"
+#include "HAL/IConsoleManager.h"
 #include "Items/FortInventory.h"
 #include "Items/FortItem.h"
 #include "Items/FortItemDefinition.h"
@@ -2470,21 +2471,40 @@ void AFortMinigame::RefreshGameRulesPreview()
 #endif
 }
 
+// Minigame.ClassSwitchThrottleDuration (10.40 on, 3 s): "The minimum amount of time to wait between processing class switches
+// for a player". Nothing reads it from 10.40 to 15.20 (images of eight builds), so only the help text says what it is for. Best
+// guess: a device's switch that comes too soon waits as if the device had that much delay, so it can still be cancelled, and the
+// class a respawn gives back (SetDefaultClassSlotForPlayer) never waits.
+static float ThrottleClassSwitch(AFortMinigame* Minigame, AFortPlayerState* PlayerState, float ClassSwitchDelay)
+{
+#if WITH_SERVER_CODE
+    static IConsoleVariable* const ThrottleDuration = Natives::IConsoleManager_Singleton ? IConsoleManager::Get().FindConsoleVariable(L"Minigame.ClassSwitchThrottleDuration") : nullptr;
+    UWorld* const World = ThrottleDuration && Minigame->Role == ROLE_Authority ? Minigame->GetWorld() : nullptr;
+    const FMinigamePlayer* const Player = World ? FindMinigamePlayer(Minigame, PlayerState) : nullptr;
+    const float LastSwitch = Player ? static_cast<float>(Player->LastClassSwitchTime) : 0.0f;
+    if (LastSwitch > 0.0f)
+    {
+        return FMath::Max(ClassSwitchDelay, LastSwitch + ThrottleDuration->GetFloat() - World->GetTimeSeconds());
+    }
+#endif
+    return ClassSwitchDelay;
+}
+
 static bool SetClassSlotForPlayerCall(AFortMinigame* This, AFortPlayerState* PlayerState, uint8_t NewClassSlot, const FScriptDelegate& OnComplete, bool bRespawnPlayer, bool bResetCurrentVitals, float ClassSwitchDelay)
 {
-    return This->SetClassSlotForPlayer(PlayerState, NewClassSlot, OnComplete, bRespawnPlayer, bResetCurrentVitals, false, ClassSwitchDelay);
+    return This->SetClassSlotForPlayer(PlayerState, NewClassSlot, OnComplete, bRespawnPlayer, bResetCurrentVitals, false, ThrottleClassSwitch(This, PlayerState, ClassSwitchDelay));
 }
 
 // 10.40's (call 0x1EA346C): no bResetCurrentVitals yet, the delay is the sixth.
 static bool SetClassSlotForPlayerDelayCall(AFortMinigame* This, AFortPlayerState* PlayerState, uint8_t NewClassSlot, const FScriptDelegate& OnComplete, bool bRespawnPlayer, float ClassSwitchDelay)
 {
-    return This->SetClassSlotForPlayer(PlayerState, NewClassSlot, OnComplete, bRespawnPlayer, false, false, ClassSwitchDelay);
+    return This->SetClassSlotForPlayer(PlayerState, NewClassSlot, OnComplete, bRespawnPlayer, false, false, ThrottleClassSwitch(This, PlayerState, ClassSwitchDelay));
 }
 
 // 11.10's arguments (call at 0x20729CB).
 static bool SetClassSlotForPlayerClearItemsCall(AFortMinigame* This, AFortPlayerState* PlayerState, uint8_t NewClassSlot, const FScriptDelegate& OnComplete, bool bRespawnPlayer, bool bResetCurrentVitals, bool bClearAllItems, float ClassSwitchDelay)
 {
-    return This->SetClassSlotForPlayer(PlayerState, NewClassSlot, OnComplete, bRespawnPlayer, bResetCurrentVitals, bClearAllItems, ClassSwitchDelay);
+    return This->SetClassSlotForPlayer(PlayerState, NewClassSlot, OnComplete, bRespawnPlayer, bResetCurrentVitals, bClearAllItems, ThrottleClassSwitch(This, PlayerState, ClassSwitchDelay));
 }
 
 static void SetDefaultClassSlotForPlayerCall(AFortMinigame* This, AFortPlayerState* PlayerState)

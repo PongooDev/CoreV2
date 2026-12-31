@@ -39,6 +39,7 @@
 #include "UObject/UnrealType.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
+#include "Vehicles/FortVehicleManager.h"
 #include "Vehicles/FortVehicleSeatComponent.h"
 #include "Vehicles/FortVehicleSeatWeaponComponent.h"
 #include "Weapons/FortWeapon.h"
@@ -1694,7 +1695,11 @@ void AFortAthenaVehicle::OnExitVehicleHK(IFortVehicleInterface* This, AFortPawn*
     {
         (*Original)(This, Pawn, SeatIdx);
     }
-    reinterpret_cast<AFortAthenaVehicle*>(reinterpret_cast<uint8_t*>(This) - VehicleInterfaceOffset)->OnExitVehicle(Pawn, SeatIdx);
+    AFortAthenaVehicle* const Vehicle = reinterpret_cast<AFortAthenaVehicle*>(reinterpret_cast<uint8_t*>(This) - VehicleInterfaceOffset);
+    Vehicle->OnExitVehicle(Pawn, SeatIdx);
+#if WITH_SERVER_CODE
+    AFortVehicleManager::OnVehicleLeftByRider(Vehicle);
+#endif
 }
 
 void AFortAthenaVehicle::PostPawnExitSeatHK(IFortVehicleInterface* This, AFortPawn* Pawn, int32_t SeatIdx)

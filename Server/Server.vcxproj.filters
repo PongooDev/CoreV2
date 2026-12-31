@@ -3004,6 +3004,9 @@
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Vehicles\FortCharacterVehicle.h">
       <Filter>FortniteGame\Source\FortniteGame\Public\Vehicles</Filter>
     </ClInclude>
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Vehicles\FortVehicleManager.h">
+      <Filter>FortniteGame\Source\FortniteGame\Public\Vehicles</Filter>
+    </ClInclude>
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Vehicles\FortCharacterVehicle_Ostrich.h">
       <Filter>FortniteGame\Source\FortniteGame\Public\Vehicles</Filter>
     </ClInclude>
@@ -4482,6 +4485,9 @@
       <Filter>FortniteGame\Source\FortniteGame\Private\Weapons</Filter>
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Vehicles\FortCharacterVehicle.cpp">
+      <Filter>FortniteGame\Source\FortniteGame\Private\Vehicles</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Vehicles\FortVehicleManager.cpp">
       <Filter>FortniteGame\Source\FortniteGame\Private\Vehicles</Filter>
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Vehicles\FortCharacterVehicle_Ostrich.cpp">

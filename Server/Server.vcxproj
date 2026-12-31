@@ -813,6 +813,7 @@
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Weapons\FortProjectileAthena.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Weapons\FortProjectileMovementComponent.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Vehicles\FortCharacterVehicle.h" />
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Vehicles\FortVehicleManager.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Vehicles\FortCharacterVehicle_Ostrich.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Vehicles\FortVehicleSeatWeaponComponent.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Weapons\FortWeaponRangedMountedCannon.h" />
@@ -1311,6 +1312,7 @@
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Weapons\FortWeapon.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Weapons\FortProjectileAthena.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Vehicles\FortCharacterVehicle.cpp" />
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Vehicles\FortVehicleManager.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Vehicles\FortCharacterVehicle_Ostrich.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Vehicles\FortVehicleSeatWeaponComponent.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Weapons\FortWeaponRanged.cpp" />

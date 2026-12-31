@@ -1270,6 +1270,17 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
         const int32_t StartingPlayers = *reinterpret_cast<const int32_t*>(reinterpret_cast<const uint8_t*>(GameState) + Natives::AFortGameStateAthena_StartingPlayers);
         *reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(AthenaState) + Natives::AFortPlayerStateAthena_PlayersOutlived) = StartingPlayers - Natives::AFortPlayerControllerAthena_CountTeammatesOut(this) - GameState->PlayersLeft;
     }
+    else if (Natives::AFortPlayerStateAthena_StartingTeamSize > 0 && AFortGameModeAthena::HasAlivePlayers())
+    {
+        // From 5.21 a win counts the starting players (15.21 0x213CD70: PlayersLeft and PlayerBotsLeft) less the team's size
+        // then, and only for a player still at -1 (0x2105EC9). So a death counted here, in the body the builds lack: the same
+        // count as above, with the teammates out worked out from the team's size.
+        const auto MemberAt = [](const void* Object, ptrdiff_t Offset) { return *reinterpret_cast<const int32_t*>(reinterpret_cast<const uint8_t*>(Object) + Offset); };
+        const int32_t TeamSize = MemberAt(AthenaState, Natives::AFortPlayerStateAthena_StartingTeamSize);
+        const int32_t TeammatesOut = FMath::Max(TeamSize - 1 - GameMode->CountTeammatesInMatch(reinterpret_cast<const AController*>(this)), 0);
+        const int32_t Outlived = MemberAt(GameState, Natives::AFortGameStateAthena_StartingPlayers) - TeammatesOut - GameState->GetPlayersLeft().Total;
+        *reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(AthenaState) + Natives::AFortPlayerStateAthena_PlayersOutlived) = FMath::Max(Outlived, 0);
+    }
     UE_LOG(LogFortDeath, Log, TEXT("FortGameModeAthena: Player [%s] killed after %d seconds.  Removing from alive players list."), *AthenaState->GetPlayerName(), static_cast<int32_t>(AthenaState->SecondsAlive));
 
     // The team's place is the teams left when its last player is out (before this one is taken off the count).

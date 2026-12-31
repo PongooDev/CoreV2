@@ -33486,10 +33486,11 @@ bool Finder::ResolveAthenaPawnDiedLive(ptrdiff_t PlaceOffset, ptrdiff_t SecondsA
     Natives::AFortPlayerControllerAthena_UpdateTeamMembersIndex = UpdateTeamMembersIndex;
     if (OutlivedStore)
     {
-        // Left unset where the game counts it (bOutlivedByGame), so the restored handler leaves the count to the game.
+        // Unset where the game counts by the team's size (bOutlivedByGame), which the restored handler then does too.
         Natives::AFortPlayerControllerAthena_CountTeammatesOut = CountCall ? reinterpret_cast<decltype(Natives::AFortPlayerControllerAthena_CountTeammatesOut)>(Finder::RelativeTarget(CountCall, 1, 5)) : nullptr;
         Natives::AFortGameStateAthena_StartingPlayers = *reinterpret_cast<const int32_t*>(StartingPlayersLoad + 2);
         Natives::AFortPlayerStateAthena_PlayersOutlived = *reinterpret_cast<const int32_t*>(OutlivedStore + 2);
+        Natives::AFortPlayerStateAthena_StartingTeamSize = bOutlivedByGame ? *reinterpret_cast<const int32_t*>(SecondsAliveStore + 14) : -1;
     }
     bResolved = true;
 

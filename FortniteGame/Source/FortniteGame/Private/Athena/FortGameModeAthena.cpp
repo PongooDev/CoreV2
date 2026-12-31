@@ -1256,6 +1256,11 @@ APawn* AFortGameModeAthena::SpawnDefaultPawnFor_Implementation(AController* NewP
     // ResurrectionLocation), and FinishRestartPlayer (0xF08870) leaves the pawn there unless the van reboots in the air.
     AFortPlayerStateAthena* SpawnState = NewPlayer ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(NewPlayer->PlayerState))) : nullptr;
     const bool bRebooting = SpawnState && AFortPlayerStateAthena::HasResurrection() && SpawnState->bResurrectingNow;
+    if (bRebooting && Natives::AFortPlayerStateAthena_StartingTeamSize > 0)
+    {
+        // Back in the match: the team's win counts only for a player still without a count (-1, 15.21 0x2105EC9).
+        *reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(SpawnState) + Natives::AFortPlayerStateAthena_PlayersOutlived) = -1;
+    }
     // Operation: Infiltration's players restart at their side's start (FortGameModeAthena_ChoosePlayerStartCustom, 14.10
     // 0x2176B70), and its FortGameModeAthena_OnFinishRestartPlayer (0x2177440) clears the respawn place.
     const bool bRoundStart = !Aircraft && AFortAthenaMutator_RoundHelper::IsUsedSpawnSlot(StartSpot);
@@ -6990,9 +6995,14 @@ void AFortGameModeAthena::K2_OnLogout(AController* ExitingController)
 bool AFortGameModeAthena::HasTeammateInMatch(const AController* Controller)
 {
     // Without the list a teammate may be in.
+    return !HasAlivePlayers() || CountTeammatesInMatch(Controller) > 0;
+}
+
+int32_t AFortGameModeAthena::CountTeammatesInMatch(const AController* Controller)
+{
     if (!HasAlivePlayers())
     {
-        return true;
+        return 0;
     }
     const auto TeamOf = [](const AController* Member) -> int32_t
     {
@@ -7001,12 +7011,13 @@ bool AFortGameModeAthena::HasTeammateInMatch(const AController* Controller)
     };
     const int32_t Team = TeamOf(Controller);
     const auto IsTeammate = [&](const AController* Member) { return Member != Controller && Team != INDEX_NONE && TeamOf(Member) == Team; };
+    int32_t NumTeammates = 0;
     const TArray<AFortPlayerControllerAthena*>& Players = AlivePlayers;
     for (AFortPlayerControllerAthena* const Player : Players)
     {
         if (IsTeammate(reinterpret_cast<const AController*>(Player)))
         {
-            return true;
+            ++NumTeammates;
         }
     }
     if (HasAliveBots())
@@ -7016,11 +7027,11 @@ bool AFortGameModeAthena::HasTeammateInMatch(const AController* Controller)
         {
             if (IsTeammate(reinterpret_cast<const AController*>(Bot)))
             {
-                return true;
+                ++NumTeammates;
             }
         }
     }
-    return false;
+    return NumTeammates;
 }
 
 void AFortGameModeAthena::OnTeamBotOut(AFortAthenaAIBotController* Bot, AFortPlayerStateAthena* BotState)

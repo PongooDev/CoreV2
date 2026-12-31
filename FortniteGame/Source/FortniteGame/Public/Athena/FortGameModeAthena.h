@@ -179,6 +179,8 @@ public:
     static bool HasAliveBots() { return Member_AliveBots.IsAvailable(); }
     // Core's: whether another of the controller's team is among them, on the ground or still in the bus.
     bool HasTeammateInMatch(const AController* Controller);
+    // How many of them.
+    int32_t CountTeammatesInMatch(const AController* Controller);
     // The alive players on each team (3.2's int32 TeamAlivePlayers[100], index: the team less HumanPvP_Team1), as
     // AddToAlivePlayers and RemoveFromAlivePlayers count them; TeamsLeft follows its teams above 0.
     // From 14.20 (CL-14354056) a TArray<int32> with the same index (AddToAlivePlayers 0x1FE13F0), which InitializeTeams

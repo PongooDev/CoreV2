@@ -1602,6 +1602,8 @@ namespace Natives
     inline int32_t (*AFortPlayerControllerAthena_CountTeammatesOut)(AFortPlayerControllerAthena* This) = nullptr;
     inline ptrdiff_t AFortGameStateAthena_StartingPlayers = -1;
     inline ptrdiff_t AFortPlayerStateAthena_PlayersOutlived = -1;
+    // From 5.21, where the game counts no teammates out: the player's team size as the aircraft starts (15.21 +0x12F0).
+    inline ptrdiff_t AFortPlayerStateAthena_StartingTeamSize = -1;
     // AFortPlayerStateAthena::WeakSpotCount (21.40's name; unreflected, 11.00 CL-9562734 +0xE1C): the player's run of
     // consecutive weak spot hits, which ABuildingSMActor::OnDamageServer copies from the controller's FBuildingWeakSpotData
     // and the quest condition context reads as Athena.WeakSpotCount (Finder::ResolvePlayerStateWeakSpotCount).

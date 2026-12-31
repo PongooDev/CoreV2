@@ -100,11 +100,12 @@ UFortWorldItemDefinition* AFortPlayerControllerAthena::GetLoadoutPickaxe()
     return Pickaxe ? static_cast<UFortWeaponItemDefinition*>(Pickaxe->WeaponDefinition) : nullptr;
 }
 
-// Takes the outfit off the loaded definitions of T that ask for one (this server's copies only); whether any did.
+// Takes the outfit off the loaded definitions of T that ask for one (this server's copies only), and keeps their names.
+static TArray<FName> OutfitLockedCosmetics;
+
 template <class T>
-static bool ClearRequiredOutfits()
+static void ClearRequiredOutfits()
 {
-    bool bCleared = false;
     for (TObjectIterator<T> It; It && T::HasExclusiveRequiresOutfitTags(); ++It)
     {
         FGameplayTagContainer& Tags = It->ExclusiveRequiresOutfitTags;
@@ -112,10 +113,12 @@ static bool ClearRequiredOutfits()
         {
             Tags.GameplayTags.Empty();
             Tags.ParentTags.Empty();
-            bCleared = true;
+            if (!OutfitLockedCosmetics.Contains(It->GetFName()))
+            {
+                OutfitLockedCosmetics.Add(It->GetFName());
+            }
         }
     }
-    return bCleared;
 }
 
 void AFortPlayerControllerAthena::RestoreOutfitLockedCosmetics(AFortPlayerPawnAthena* Pawn)
@@ -124,24 +127,28 @@ void AFortPlayerControllerAthena::RestoreOutfitLockedCosmetics(AFortPlayerPawnAt
     // The athena profile's loadout (15.30 0x2564A20) ends by dropping a glider or pickaxe whose ExclusiveRequiresOutfitTags
     // the outfit hasn't (0x2589FE0). The host's switch is the build's own console variable for the emotes with such a rule
     // (UFortMontageItemDefinitionBase::CanActivateMontageItem, 0x25A2060), which the backend's DefaultEngine.ini sets here and
-    // on the clients; Core reads it for these two as well. The build that dropped them loaded their definitions, so the rule
-    // is taken off those and the loadout built again; later builds of it find no rule.
+    // on the clients; Core reads it for these two as well, but at 1 only: 2 is a host who wants the emotes alone. The build
+    // that dropped them loaded their definitions, so the rule is taken off those and the loadout built again. Always, not
+    // only when a rule was still there: another player's possess may have taken it off after this loadout was built.
     IConsoleVariable* const Forced = Role == ROLE_Authority && HasCosmeticLoadout() && UAthenaPickaxeItemDefinition::HasExclusiveRequiresOutfitTags() && Natives::IConsoleManager_Singleton
         ? IConsoleManager::Get().FindConsoleVariable(L"ItemAccess.ForcedMontageAccess") : nullptr;
-    if (!Forced || Forced->GetInt() == 0)
+    if (!Forced || Forced->GetInt() != 1)
     {
         return;
     }
-    const bool bGliders = ClearRequiredOutfits<UAthenaGliderItemDefinition>();
-    const bool bPickaxes = ClearRequiredOutfits<UAthenaPickaxeItemDefinition>();
     UScriptStruct* const LoadoutStruct = FFortAthenaLoadout::StaticStruct();
-    if (!(bGliders || bPickaxes) || !LoadoutStruct || !FFortAthenaLoadout::HasGlider() || !Finder::ResolveAthenaLoadoutWithOverridesLive())
+    if (!LoadoutStruct || !FFortAthenaLoadout::HasGlider() || !Finder::ResolveAthenaLoadoutWithOverridesLive())
     {
         return;
     }
+    bool bValid = false;
+    // A dropped item's definition has nothing that keeps it loaded: this build loads it again if it was collected since.
+    FStructOnScope Loaded(LoadoutStruct);
+    Natives::AFortPlayerController_GetAthenaLoadoutWithOverridesInternal(this, reinterpret_cast<FFortAthenaLoadout*>(Loaded.GetStructMemory()), true, &bValid);
+    ClearRequiredOutfits<UAthenaGliderItemDefinition>();
+    ClearRequiredOutfits<UAthenaPickaxeItemDefinition>();
     FStructOnScope Built(LoadoutStruct);
     const FFortAthenaLoadout* const New = reinterpret_cast<const FFortAthenaLoadout*>(Built.GetStructMemory());
-    bool bValid = false;
     Natives::AFortPlayerController_GetAthenaLoadoutWithOverridesInternal(this, reinterpret_cast<FFortAthenaLoadout*>(Built.GetStructMemory()), true, &bValid);
     if (!bValid)
     {
@@ -149,8 +156,11 @@ void AFortPlayerControllerAthena::RestoreOutfitLockedCosmetics(AFortPlayerPawnAt
     }
     const auto Take = [New](FFortAthenaLoadout& Loadout)
     {
-        UAthenaGliderItemDefinition* const Glider = New->Glider;
-        UAthenaPickaxeItemDefinition* const Pickaxe = New->Pickaxe;
+        // Only what had the rule: a mode's own glider or pickaxe stays.
+        UAthenaGliderItemDefinition* Glider = New->Glider;
+        Glider = Glider && OutfitLockedCosmetics.Contains(Glider->GetFName()) ? Glider : nullptr;
+        UAthenaPickaxeItemDefinition* Pickaxe = New->Pickaxe;
+        Pickaxe = Pickaxe && OutfitLockedCosmetics.Contains(Pickaxe->GetFName()) ? Pickaxe : nullptr;
         const bool bChanged = (Glider && Glider != static_cast<UAthenaGliderItemDefinition*>(Loadout.Glider)) || (Pickaxe && Pickaxe != static_cast<UAthenaPickaxeItemDefinition*>(Loadout.Pickaxe));
         if (Glider)
         {

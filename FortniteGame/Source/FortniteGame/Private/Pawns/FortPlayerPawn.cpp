@@ -1782,6 +1782,19 @@ void AFortPlayerPawn::HookGroupEmoteNative()
     UE_LOG(LogFortPlayerPawn, Log, TEXT("Hook AFortPlayerPawn::PlayGroupEmote: native"));
 }
 
+// ApplyGadgetData's and RemoveGadgetData's ends on the authority (6.21 0x1021AA0, 0x103CE00), where 16.00 has the calls inlined away.
+static void PushGadgetOverrides(AFortPlayerPawn* Pawn, UFortGadgetItemDefinition* Gadget)
+{
+    Pawn->PushAnimBPOverride(Gadget->GadgetPriority, Gadget->AnimBPOverride.LoadSynchronous());
+    Pawn->PushFootstepBankOverride(Gadget->GadgetPriority, Gadget->FootstepBankOverride.LoadSynchronous());
+}
+
+static void PopGadgetOverrides(AFortPlayerPawn* Pawn, UFortGadgetItemDefinition* Gadget)
+{
+    Pawn->PopAnimBPOverride(Gadget->GadgetPriority, Gadget->AnimBPOverride.LoadSynchronous());
+    Pawn->PopFootstepBankOverride(Gadget->GadgetPriority, Gadget->FootstepBankOverride.LoadSynchronous());
+}
+
 void AFortPlayerPawn::HookNatives()
 {
     // Its exec is shared with other stubs, so the UFunction gets its own native.
@@ -1839,6 +1852,18 @@ void AFortPlayerPawn::HookNatives()
         if (Site && Stub && Finder::RelativeTarget(reinterpret_cast<uintptr_t>(Site), 1, 5) == Stub)
         {
             Hooks::RedirectCall(Name, Site, Destination);
+        }
+    }
+    for (const auto& [Inlined, Destination, Name] : {
+             MakeTuple(Calls.InlinedPush, reinterpret_cast<void*>(&PushGadgetOverrides), L"UFortGadgetItemDefinition::ApplyGadgetData -> AFortPlayerPawn's override pushes (inlined away)"),
+             MakeTuple(Calls.InlinedPop, reinterpret_cast<void*>(&PopGadgetOverrides), L"UFortGadgetItemDefinition::RemoveGadgetData -> AFortPlayerPawn's override pops (inlined away)") })
+    {
+        if (Inlined.Site)
+        {
+            // mov rcx, <pawn>; mov rdx, <definition>
+            const uint8_t Arguments[] = { static_cast<uint8_t>(0x48 | (Inlined.PawnRegister >> 3)), 0x8B, static_cast<uint8_t>(0xC8 | (Inlined.PawnRegister & 7)),
+                static_cast<uint8_t>(0x48 | (Inlined.DefinitionRegister >> 3)), 0x8B, static_cast<uint8_t>(0xD0 | (Inlined.DefinitionRegister & 7)) };
+            Hooks::InsertCall(Name, Inlined.Site, Arguments, sizeof(Arguments), Destination, Inlined.Return);
         }
     }
 }

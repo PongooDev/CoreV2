@@ -26420,6 +26420,42 @@ static uintptr_t GadgetDataFunction(const wchar_t* Text, bool bRemove)
     return Found[bRemove ? 1 : 0];
 }
 
+// 16.00 (CL-15685441) has the empty pushes and pops inlined; the loads of what they took are left, their results unused: test pawn,
+// pawn; je End; lea rdx, [definition+AnimBPOverride]; ... call (its LoadSynchronous); ... lea rcx, [definition+FootstepBankOverride];
+// call; End (ApplyGadgetData 0x475BAC1 to 0x475BAED, RemoveGadgetData 0x476CE98 to 0x476CECC).
+static Finder::FGadgetOverrideCalls::FInlined InlinedGadgetOverrides(uintptr_t Function, ptrdiff_t AnimBPOverrideOffset, ptrdiff_t FootstepBankOverrideOffset)
+{
+    Finder::FGadgetOverrideCalls::FInlined Found;
+    const uintptr_t FunctionEnd = Finder::HasColdPieces() ? Finder::FunctionEnd(Function) : 0;
+    for (uintptr_t Site = Function + 5; FunctionEnd && Site + 7 <= FunctionEnd; ++Site)
+    {
+        // lea rdx, [reg+AnimBPOverride] behind a je rel8 behind a test r64, r64 of one register.
+        if ((Byte(Site) & 0xFE) != 0x48 || Byte(Site + 1) != 0x8D || (Byte(Site + 2) & 0xF8) != 0x90 || (Byte(Site + 2) & 7) == 4
+            || *reinterpret_cast<const int32_t*>(Site + 3) != static_cast<int32_t>(AnimBPOverrideOffset) || Byte(Site - 2) != 0x74)
+        {
+            continue;
+        }
+        const uint8_t TestRex = Byte(Site - 5);
+        const uint8_t TestModRm = Byte(Site - 3);
+        const uintptr_t End = Site + Byte(Site - 1);
+        const uintptr_t Lea = End - 12;
+        if ((TestRex != 0x48 && TestRex != 0x4D) || Byte(Site - 4) != 0x85 || (TestModRm & 0xC0) != 0xC0 || ((TestModRm >> 3) & 7) != (TestModRm & 7)
+            || Byte(Site - 1) >= 0x80 || End > FunctionEnd || Lea < Site + 16 || Byte(Lea) != Byte(Site) || Byte(Lea + 1) != 0x8D || Byte(Lea + 2) != (0x88 | (Byte(Site + 2) & 7))
+            || *reinterpret_cast<const int32_t*>(Lea + 3) != static_cast<int32_t>(FootstepBankOverrideOffset) || Byte(Lea + 7) != 0xE8)
+        {
+            continue;
+        }
+        Found.Site = reinterpret_cast<uint8_t*>(Site);
+        Found.Return = reinterpret_cast<uint8_t*>(End);
+        Found.PawnRegister = static_cast<uint8_t>((TestModRm & 7) | (TestRex == 0x4D ? 8 : 0));
+        Found.DefinitionRegister = static_cast<uint8_t>((Byte(Site + 2) & 7) | ((Byte(Site) & 1) << 3));
+        Log::Info(L"Finder: the gadget overrides of 0x{:X} are inlined away at 0x{:X} (pawn in register {}, definition in {})", Function - Finder::ImageBase(), Site - Finder::ImageBase(),
+            Found.PawnRegister, Found.DefinitionRegister);
+        break;
+    }
+    return Found;
+}
+
 Finder::FGadgetOverrideCalls Finder::GadgetOverrideCalls(ptrdiff_t GadgetPriorityOffset, ptrdiff_t AnimBPOverrideOffset, ptrdiff_t FootstepBankOverrideOffset)
 {
     // UFortGadgetItemDefinition::ApplyGadgetData (6.21 0x1021AA0) ends, on the authority and with the controller's pawn,
@@ -26491,6 +26527,10 @@ Finder::FGadgetOverrideCalls Finder::GadgetOverrideCalls(ptrdiff_t GadgetPriorit
         {
             Anim = reinterpret_cast<uint8_t*>(Sites[0]);
             Footstep = reinterpret_cast<uint8_t*>(Sites[1]);
+        }
+        else if (const FGadgetOverrideCalls::FInlined Inlined = InlinedGadgetOverrides(Function, AnimBPOverrideOffset, FootstepBankOverrideOffset); Inlined.Site)
+        {
+            (&Anim == &Calls.PushAnim ? Calls.InlinedPush : Calls.InlinedPop) = Inlined;
         }
         else
         {

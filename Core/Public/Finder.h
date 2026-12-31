@@ -1258,6 +1258,17 @@ namespace Finder
         uint8_t* PushFootstep = nullptr;
         uint8_t* PopAnim = nullptr;
         uint8_t* PopFootstep = nullptr;
+        // 16.00 on (HasColdPieces), where the calls are gone: the code that still loads the overrides, what comes after it and the
+        // registers (0 rax to 15 r15) with the pawn and the definition there.
+        struct FInlined
+        {
+            uint8_t* Site = nullptr;
+            uint8_t* Return = nullptr;
+            uint8_t PawnRegister = 0;
+            uint8_t DefinitionRegister = 0;
+        };
+        FInlined InlinedPush;
+        FInlined InlinedPop;
     };
     // UFortGadgetItemDefinition::ApplyGadgetData's stripped call of AFortPlayerController::DropAllItems, for a gadget with
     // bDropAllOnEquip (its byte's offset and mask). Null where the build doesn't have it in that shape.

@@ -613,12 +613,14 @@ void AFortAthenaMutator_Uranium::HandleRoundPhase(EUraniumRoundPhase NewRoundPha
         // CheckIfGameShouldEnd, which no build keeps.
         const TArray<uint8_t>& RoundWinners = RoundClockOf(this).RoundWinners;
         const EUraniumGameEndedReason Reason = CheckIfGameShouldEnd(static_cast<int8_t>(RoundData.CurrentRoundNumber - 1), RoundWinners.Num() > 0 ? RoundWinners[RoundWinners.Num() - 1] : 0xFF);
-        if (Reason == EUraniumGameEndedReason::EarlyGameEnd_BlowOut || Reason == EUraniumGameEndedReason::EarlyGameEnd_OutNumbered)
+        // Core's: an outnumbered team plays on. Epic's rule ends full matches that players left; on a private server two
+        // against one is how the match started, and it would always end after round 1.
+        const bool bPlaysOn = Reason == EUraniumGameEndedReason::GameIsStillInProgress || Reason == EUraniumGameEndedReason::EarlyGameEnd_OutNumbered;
+        if (Reason == EUraniumGameEndedReason::EarlyGameEnd_BlowOut)
         {
-            UE_LOG(LogFortUranium, Log, TEXT("Operation: Payload: the match ends after round %d of %d, %s"), static_cast<int32_t>(RoundData.CurrentRoundNumber), static_cast<int32_t>(NumberOfRounds),
-                Reason == EUraniumGameEndedReason::EarlyGameEnd_BlowOut ? TEXT("the lead is too big") : TEXT("the losing team is outnumbered"));
+            UE_LOG(LogFortUranium, Log, TEXT("Operation: Payload: the match ends after round %d of %d, the lead is too big"), static_cast<int32_t>(RoundData.CurrentRoundNumber), static_cast<int32_t>(NumberOfRounds));
         }
-        Next = Reason == EUraniumGameEndedReason::GameIsStillInProgress ? EUraniumRoundPhase::FadeOut : EUraniumRoundPhase::EndGame;
+        Next = bPlaysOn ? EUraniumRoundPhase::FadeOut : EUraniumRoundPhase::EndGame;
         break;
     }
     case EUraniumRoundPhase::FadeOut:
@@ -1246,8 +1248,7 @@ EUraniumGameEndedReason AFortAthenaMutator_Uranium::CheckIfGameShouldEnd(int8_t 
             ++(static_cast<uint8_t>(AthenaState->TeamIndex) == JustCompletedRoundWinningTeam ? Winners : Others);
         }
     }
-    // Core's: with nobody on the other team (one side alone on a private server) all rounds are played. Epic's ends there too.
-    if (Others > 0 && static_cast<float>(Others) <= EarlyEndGame_OutNumberedPercent.GetValueAtLevel(0.0f) * static_cast<float>(Winners))
+    if (static_cast<float>(Others) <= EarlyEndGame_OutNumberedPercent.GetValueAtLevel(0.0f) * static_cast<float>(Winners))
     {
         return EUraniumGameEndedReason::EarlyGameEnd_OutNumbered;
     }

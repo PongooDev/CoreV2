@@ -349,8 +349,8 @@ public:
     // by its blacklists; its evaluate (0x12DB100) blacklists for good an element whose EntryState (element +0xD, set by
     // the add) is 1, and checks a pickup's item but never a container's searched state; no other user of the octree's id
     // map (+0x420) writes the state. So an opened chest left in the octree draws each bot once, and taking it out at the
-    // search is the build's only way to stop that. RemoveInvalidChestFromOctreeProbability is 0 on 11.20, so Epic's later
-    // service most likely kept such chests in with state 1 instead: either way bots don't walk to them.
+    // search is the build's only way to stop that. RemoveInvalidChestFromOctreeProbability is 0 on 11.20, and Epic's later
+    // service keeps such chests in with state 1 (UAthenaAIServiceLoot::UnregisterChestLoot).
     bool RemoveLootActor(AActor* LootActor);
     // A tossed pickup came to rest (AFortPickup::OnServerStopCallback): its octree element moves to where it lies, and it
     // counts as new loot (UpdateLastNewPickupLootTime). 21.40's UAthenaAIServiceLoot tracks moving loot (MovingLoots,

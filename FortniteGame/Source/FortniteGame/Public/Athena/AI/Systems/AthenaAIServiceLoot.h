@@ -31,6 +31,8 @@ public:
     // The build's (0x1E27CB0) for a supply drop it doesn't have yet; it starts UpdateSupplyDropStatus's timer.
     void RegisterSupplyDrop(AFortAthenaSupplyDrop& SupplyDrop);
     void UnregisterPickupLoot(AFortPickup& Pickup);
+    // An opened chest stays in as searched: UFortAthenaAIBotEvaluator_Loot's EvaluateNearestLoot (15.21 0x1FEE0A0) reads
+    // that only within the skill set's LootStateEvaluationRadius and then excludes it for good, so a bot can walk up to it.
     void UnregisterChestLoot(ABuildingContainer& Container);
     void UnregisterSupplyDrop(AFortAthenaSupplyDrop& SupplyDrop);
 

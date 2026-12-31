@@ -36,12 +36,18 @@ void UAthenaAIServiceLoot::RegisterPickupLoot(AFortPickup& Pickup)
 #endif
 }
 
+#if WITH_SERVER_CODE
+static bool IsContainerSearched(ABuildingContainer& Container)
+{
+    return (Natives::ABuildingContainer_SpawnLootIndex >= 0 || Finder::ResolveBuildingLootLive()) && Container.IsAlreadySearched(nullptr);
+}
+#endif
+
 void UAthenaAIServiceLoot::RegisterChestLoot(ABuildingContainer& Container)
 {
 #if WITH_SERVER_CODE
     // ELootElementState: 1 for a searched container, as LookForExistingLootActors passes it.
-    const bool bSearched = (Natives::ABuildingContainer_SpawnLootIndex >= 0 || Finder::ResolveBuildingLootLive()) && Container.IsAlreadySearched(nullptr);
-    Natives::UAthenaAIServiceLoot_RegisterChestLoot(this, &Container, bSearched ? 1 : 0);
+    Natives::UAthenaAIServiceLoot_RegisterChestLoot(this, &Container, IsContainerSearched(Container) ? 1 : 0);
 #endif
 }
 
@@ -75,7 +81,17 @@ void UAthenaAIServiceLoot::UnregisterPickupLoot(AFortPickup& Pickup)
 
 void UAthenaAIServiceLoot::UnregisterChestLoot(ABuildingContainer& Container)
 {
+#if WITH_SERVER_CODE
+    // 21.40 (0x1536CA8D0) rolls RemoveInvalidChestFromOctreeProbability (0 in 15.21's constructor): removed, else
+    // FAILootOctree::SetLootElementState 1. Core doesn't resolve that one: RegisterChestLoot (15.21 0x204B650) makes the
+    // same roll for a searched container, and the element's id is the container's object index either way.
     RemoveLootActor(Container);
+    // Core's: one killed or never opened leaves the octree (the bus-time spawn-percent roll kills containers).
+    if (!Container.IsPendingKill() && !Container.bDestroyed && IsContainerSearched(Container))
+    {
+        RegisterChestLoot(Container);
+    }
+#endif
 }
 
 void UAthenaAIServiceLoot::UnregisterSupplyDrop(AFortAthenaSupplyDrop& SupplyDrop)

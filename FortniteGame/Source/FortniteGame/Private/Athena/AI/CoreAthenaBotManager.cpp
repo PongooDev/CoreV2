@@ -974,7 +974,7 @@ static void ApplyMutatorHealthAndShieldToRestartedBot(AFortAthenaAIBotController
     }
     const float HealthBefore = BotPawn->GetHealth();
     const float ShieldBefore = BotPawn->GetShield();
-    const bool bApplied = GameState->ApplyMutatorHealthAndShield(Bot);
+    const bool bApplied = GameState->EvaluateHealthAndShieldMutators(Bot);
     static int32_t Logged = 0;
     if (Logged++ < 5)
     {

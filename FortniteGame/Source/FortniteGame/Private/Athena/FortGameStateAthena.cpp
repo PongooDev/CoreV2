@@ -342,10 +342,10 @@ void AFortGameStateAthena::AdjustResourcesEarned(APawn* Pawn, float& ResourcesEa
 #endif
 }
 
-bool AFortGameStateAthena::ApplyMutatorHealthAndShield(AController* Controller)
+bool AFortGameStateAthena::EvaluateHealthAndShieldMutators(AController* Controller)
 {
 #if WITH_SERVER_CODE
-    return Controller && Finder::ResolveRestartHealthAndShieldLive() && Natives::AFortGameStateAthena_ApplyMutatorHealthAndShield(this, Controller);
+    return Controller && Finder::ResolveRestartHealthAndShieldLive() && Natives::AFortGameStateAthena_EvaluateHealthAndShieldMutators(this, Controller);
 #else
     return false;
 #endif

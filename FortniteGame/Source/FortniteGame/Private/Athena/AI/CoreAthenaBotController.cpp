@@ -3045,12 +3045,12 @@ void FCoreAthenaBotController::ApplyGameStateModifiers(AFortPlayerPawnAthena* Pa
     // The playlist's health and shield mutator (9.30 CL-7095426 Team Splashdown, Playlist_Bison_Respawn:
     // BisonMutator_HealthAndShieldSet_Respawn_C, an AFortAthenaMutator_HealthAndShield with MaxHealth 30, ForceOverride),
     // which AFortGameModeAthena::RestartPlayer's last step gives a restarted player's pawn (the game state's
-    // ApplyMutatorHealthAndShield, Finder::ResolveRestartHealthAndShieldLive). A bot isn't restarted (CoreV2 #751), so
+    // EvaluateHealthAndShieldMutators, Finder::ResolveRestartHealthAndShieldLive). A bot isn't restarted (CoreV2 #751), so
     // the step runs here once its pawn is possessed, after the admin panel's health and the modifiers, as for a player.
     // Only with such a mutator active, so other playlists, and builds before 6.01 that lack the class, call nothing.
     AFortGameStateAthena* const GameState = Cast<AFortGameStateAthena>(GameStateObject);
     AAIController* const AIController = GameState && GameState->HasActiveHealthAndShieldMutator() ? Controller.Get() : nullptr;
-    if (AIController && GameState->ApplyMutatorHealthAndShield(AIController))
+    if (AIController && GameState->EvaluateHealthAndShieldMutators(AIController))
     {
         static int32_t LoggedHealthAndShield = 0;
         if (LoggedHealthAndShield < 2)

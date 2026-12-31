@@ -911,7 +911,7 @@ void AFortAthenaMutator_Cobalt::TeleportPlayersToStormShields()
                 }
                 if (bResetHealthAndShield && !bWaitsToRespawn)
                 {
-                    Restored += HealthGameState->ApplyMutatorHealthAndShield(Controller) ? 1 : 0;
+                    Restored += HealthGameState->EvaluateHealthAndShieldMutators(Controller) ? 1 : 0;
                 }
                 // The curve tables of 14.10's Operation: Knockout have no row for the distance, so it is the bare 1 there: a team's
                 // third and fourth had no room, TeleportTo refused them and they died where they had stood. No closer than

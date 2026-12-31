@@ -2802,6 +2802,18 @@ AFortPickup* AFortPlayerController::SpawnDropPickup(const FFortItemEntry& ItemEn
     return CallVirtual<AFortPickup*>(this, Natives::AFortPlayerController_SpawnDropPickupIndex, &ItemEntry, SpawnLocation, SpawnRotation);
 }
 
+#if WITH_SERVER_CODE
+// The definition's flag for the reason. 21.40's CanDropItemOnDeath (0x14AB22D10) is the flag for a death, or what the virtual
+// ShouldAlwaysDropItemOnDeathOrLogout (slot 978) says: false here, and in Battle Royale what can be dropped. No client build Core
+// supports reads either bit (12.21: no reader of UFortItemDefinition +0x323's bits 4 and 5).
+static bool HasDropFlagFor(const UFortWorldItem* Item, bool bDeath)
+{
+    const FFortItemEntry* const ItemEntry = Item ? &static_cast<const FFortItemEntry&>(Item->ItemEntry) : nullptr;
+    const UFortWorldItemDefinition* const ItemDefinition = ItemEntry ? Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(ItemEntry->ItemDefinition)) : nullptr;
+    return ItemDefinition && (bDeath ? ItemDefinition->ShouldDropOnDeath() : ItemDefinition->ShouldDropOnLogout());
+}
+#endif
+
 void AFortPlayerController::DropItemsOnPawnDestruction(EPawnDestructionReason Reason, const FGameplayTagContainer* DamageTags, AFortPawn* Pawn, bool* bOutDroppedBackpack)
 {
 #if WITH_SERVER_CODE
@@ -2809,7 +2821,7 @@ void AFortPlayerController::DropItemsOnPawnDestruction(EPawnDestructionReason Re
     // handler 0x1C67990 calls it at 0x1C67B34 with Death, MyFortPawn and its death report's bDroppedBackpack). No build
     // keeps the body, so its flow is a best guess from what is left around it: the intact ShouldDropItemsBasedOnTags (the
     // next slot) and the definitions' bDropOnDeath / bDropOnLogout,
-    // which nothing reads (21.40 adds ShouldAlwaysDropItemOnDeathOrLogout(const UFortWorldItem*, bool) for them). The
+    // which nothing reads (HasDropFlagFor). The
     // items flagged leave as whole stacks, each its own pickup tossed around the pawn, as Core's other death drops.
     // Two callers reach here: the pawn-death handler (Death) and AFortPlayerController::PawnPendingDestroy (Logout: the
     // pawn of a player who is disconnecting, 12.21 0x2251F60 calls it at 0x225202C with the pawn's tags, the pawn and a
@@ -2836,7 +2848,7 @@ void AFortPlayerController::DropItemsOnPawnDestruction(EPawnDestructionReason Re
         const UFortWorldItem* WorldItem = Instances[Index];
         const FFortItemEntry* ItemEntry = WorldItem ? &static_cast<const FFortItemEntry&>(WorldItem->ItemEntry) : nullptr;
         const UFortWorldItemDefinition* const ItemDefinition = ItemEntry ? Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(ItemEntry->ItemDefinition)) : nullptr;
-        if (ItemDefinition && ItemDefinition->CanBePickupWithCount(ItemEntry->Count) && ShouldAlwaysDropItemOnDeathOrLogout(WorldItem, bDeath))
+        if (ItemDefinition && ItemDefinition->CanBePickupWithCount(ItemEntry->Count) && HasDropFlagFor(WorldItem, bDeath))
         {
             Drops.Add(ItemEntry->ItemGuid);
         }
@@ -2895,15 +2907,6 @@ void AFortPlayerController::DropItemsOnPawnDestruction(EPawnDestructionReason Re
             bDeath ? TEXT("bDropOnDeath") : TEXT("bDropOnLogout"), Destroyed > 0 ? *FString::Printf(TEXT(", %d destroyed by their DropBehavior"), Destroyed) : TEXT(""));
     }
 #endif
-}
-
-bool AFortPlayerController::ShouldAlwaysDropItemOnDeathOrLogout(const UFortWorldItem* Item, bool bDeath)
-{
-    // 21.40's virtual (slot 978); no client build Core supports reads either bit (12.21: no reader of UFortItemDefinition
-    // +0x323's bits 4 and 5), so the body is the definition's flag for the reason.
-    const FFortItemEntry* const ItemEntry = Item ? &static_cast<const FFortItemEntry&>(Item->ItemEntry) : nullptr;
-    const UFortWorldItemDefinition* const ItemDefinition = ItemEntry ? Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(ItemEntry->ItemDefinition)) : nullptr;
-    return ItemDefinition && (bDeath ? ItemDefinition->ShouldDropOnDeath() : ItemDefinition->ShouldDropOnLogout());
 }
 
 bool AFortPlayerController::ShouldDropItemsBasedOnTags(EPawnDestructionReason Reason, const FGameplayTagContainer* DamageTags)

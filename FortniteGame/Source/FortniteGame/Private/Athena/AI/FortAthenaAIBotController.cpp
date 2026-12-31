@@ -368,7 +368,7 @@ void AFortAthenaAIBotController::SetStartupInventory(UFortAthenaAIBotInventoryIt
     if (BotGameState && BotGameState->HasActiveHealthAndShieldMutator())
     {
         const float HealthBefore = BotPawn->GetHealth();
-        const bool bApplied = BotGameState->ApplyMutatorHealthAndShield(this);
+        const bool bApplied = BotGameState->EvaluateHealthAndShieldMutators(this);
         static int32_t LoggedHealthAndShield = 0;
         if (LoggedHealthAndShield < 3)
         {

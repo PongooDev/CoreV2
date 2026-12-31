@@ -1202,7 +1202,7 @@ namespace Finder
     // mode's ReplicateHealthAndShield: its 100 MaxShield store (MaxShieldOffset, the player state's) and then its call on
     // the player state's PlayerTeamPrivate (PlayerTeamPrivateOffset). For Battle Royale's player bots' squad bar health.
     bool ResolveTeamPrivateHealthAndShieldLive(ptrdiff_t PlayerTeamPrivateOffset, ptrdiff_t MaxShieldOffset);
-    // Natives::AFortGameStateAthena_ApplyMutatorHealthAndShield: the last call of the Athena game mode's RestartPlayer
+    // Natives::AFortGameStateAthena_EvaluateHealthAndShieldMutators: the last call of the Athena game mode's RestartPlayer
     // (the slot GameModeBase's execRestartPlayer calls), made as (GameState, Controller).
     bool ResolveRestartHealthAndShieldLive();
     // Natives::AFortGameStateAthena_GetGravityDataForPawn: the call before AFortPawn::SetGravityJumpMultipliers in its

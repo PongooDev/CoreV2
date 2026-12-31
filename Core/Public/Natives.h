@@ -1756,11 +1756,11 @@ namespace Natives
     inline void (*AFortTeamPrivateInfo_AddPlayerState)(AFortTeamPrivateInfo* This, AFortPlayerStateZone* PlayerState) = nullptr;
     inline void (*AFortTeamPrivateInfo_RemovePlayerState)(AFortTeamPrivateInfo* This, AFortPlayerStateZone* PlayerState) = nullptr;
     // The game state's step at the end of AFortGameModeAthena::RestartPlayer (7.30 CL-4834550 0xD5A9F0, 7.40 0xD85AF0,
-    // 8.00 0xDA5070, 8.20 0xE9E060; no 21.40 name): the controller's pawn's MaxHealth, health, MaxShield and shield as
+    // 8.00 0xDA5070, 8.20 0xE9E060, 21.40 0x14900BDC0): the controller's pawn's MaxHealth, health, MaxShield and shield as
     // the mutators answer FortGameStateAthena_EvaluateMaxHealth to _EvaluateStartingShield (an island's
     // AFortAthenaMutator_HealthAndShield up to 8.00, its AFortAthenaMutator_TeamSettings in 8.20), set on the pawn when one
     // answers; true then. Finder::ResolveRestartHealthAndShieldLive.
-    inline bool (*AFortGameStateAthena_ApplyMutatorHealthAndShield)(AFortGameStateAthena* This, AController* Controller) = nullptr;
+    inline bool (*AFortGameStateAthena_EvaluateHealthAndShieldMutators)(AFortGameStateAthena* This, AController* Controller) = nullptr;
     // The game state's gravity for a pawn (no 21.40 name; 10.40 0x1200A40, 12.00 0x17EE600, 12.61 0x1978990, 13.00 0x1D7EA60):
     // the mutators around the pawn (its island's, then the game state's) asked in turn for FGravityMovementData's five
     // values; true when one answers. Finder::ResolveGravityDataForPawnLive.

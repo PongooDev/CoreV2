@@ -492,7 +492,8 @@ void AFortPlayerControllerAthena::DropInventoryOnDeath(AFortPawn* DeadPawn)
     // 0x2C0 0x80DB20, sized by the game mode's DeathPenaltyData) isn't called; Battle Royale's Anthem_DeathPenalty
     // (respawn delays only) would leave it empty anyway. Battle Royale drops each item as its own pickup: whole stacks of what
     // bCanBeDropped allows, so not the pickaxe or the edit tool, nor the building pieces (UFortBuildingItemDefinition's
-    // constructor 0x6249D0 clears it), with the weapons' loaded ammo. bDropOnDeath is not the rule: in 1.7.2's content
+    // constructor 0x6249D0 clears it), with the weapons' loaded ammo (21.40 0x14912C540). bDropOnDeath is
+    // not the rule (21.40's CanDropItemOnDeath, 0x14AB22D10, takes such an item as well, but nothing calls it): in 1.7.2's content
     // only Athena_Shields sets it, and in 11.20's the consumables, traps and some gadgets do but no gun. The warmup island respawns the player with what they hold, so nothing drops until the
     // aircraft, when a death is an elimination (0x437C30 takes the player out of the alive players after Warmup).
     UWorld* World = DeadPawn && Role == ROLE_Authority ? GetWorld() : nullptr;

@@ -404,9 +404,9 @@ public:
     // For a Pawn, where the build asks by pawn (Finder::ResolveGravityDataForPawnLive), its island's mutators come first.
     bool GetMutatorGravityData(FGravityMovementData& OutData, const APawn* Pawn = nullptr) const;
     // The health and shield a restarted player's pawn gets from the mutators (the game's own step at the end of
-    // AFortGameModeAthena::RestartPlayer): Natives::AFortGameStateAthena_ApplyMutatorHealthAndShield. Core's name
-    // (21.40 has only the mutators' FortGameStateAthena_GetMutatorTrackedHealthAndShield).
-    bool ApplyMutatorHealthAndShield(AController* Controller);
+    // AFortGameModeAthena::RestartPlayer): Natives::AFortGameStateAthena_EvaluateHealthAndShieldMutators (21.40
+    // 0x14900BDC0).
+    bool EvaluateHealthAndShieldMutators(AController* Controller);
     // Sets the match's game difficulty from the playlist's mutator (AFortAthenaMutator_GameDifficulty). Core's name.
     void ApplyMutatorGameDifficulty();
     // Whether an active AFortAthenaMutator_HealthAndShield (6.01+) is in the mutator list: the playlists whose restart

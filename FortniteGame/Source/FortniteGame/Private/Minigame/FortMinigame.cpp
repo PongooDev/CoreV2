@@ -244,7 +244,7 @@ static bool ApplyStartingHealthAndShield(AFortMinigame* Minigame, AController* C
     {
         AFortAthenaMutator_CreativeWeaponSettings::UpdatePlayerPickaxe(Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Controller)));
     }
-    if (!GameState || !GameState->ApplyMutatorHealthAndShield(Controller))
+    if (!GameState || !GameState->EvaluateHealthAndShieldMutators(Controller))
     {
         return false;
     }

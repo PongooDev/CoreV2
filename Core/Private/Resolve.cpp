@@ -34193,9 +34193,9 @@ bool Finder::ResolveTeamPrivateHealthAndShieldLive(ptrdiff_t PlayerTeamPrivateOf
 bool Finder::ResolveRestartHealthAndShieldLive()
 {
     static bool bSearched = false;
-    if (bSearched || Natives::AFortGameStateAthena_ApplyMutatorHealthAndShield)
+    if (bSearched || Natives::AFortGameStateAthena_EvaluateHealthAndShieldMutators)
     {
-        return Natives::AFortGameStateAthena_ApplyMutatorHealthAndShield != nullptr;
+        return Natives::AFortGameStateAthena_EvaluateHealthAndShieldMutators != nullptr;
     }
     bSearched = true;
 
@@ -34219,7 +34219,7 @@ bool Finder::ResolveRestartHealthAndShieldLive()
             Index, Override ? Override - Finder::ImageBase() : 0);
         return false;
     }
-    Natives::AFortGameStateAthena_ApplyMutatorHealthAndShield = reinterpret_cast<decltype(Natives::AFortGameStateAthena_ApplyMutatorHealthAndShield)>(Calls.back().second);
+    Natives::AFortGameStateAthena_EvaluateHealthAndShieldMutators = reinterpret_cast<decltype(Natives::AFortGameStateAthena_EvaluateHealthAndShieldMutators)>(Calls.back().second);
     Log::Info(L"Finder: AFortGameModeAthena::RestartPlayer is slot 0x{:X} (0x{:X}), its game state health and shield step 0x{:X}", Index, Override - Finder::ImageBase(),
         Calls.back().second - Finder::ImageBase());
     return true;

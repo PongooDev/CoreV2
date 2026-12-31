@@ -198,7 +198,10 @@ public:
     DefineBitfieldUProperty(bPersistInInventoryWhenFinalStackEmpty)
     DefineBitfieldUProperty(bItemHasDurability)
     DefineBitfieldUProperty(bShouldActivateWhenFocused)
+    // The primary quick bar's slot the item wants, -1 for any (WID_CreativeTool 1; AGID_AshtonPack_Indigo and the
+    // keycards 0, the pickaxe's).
     DefineUProperty(int32_t, PreferredQuickbarSlot)
+    bool HasPreferredQuickbarSlot() const { return Member_PreferredQuickbarSlot.IsAvailable() && PreferredQuickbarSlot >= 0; }
     DefineUStructProperty(FDataTableCategoryHandle, LootLevelData)
     // 10.20 (CL-8456527) moves it to UFortResourceItemDefinition: read it with GetAccumulatingStatType.
     DefineOptionalUProperty(uint8_t, AccumulatingStatType)

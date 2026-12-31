@@ -2029,7 +2029,11 @@ void AFortPlayerControllerAthena::ServerGiveCreativeItem_Implementation(const FF
     TArray<UFortWorldItem*> NewItems;
     const int32_t Added = Inventory->AddWorldItemCopy(this, *Entry, Count, Count, &NewItems);
     EntryStruct->DestroyStruct(Entry);
-    if (Added > 0 && NewItems.Num() > 0 && NewItems[0])
+    // ClientCycleQuickBarToCreativeItem_Implementation (14.40 0x20E7E90, 15.21 0x215A210, both intact) does nothing for an
+    // item without a PreferredQuickbarSlot, as Epic's own Creative items are, and puts any other in that slot over what is
+    // there: Iron Man's repulsors (slot 0) took the pickaxe's place (Core-Backend #612). Such an item is left to the quick
+    // bar's own add (AFortQuickBars::AddItemInternal, 15.21 0x28C5D00), which takes a free slot, as for a pickup.
+    if (Added > 0 && NewItems.Num() > 0 && NewItems[0] && !Definition->HasPreferredQuickbarSlot())
     {
         const FFortItemEntry& NewEntry = NewItems[0]->ItemEntry;
         ClientCycleQuickBarToCreativeItem(NewEntry.ItemGuid, Definition);

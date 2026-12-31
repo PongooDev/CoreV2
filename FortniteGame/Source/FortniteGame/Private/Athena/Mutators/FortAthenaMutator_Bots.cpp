@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Athena/Mutators/FortAthenaMutator_Bots.h"
+#include "Athena/AI/CoreAthenaBotManager.h"
 #include "Athena/AI/FortAthenaAIBotController.h"
 #include "Athena/AI/FortServerBotManagerAthena.h"
 #include "Athena/AI/Systems/AthenaAIServiceManager.h"
@@ -7,6 +8,7 @@
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlaylistAthena.h"
 #include "Athena/FortAthenaSpawningPolicyManager.h"
+#include "Athena/Mutators/FortAthenaMutator_Cobalt.h"
 #include "Athena/Mutators/FortAthenaMutator_SpawningPolicyData.h"
 #include "Dom/JsonObject.h"
 #include "Engine/DataTable.h"
@@ -376,6 +378,55 @@ FString AFortAthenaMutator_Bots::DescribeSpawningInfos() const
 #endif
 }
 
+#if WITH_SERVER_CODE
+// In a Knockout a player without Fill keeps their team (UFortServerBotManagerAthena::PickNextBotTeam), whose open places no
+// other team of the bracket has room for: the bots brought for them sat the first round out. The build's own limit
+// (Phoebe.MaxSpawnAmount; 15.21 0x226B880, which counts the wanted bots once, after the mutator's BeginPlay) leaves them out.
+// 0, its default, is no limit.
+static void LimitBotsToOpenPlaces(AFortGameModeAthena* GameMode, UFortPlaylistAthena* Playlist)
+{
+    IConsoleVariable* const MaxSpawnAmount = Natives::IConsoleManager_Singleton ? IConsoleManager::Get().FindConsoleVariable(L"Phoebe.MaxSpawnAmount") : nullptr;
+    const FCoreAthenaBotManager* const BotManager = FCoreAthenaBotManager::Get();
+    if (!MaxSpawnAmount || !BotManager)
+    {
+        return;
+    }
+    static bool bLimited = false;
+    int32_t Limit = 0;
+    if (Playlist && UFortPlaylistAthena::HasTeamSizes() && Playlist->MaxTeamSize > 1 && Playlist->MaxTeamSize <= Playlist->MaxSquadSize
+        && Playlist->MaxTeamCount * Playlist->MaxTeamSize <= Playlist->MaxPlayers && AFortAthenaMutator_Cobalt::GetCurrent(GameMode))
+    {
+        TMap<uint8_t, int32_t> Reserved;
+        TSet<uint8_t> KeptTeams;
+        int32_t OpenPlaces = Playlist->MaxTeamCount * Playlist->MaxTeamSize;
+        for (const TPair<uint8_t, FString>& Reservation : GameMode->GetTeamReservations())
+        {
+            ++Reserved.FindOrAdd(Reservation.Key);
+            --OpenPlaces;
+            if (BotManager->GetSettings().NoFillAccounts.Contains(Reservation.Value))
+            {
+                KeptTeams.Add(Reservation.Key);
+            }
+        }
+        int32_t KeptPlaces = 0;
+        for (const uint8_t Team : KeptTeams)
+        {
+            KeptPlaces += FMath::Max(Playlist->MaxTeamSize - Reserved.FindOrAdd(Team), 0);
+        }
+        if (KeptPlaces > 0)
+        {
+            Limit = FMath::Max(OpenPlaces - KeptPlaces, 1);
+            UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %d at most on %s, %d place(s) stay open on the teams of players without Fill"), Limit, *Playlist->GetName(), KeptPlaces);
+        }
+    }
+    if (Limit > 0 || bLimited)
+    {
+        MaxSpawnAmount->Set(Limit, ECVF_SetByCode);
+        bLimited = Limit > 0;
+    }
+}
+#endif
+
 AFortAthenaMutator_Bots* AFortAthenaMutator_Bots::SpawnPhoebeMutator(AFortGameModeAthena* GameMode, int32_t NumBots)
 {
 #if WITH_SERVER_CODE
@@ -427,6 +478,7 @@ AFortAthenaMutator_Bots* AFortAthenaMutator_Bots::SpawnPhoebeMutator(AFortGameMo
         }
         // Before the mutator's BeginPlay, whose bot manager looks for the loot service (StartBotMutatorServices).
         StartPhoebeAIServices(GameMode, Playlist);
+        LimitBotsToOpenPlaces(GameMode, Playlist);
         AFortAthenaMutator_Bots* Mutator = Cast<AFortAthenaMutator_Bots>(UGameplayStatics::BeginDeferredActorSpawnFromClass(GameMode, PlaylistMutatorClass, SpawnTransform,
             ESpawnActorCollisionHandlingMethod::AlwaysSpawn, GameState));
         if (!Mutator)

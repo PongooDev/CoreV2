@@ -27,7 +27,9 @@ enum class EPhosphorusPhase : uint8_t
     RoundInProgress,
     RoundEnd,
     RoundEndUI,
-    MatchEnd
+    MatchEnd,
+    // From 15.50.
+    MatchEndUI
 };
 
 struct FPhosphorusTeamData
@@ -67,6 +69,8 @@ public:
     DefineUStructProperty(FScalableFloat, EndRoundTimeDilationDuration)
     DefineUProperty(UFortAthenaCustomTimeDilationManager*, TimeDilationManager)
     static bool HasEndRoundTimeDilation() { return Member_EndRoundTimeDilationCurve.IsAvailable() && Member_TimeDilationManager.IsAvailable(); }
+    // From 15.50: how long RoundEnd lasts, which was the slow motion's length before. MatchEndUI came with it.
+    DefineUStructProperty(FScalableFloat, EndRoundDuration)
     DefineUStructProperty(FScalableFloat, NumRoundsToWin)
     DefineUProperty(uint8_t, RoundWinningTeamNum)
     DefineUStructProperty(FScalableFloat, DesiredSupplyDrops)

@@ -734,20 +734,26 @@ void AFortAthenaMutator_Phosphorus::EndRound(uint8_t WinningTeam)
         NumRoundsToWin.GetValueAtLevel(0.0f));
     SetPhosphorusPhase(EPhosphorusPhase::RoundEnd);
     const float Duration = EndRoundTimeDilationDuration.GetValueAtLevel(0.0f);
+    const float Rest = Member_EndRoundDuration.IsAvailable() ? FMath::Max(EndRoundDuration.GetValueAtLevel(0.0f) - Duration, 0.0f) : 0.0f;
     UFortAthenaCustomTimeDilationManager* const Manager = HasEndRoundTimeDilation() ? UFortAthenaCustomTimeDilationManager::FindOrCreate(this, TimeDilationManager) : nullptr;
     // The next step comes at the slow motion's end: a timer of the same length would run in the slowed time.
     const FWeakObjectPtr WeakThis(reinterpret_cast<const UObject*>(this));
-    const bool bSlowed = Manager && Duration > 0.0f && Manager->StartTimeDilation(EndRoundTimeDilationCurve, Duration, [WeakThis]()
+    const bool bSlowed = Manager && Duration > 0.0f && Manager->StartTimeDilation(EndRoundTimeDilationCurve, Duration, [WeakThis, Rest]()
     {
         if (AFortAthenaMutator_Phosphorus* const Mutator = reinterpret_cast<AFortAthenaMutator_Phosphorus*>(WeakThis.Get()))
         {
+            if (Rest > 0.0f)
+            {
+                Mutator->SetPhaseTimer(&AFortAthenaMutator_Phosphorus::ShowRoundEnd, Rest);
+                return;
+            }
             Mutator->ShowRoundEnd();
         }
     });
-    UE_LOG(LogPhosphorus, Log, TEXT("Shockwave: the round's end takes %.1f s%s"), Duration, bSlowed ? TEXT(" in slow motion") : TEXT(""));
+    UE_LOG(LogPhosphorus, Log, TEXT("Shockwave: the round's end takes %.1f s%s"), Duration + Rest, bSlowed ? TEXT(", first in slow motion") : TEXT(""));
     if (!bSlowed)
     {
-        SetPhaseTimer(&AFortAthenaMutator_Phosphorus::ShowRoundEnd, Duration);
+        SetPhaseTimer(&AFortAthenaMutator_Phosphorus::ShowRoundEnd, Duration + Rest);
     }
 #endif
 }
@@ -784,6 +790,10 @@ void AFortAthenaMutator_Phosphorus::FinishRound()
         WinningTeams.Add(Winner);
     }
     const bool bEnded = GameMode && GameMode->EndMatchForTeams(WinningTeams);
+    if (Member_EndRoundDuration.IsAvailable())
+    {
+        SetPhosphorusPhase(EPhosphorusPhase::MatchEndUI);
+    }
     UE_LOG(LogPhosphorus, Log, TEXT("Shockwave: team %d wins the match after round %d%s"), static_cast<int32_t>(Winner), static_cast<int32_t>(CurrentRound), bEnded ? TEXT("") : TEXT(", which didn't end"));
 #endif
 }
@@ -833,7 +843,7 @@ DEFINE_FUNCTION(AFortAthenaMutator_Phosphorus::execCoreOnPawnDied)
 // was in the stripped flow.
 uint8_t AFortAthenaMutator_Phosphorus::ShouldRemoveFromAlivePlayersHK(AFortAthenaMutator_Phosphorus* This, bool& bShouldRemove)
 {
-    if (This->PhosphorusPhase == EPhosphorusPhase::MatchEnd)
+    if (This->PhosphorusPhase >= EPhosphorusPhase::MatchEnd)
     {
         return PhosphorusShouldRemoveFromAlivePlayers(This, bShouldRemove);
     }
@@ -844,7 +854,7 @@ uint8_t AFortAthenaMutator_Phosphorus::ShouldRemoveFromAlivePlayersHK(AFortAthen
 // The places are given at the match's end.
 uint8_t AFortAthenaMutator_Phosphorus::ShouldDeferPlayerTeamPlacementOnPawnDiedHK(AFortAthenaMutator_Phosphorus* This, bool& bOutShouldDefer, AController* Controller)
 {
-    if (This->PhosphorusPhase == EPhosphorusPhase::MatchEnd)
+    if (This->PhosphorusPhase >= EPhosphorusPhase::MatchEnd)
     {
         return PhosphorusShouldDeferPlayerTeamPlacement(This, bOutShouldDefer, Controller);
     }

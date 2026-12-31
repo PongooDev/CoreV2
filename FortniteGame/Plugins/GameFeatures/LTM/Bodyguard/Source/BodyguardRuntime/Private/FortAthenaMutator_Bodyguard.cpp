@@ -36,6 +36,7 @@ CORE_LOG_WITHOUT_EVENT_TAG(LogFortLTMBodyguard)
 
 static void (*BodyguardOnGamePhaseChanged)(AFortAthenaMutator_Bodyguard* This, uint8_t NewPhase) = nullptr;
 static uint8_t (*BodyguardOnPawnDeathBeforeRespawning)(AFortAthenaMutator_Bodyguard* This, AFortPlayerPawnAthena* Pawn) = nullptr;
+static uint8_t (*BodyguardOnPawnDeathNoRespawning)(AFortAthenaMutator_Bodyguard* This, AFortPlayerPawnAthena* Pawn) = nullptr;
 static void* (*MonitorVIPPlayerStateOriginal)(AFortPlayerStateAthena* PlayerState) = nullptr;
 
 // What the mutator reflects no member for.
@@ -354,6 +355,11 @@ void AFortAthenaMutator_Bodyguard::AFortGameModeAthena_OnPawnDeathBeforeRespawni
 #endif
 }
 
+void AFortAthenaMutator_Bodyguard::AFortGameModeAthena_OnPawnDeathNoRespawning(AFortPlayerPawnAthena* Pawn)
+{
+    AFortGameModeAthena_OnPawnDeathBeforeRespawning(Pawn);
+}
+
 void AFortAthenaMutator_Bodyguard::OnPlayerDied(AController* Player)
 {
 #if WITH_SERVER_CODE
@@ -602,6 +608,12 @@ uint8_t AFortAthenaMutator_Bodyguard::OnPawnDeathBeforeRespawningHK(AFortAthenaM
     return BodyguardOnPawnDeathBeforeRespawning(This, Pawn);
 }
 
+uint8_t AFortAthenaMutator_Bodyguard::OnPawnDeathNoRespawningHK(AFortAthenaMutator_Bodyguard* This, AFortPlayerPawnAthena* Pawn)
+{
+    This->AFortGameModeAthena_OnPawnDeathNoRespawning(Pawn);
+    return BodyguardOnPawnDeathNoRespawning(This, Pawn);
+}
+
 // MonitorVIPPlayerStateChanges (15.50 0x114DB00) goes over VIPPlayerDataList and calls 0x2404630 with each PlayerState, and what it
 // wrote to the entry is stripped.
 void* AFortAthenaMutator_Bodyguard::MonitorVIPPlayerStateCall(AFortPlayerStateAthena* PlayerState)
@@ -617,8 +629,10 @@ void* AFortAthenaMutator_Bodyguard::MonitorVIPPlayerStateCall(AFortPlayerStateAt
 }
 
 #if WITH_SERVER_CODE
-// AFortGameModeAthena_OnPawnDeathBeforeRespawning's slot (see AFortAthenaMutator_Nitrogen's finder of the same name).
-static int32_t FindPawnDeathBeforeRespawningSlot(int32_t NumSlots)
+// AFortGameModeAthena_OnPawnDeathBeforeRespawning's and OnPawnDeathNoRespawning's slots, the two that AFortAthenaMutator_ItemDropOnDeath
+// overrides (see AFortAthenaMutator_Nitrogen's finder). A player's death (15.50 0x23E0840) asks one of them: the first (0xF8, by
+// 0x230D8F0) when a respawn is due, else the second (0xFB, by 0x230D960), which is every last death in this mode.
+static bool FindPawnDeathSlots(int32_t NumSlots, int32_t& BeforeRespawning, int32_t& NoRespawning)
 {
     UClass* const DropClass = AFortAthenaMutator_ItemDropOnDeath::StaticClass();
     const UProperty* const Requirements = DropClass ? DropClass->FindPropertyByName(FName(L"RespawnRequirements", FNAME_Find)) : nullptr;
@@ -633,7 +647,9 @@ static int32_t FindPawnDeathBeforeRespawningSlot(int32_t NumSlots)
             Slots.Add(Index);
         }
     }
-    return Slots.Num() == 2 ? Slots[0] : -1;
+    BeforeRespawning = Slots.Num() == 2 ? Slots[0] : -1;
+    NoRespawning = Slots.Num() == 2 ? Slots[1] : -1;
+    return Slots.Num() == 2;
 }
 
 // The one call of the timer's function, which OnGamePhaseChanged's body binds: the function it takes that reads the list.
@@ -675,12 +691,15 @@ void AFortAthenaMutator_Bodyguard::HookVTables()
     UFunction* const PhaseFunction = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortAthenaMutator_GameModeBase:OnGamePhaseChanged");
     const auto Calls = PhaseFunction && PhaseFunction->GetNativeFunc() ? Finder::DecodedVirtualCallDisplacements(reinterpret_cast<uintptr_t>(PhaseFunction->GetNativeFunc())) : std::vector<int32_t>();
     const int32_t PhaseIndex = Calls.size() == 1 && Calls.front() % 8 == 0 ? Calls.front() / 8 : -1;
-    const int32_t DeathIndex = PhaseIndex > 0 ? FindPawnDeathBeforeRespawningSlot(PhaseIndex) : -1;
+    int32_t DeathIndex = -1;
+    int32_t LastDeathIndex = -1;
+    const bool bDeathSlots = PhaseIndex > 0 && FindPawnDeathSlots(PhaseIndex, DeathIndex, LastDeathIndex);
     // The playlists' mutators are Blueprint children, which share the native class's vtable.
     void** const VTable = *reinterpret_cast<void***>(Default);
-    if (DeathIndex < 0 || !Finder::IsStubFunction(Finder::Unthunk(reinterpret_cast<uintptr_t>(VTable[DeathIndex]))))
+    if (!bDeathSlots || !Finder::IsStubFunction(Finder::Unthunk(reinterpret_cast<uintptr_t>(VTable[DeathIndex])))
+        || !Finder::IsStubFunction(Finder::Unthunk(reinterpret_cast<uintptr_t>(VTable[LastDeathIndex]))))
     {
-        UE_LOG(LogFortLTMBodyguard, Warning, TEXT("Finder: Bodyguard isn't restored (OnGamePhaseChanged slot 0x%X, pawn death slot 0x%X)"), PhaseIndex, DeathIndex);
+        UE_LOG(LogFortLTMBodyguard, Warning, TEXT("Finder: Bodyguard isn't restored (OnGamePhaseChanged slot 0x%X, pawn death slots 0x%X and 0x%X)"), PhaseIndex, DeathIndex, LastDeathIndex);
         return;
     }
     if (uint8_t* const Call = FindMonitorVIPPlayerStateCall(Finder::Unthunk(reinterpret_cast<uintptr_t>(VTable[PhaseIndex])), Member_VIPPlayerDataList.GetOffsetChecked()))
@@ -695,12 +714,14 @@ void AFortAthenaMutator_Bodyguard::HookVTables()
     BodyguardOnPawnDeathBeforeRespawning = reinterpret_cast<decltype(BodyguardOnPawnDeathBeforeRespawning)>(VTable[DeathIndex]);
     Hooks::SwapVTable(L"AFortAthenaMutator_Bodyguard::OnGamePhaseChanged", VTable, PhaseIndex, reinterpret_cast<void*>(&OnGamePhaseChangedHK));
     Hooks::SwapVTable(L"AFortAthenaMutator_Bodyguard::AFortGameModeAthena_OnPawnDeathBeforeRespawning", VTable, DeathIndex, reinterpret_cast<void*>(&OnPawnDeathBeforeRespawningHK));
+    BodyguardOnPawnDeathNoRespawning = reinterpret_cast<decltype(BodyguardOnPawnDeathNoRespawning)>(VTable[LastDeathIndex]);
+    Hooks::SwapVTable(L"AFortAthenaMutator_Bodyguard::AFortGameModeAthena_OnPawnDeathNoRespawning", VTable, LastDeathIndex, reinterpret_cast<void*>(&OnPawnDeathNoRespawningHK));
     // The three share one exec (15.50 0x1150360): each gets a native of its own.
     FindStaticFunction_AssignPlayerRolesForSquads()->SetNativeFunc(&execAssignPlayerRolesForSquads);
     FindStaticFunction_NotifySquadmatesOnVIPTookDamage()->SetNativeFunc(&execNotifySquadmatesOnVIPTookDamage);
     FindStaticFunction_NotifyVIPOnTeammateDBNO()->SetNativeFunc(&execNotifyVIPOnTeammateDBNO);
     FindStaticFunction_UpdateSquadmatesIsReviving()->SetNativeFunc(&execUpdateSquadmatesIsReviving);
     UBodyguardPlayerComponent::HookNatives();
-    UE_LOG(LogFortLTMBodyguard, Log, TEXT("Finder: Bodyguard's server half is stripped, restored (OnGamePhaseChanged slot 0x%X, pawn death slot 0x%X)"), PhaseIndex, DeathIndex);
+    UE_LOG(LogFortLTMBodyguard, Log, TEXT("Finder: Bodyguard's server half is stripped, restored (OnGamePhaseChanged slot 0x%X, pawn death slots 0x%X and 0x%X)"), PhaseIndex, DeathIndex, LastDeathIndex);
 #endif
 }

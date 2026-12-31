@@ -78,6 +78,7 @@ public:
     // The items of the player's role, with a new pawn.
     void FortGameModeAthena_GetInventoryOverride(AController* NewPlayer);
     void AFortGameModeAthena_OnPawnDeathBeforeRespawning(AFortPlayerPawnAthena* Pawn);
+    void AFortGameModeAthena_OnPawnDeathNoRespawning(AFortPlayerPawnAthena* Pawn);
     // Core's name, for a bot's death too, which the game asks no mutator about.
     void OnPlayerDied(AController* Player);
     // The VIP left alive: another of the squad takes over.
@@ -99,6 +100,7 @@ private:
     DECLARE_FUNCTION(execUpdateSquadmatesIsReviving);
     static void OnGamePhaseChangedHK(AFortAthenaMutator_Bodyguard* This, uint8_t NewPhase);
     static uint8_t OnPawnDeathBeforeRespawningHK(AFortAthenaMutator_Bodyguard* This, AFortPlayerPawnAthena* Pawn);
+    static uint8_t OnPawnDeathNoRespawningHK(AFortAthenaMutator_Bodyguard* This, AFortPlayerPawnAthena* Pawn);
     static void* MonitorVIPPlayerStateCall(AFortPlayerStateAthena* PlayerState);
 
     // Core's names.

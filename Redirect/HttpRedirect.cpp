@@ -382,7 +382,8 @@ static uintptr_t InitWebSocketsHK(void* Manager, const void* Protocols)
 static void HookWebSocketsProxy()
 {
     uintptr_t Init = 0;
-    for (const uintptr_t Ref : Finder::StringRefs(L"Failed to initialize libwebsockets"))
+    // 16.00 (CL-15685441, 0x1413690) has that log in a cold piece of its own (0x5F9D3CC), so the thread it starts names it.
+    for (const uintptr_t Ref : Finder::StringRefs(Finder::HasColdPieces() ? L"LibwebsocketsThread" : L"Failed to initialize libwebsockets"))
     {
         const uintptr_t Function = Finder::FunctionStart(Ref);
         Init = !Init || Init == Function ? Function : static_cast<uintptr_t>(-1);
@@ -405,6 +406,16 @@ static void HookWebSocketsProxy()
             && (Code[11] & 0xC7) == 0x80 && Data + 8 == Count && Data > 0 && Data < 0x1000)
         {
             return Data;
+        }
+        // 16.00: cmp dword ptr [rax+0A0h], 1; jg to a cold piece (0x2FEC558), which reads the address: mov r64, [rax+98h].
+        if (Finder::HasColdPieces() && Code[0] == 0x83 && Code[1] == 0xB8 && Code[6] == 0x01 && Code[7] == 0x0F && Code[8] == 0x8F)
+        {
+            const auto* Cold = reinterpret_cast<const uint8_t*>(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(Code) + 7, 2, 6));
+            const int32_t ColdData = *reinterpret_cast<const int32_t*>(Cold + 3);
+            if ((Cold[0] & 0xFB) == 0x48 && Cold[1] == 0x8B && (Cold[2] & 0xC7) == 0x80 && ColdData + 8 == Count && ColdData > 0 && ColdData < 0x1000)
+            {
+                return ColdData;
+            }
         }
         return -1;
     };

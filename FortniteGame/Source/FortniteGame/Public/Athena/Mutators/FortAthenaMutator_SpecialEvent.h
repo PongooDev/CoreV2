@@ -4,9 +4,12 @@
 #include "Containers/Map.h"
 #include "Reflection.h"
 #include "UObject/NameTypes.h"
+#include "UObject/ScriptDelegates.h"
 #include "UObject/Stack.h"
 
+class AController;
 class AFortPlayerController;
+class AFortPlayerControllerAthena;
 class UWorld;
 
 struct FFortSpecialEventGEData
@@ -14,6 +17,17 @@ struct FFortSpecialEventGEData
     UClass* GameplayEffect;
     int32_t Level;
 };
+
+// What a player's client reached in an event (from 15.00, 0x18 bytes: the tag is at 0xC, where an FGameplayTag of Core's,
+// 8-aligned, can't be).
+struct FSpecialClientEvent
+{
+    AFortPlayerControllerAthena* PlayerController = nullptr;
+    float TimeSeconds = 0.0f;
+    FPackedName EventTag;
+    int32_t Count = 0;
+};
+static_assert(offsetof(FSpecialClientEvent, EventTag) == 0xC && sizeof(FSpecialClientEvent) == 0x18);
 
 // The live events' mutator (Mutator.SpecialEvent: Athena_GameMode's SpecialEventModifier, from 7.20). 8.51's Unvaulting
 // (BP_SnowScripting's SetLootWeights, on OnRep_UnvaultedItemName) gives it the vote's winner as a named weight for the
@@ -24,6 +38,8 @@ class AFortAthenaMutator_SpecialEvent : public AFortAthenaMutator
 {
     DefineUnrealClass(AFortAthenaMutator_SpecialEvent, FortniteGame)
     DefineUFunction(SendToNightNight)
+    DefineUFunction(SetIsSimulatingDamage)
+    DefineUFunction(ShrinkSafeZone)
 
 public:
     DefineUProperty(FName, NamedWeightForContainerLootRoll)
@@ -60,4 +76,34 @@ public:
     void SendToNightNight();
     DECLARE_FUNCTION(execSendToNightNight);
     static void HookNatives();
+
+    // A shrinking storm circle is done in a moment. 15.50's (0x2505440) is whole; 16.00's exec (0x4CB92BC), which has the body
+    // inlined, lost both of the indicator's setters and only logs. Only where AFortSafeZoneIndicator::bPhaseTimesMissing.
+    void ShrinkSafeZone();
+    DECLARE_FUNCTION(execShrinkSafeZone);
+    static void HookShrinkSafeZone();
+
+    // The event's Blueprint (16.00's BP_Yogurt_Scripting) binds all three on the server. UnhandledPlayerControllers are the
+    // players who came before it bound OnInitController; its FlushUnhandledPlayerControllers call hands them over.
+    DefineUProperty(FMulticastScriptDelegate, OnPawnLoaded)
+    DefineUProperty(FMulticastScriptDelegate, OnInitController)
+    DefineUProperty(FMulticastScriptDelegate, OnSpecialClientEvent)
+    DefineUProperty(TArray<AFortPlayerControllerAthena*>, UnhandledPlayerControllers)
+    DefineUProperty(bool, bPawnsOnlyRelevantToOwner)
+    static bool HasSpecialClientEvent() { return StaticClass() && Member_OnSpecialClientEvent.IsAvailable(); }
+
+    // 15.50 0x2501740; gone from 16.00 with its only caller.
+    void HandleSpecialClientEvent(const FSpecialClientEvent& ClientEvent);
+
+    // 21.40's AFortAthenaMutator::HandleInitNewPlayer. 15.50's (slot 0xDC, 0x24FDFB0) is whole: the event's two components
+    // for the player's controller, and bIsSimulatingDamage for their player state. 16.00's (slot 0xDC, 0x43F1618) keeps only
+    // what a client does; its BeginPlay (0x43E8E94) still does the rest for the players there are by then.
+    void HandleInitNewPlayer(AController* NewPlayer);
+
+private:
+    // The player's client has their pawn (AFortPlayerController::ServerClientPawnLoaded, through the game state). 15.50's
+    // (slot 0x189, 0x24FAFC0) is whole; 16.00's (slot 0x18A, 0x43EC710) lost the server's part.
+    void FortGameStateAthena_OnClientPawnLoaded(AFortPlayerController* PlayerController);
+    static uint8_t FortGameStateAthena_OnClientPawnLoadedHK(AFortAthenaMutator_SpecialEvent* This, AFortPlayerController* PlayerController);
+    static void HookVTables();
 };

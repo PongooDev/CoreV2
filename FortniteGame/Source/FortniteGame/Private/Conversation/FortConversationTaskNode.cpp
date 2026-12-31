@@ -1,6 +1,9 @@
 #include "pch.h"
 #include "Conversation/FortConversationTaskNode.h"
+#include "Abilities/FortGameplayAbility_ShowFutureStormCircle.h"
+#include "Conversation/FortControllerEffect.h"
 #include "Conversation/FortConversationTaskNode_GrantPlayerBounty.h"
+#include "Conversation/FortNPCConversationParticipantComponent.h"
 #include "ConversationInstance.h"
 #include "ConversationRegistry.h"
 #include "Engine/World.h"
@@ -162,6 +165,21 @@ void UFortConversationTaskNode::HookVTables()
     RestoreExecuteTaskNode<UFortConversationTaskNode_DuelNPC>(L"UFortConversationTaskNode_DuelNPC::ExecuteTaskNode_Implementation", ExecuteIndex);
     RestoreExecuteTaskNode<UFortConversationTaskNode_FindActorByClass>(L"UFortConversationTaskNode_FindActorByClass::ExecuteTaskNode_Implementation", ExecuteIndex);
     RestoreExecuteTaskNode<UFortConversationTaskNode_GrantPlayerBounty>(L"UFortConversationTaskNode_GrantPlayerBounty::ExecuteTaskNode_Implementation", ExecuteIndex);
+    // From 16.00, where the two share one vtable: the first swap is for both, and the log calls the second the build's own.
+    if (UFortConversationTaskNode_ApplyAbility::HasGrantedAbility())
+    {
+        RestoreExecuteTaskNode<UFortConversationTaskNode_RiftToGo>(L"UFortConversationTaskNode_RiftToGo::ExecuteTaskNode_Implementation", ExecuteIndex);
+        RestoreExecuteTaskNode<UFortConversationTaskNode_PropDisguise>(L"UFortConversationTaskNode_PropDisguise::ExecuteTaskNode_Implementation", ExecuteIndex);
+    }
+    if (UFortConversationTaskNode_ShowFutureStormCircle::HasGrantedAbility() && UFortGameplayAbility_ShowFutureStormCircle::IsRestored())
+    {
+        RestoreExecuteTaskNode<UFortConversationTaskNode_ShowFutureStormCircle>(L"UFortConversationTaskNode_ShowFutureStormCircle::ExecuteTaskNode_Implementation", ExecuteIndex);
+    }
+    if (UFortNPCConversationParticipantComponent::HasGifts() && UFortControllerEffect::StaticClass() && FConversationGiftTypeDefinition::StaticStruct())
+    {
+        RestoreExecuteTaskNode<UFortConversationTaskNode_GiveGift>(L"UFortConversationTaskNode_GiveGift::ExecuteTaskNode_Implementation", ExecuteIndex);
+        UFortControllerEffect_NPCGiveItem::HookVTable();
+    }
     // The two that say which quest; the class between them is abstract.
     RestoreExecuteTaskNode<UFortConversationTaskNode_GrantStaticQuest>(L"UFortConversationTaskNode_GrantStaticQuest::ExecuteTaskNode_Implementation", ExecuteIndex);
     RestoreExecuteTaskNode<UFortConversationTaskNode_GrantSlottedQuest>(L"UFortConversationTaskNode_GrantSlottedQuest::ExecuteTaskNode_Implementation", ExecuteIndex);

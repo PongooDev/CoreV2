@@ -78,7 +78,7 @@ void AFortAthenaMutator_Encounter::HookNatives()
     const auto IsStripped = [](UFunction* Function, const wchar_t* Name)
     {
         uint8_t* NativeCall = Function ? Finder::ImplementationCall(Function) : nullptr;
-        const bool bStripped = NativeCall && Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5));
+        const bool bStripped = Finder::ExecHasNoBody(Function) || (NativeCall && Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5)));
         if (Function)
         {
             UE_LOG(LogFort, Log, TEXT("%s AFortAthenaMutator_Encounter::%s%s"), bStripped ? L"Hook" : L"Finder:", Name, bStripped ? L": native" : L" is native in this build");

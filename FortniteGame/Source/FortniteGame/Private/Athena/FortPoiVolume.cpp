@@ -152,6 +152,8 @@ namespace
     constexpr uint32_t Season15Changelist = 14835335;
     // 15.10 (two PC builds, CL-14937640 the first).
     constexpr uint32_t Snowdown2020Changelist = 14937640;
+    // Chapter 2 Season 6.
+    constexpr uint32_t Season16Changelist = 15685441;
 
     // A place in the world the data ties to a subject.
     struct FPlace
@@ -1956,7 +1958,16 @@ static bool FindQuestIndicatorLocation(const AFortPoiVolume* Volume, const FWorl
             How = L"the quest location table's row of the quest place it is the landmark of";
         }
     }
-    const FString FacingName = Found ? FString() : PlayerFacingNameOf(Volume);
+    // 16.00 turned Grumpy Greens to stone: its volume is RockFace's ("Grumpy Gravel"), and the map's entry is still BushFace's.
+    if (!Found && Volume->LocationTags.GameplayTags.Contains(FGameplayTag(FName(L"Athena.Location.UnNamedPOI.RockFace"))))
+    {
+        static const FName BushFace(L"Athena.Location.UnnamedPOI.BushFace");
+        Found = Pick([](const FQuestLocation& Place) { return Place.bMapEntry && Place.Tag == BushFace; });
+        How = L"the challenge map's entry for the place it was";
+    }
+    // Not a character's volume: 16.00's round Ragnarok, 80 m off the ship, has the ship's map name (Viking Vessel).
+    const bool bCharacters = Packed::Changelist() >= Season16Changelist && (HasTagUnder(Volume, L"Athena.Location.POI.Tandem.") || HasTagUnder(Volume, L"Athena.Location.UnNamedPOI.Tandem."));
+    const FString FacingName = Found || bCharacters ? FString() : PlayerFacingNameOf(Volume);
     if (!FacingName.IsEmpty())
     {
         const auto Named = [&FacingName](const FQuestLocation& Place) { return Place.bMapEntry && Place.Text.Equals(FacingName, ESearchCase::IgnoreCase); };
@@ -3925,6 +3936,23 @@ static bool FindCharacterPlace(const FPlaceQuery& Query, FResolved& Resolved, FS
         Reason = L"the build's patrol paths have no tags";
         return true;
     }
+    // 16.00 names the volume for its character (FortPoiVolume_UnNamed_Tandem_Cole, FortAthenaPatrolPath_Tandem_Cole), and gives two or
+    // three characters of one place the same tag (Athena.Location.POI.Tandem.PowerPlant).
+    static const FString NamePart = L"_Tandem_";
+    const FString VolumeName = Query.Volume->GetName();
+    const int32_t NameAt = VolumeName.Find(*NamePart, ESearchCase::CaseSensitive);
+    const FString PathName = NameAt < 0 ? FString() : L"FortAthenaPatrolPath" + VolumeName.Mid(NameAt);
+    for (AActor* Path : NameAt < 0 ? TArray<AActor*>() : GetActorsOf<AFortAthenaPatrolPath>(Query.Data.World, Query.Data.OnlyLevel))
+    {
+        if (Path && Path->GetName().Equals(PathName, ESearchCase::IgnoreCase))
+        {
+            const FVector Location = Path->GetTransform().Translation;
+            Resolved.Places.Add({ Path->GetName(), FBox(Location, Location), Location });
+            Resolved.Source = FString::Printf(L"the patrol path of the character it is named for, %s at %s", *Path->GetName(), *Describe(Location));
+            Resolved.bFromLandmark = true;
+            return true;
+        }
+    }
     const TArray<FBox>* const Named = Query.Data.PlacedPlaces.Find(TagName.Mid(Part + CharacterPart.Len()).ToLower());
     // 15.10's five Snowmando volumes are named for him, not for a place (Athena.Location.UnNamedPOI.Tandem.Snomando): one round
     // each of his five paths, by the turn of their names. Those paths have no tags; the point providers they are given out by do.
@@ -3972,9 +4000,16 @@ static bool FindCharacterPlace(const FPlaceQuery& Query, FResolved& Resolved, FS
         return std::hypot(FMath::Max(FMath::Max(Box.Min.X - Point.X, Point.X - Box.Max.X), 0.0f), FMath::Max(FMath::Max(Box.Min.Y - Point.Y, Point.Y - Box.Max.Y), 0.0f));
     };
     TArray<FBox> Places;
+    TArray<FString> NamedPaths;
     for (AActor* Actor : GetActorsOf<AFortPoiVolume>(Query.Data.World, Query.Data.OnlyLevel))
     {
         const AFortPoiVolume* const Volume = static_cast<const AFortPoiVolume*>(Actor);
+        const FString OtherName = Volume ? Volume->GetName() : FString();
+        const int32_t OtherAt = OtherName.Find(*NamePart, ESearchCase::CaseSensitive);
+        if (OtherAt >= 0)
+        {
+            NamedPaths.Add(L"FortAthenaPatrolPath" + OtherName.Mid(OtherAt));
+        }
         const FBox Box = Volume && IsMapPoi(Volume) && !Volume->DescribeLocationTags().Contains(*CharacterPart) ? Volume->GetShapeBox() : FBox();
         if (Box.IsValid)
         {
@@ -3986,6 +4021,11 @@ static bool FindCharacterPlace(const FPlaceQuery& Query, FResolved& Resolved, FS
     for (AActor* Path : GetActorsOf<AFortAthenaPatrolPath>(Query.Data.World, Query.Data.OnlyLevel))
     {
         if (!Path || !static_cast<AFortAthenaPatrolPath*>(Path)->GameplayTags.GameplayTags.ContainsByPredicate([](const FGameplayTag& Tag) { return Tag.TagName.ToString().StartsWith(L"Athena.AI.SpawnLocation.Tandem.", ESearchCase::CaseSensitive); }))
+        {
+            continue;
+        }
+        const FString Name = Path->GetName();
+        if (NamedPaths.ContainsByPredicate([&Name](const FString& Own) { return Own.Equals(Name, ESearchCase::IgnoreCase); }))
         {
             continue;
         }
@@ -4193,7 +4233,7 @@ static const FSeason12Transform Season14Transforms[] =
 static const FSeason12Transform Snowdown2020Transforms[] =
 {
     { L"Athena.Location.POI.Tandem.PleasantPark", FVector(1024.0f, 1024.0f, 1024.0f), 12582912.0f, true, FVector(83932.0f, -15420.0f, -1060.0f), 90.0f, FVector(1.0f, 1.0f, 1.0f) },
-    { L"Athena.Location.POI.Tandem.RetailRow", FVector(1596.0f, 1280.0f, 1024.0f), 20936768.0f, true, FVector(-23108.0f, 91484.0f, 7848.0f), 90.0f, FVector(1.0f, 1.0f, 1.0f) },
+    { L"Athena.Location.POI.Tandem.RetailRow", FVector(1596.0f, 1280.0f, 1024.0f), 20936768.0f, true, FVector(-23108.0f, 91484.0f, 7848.0f), 90.0f, FVector(1.0f, 1.0f, 1.0f), L"FortPoiVolume_UnNamed_RetailRow_Tandem" },
     { L"Athena.Location.POI.Tandem.WeepingWoods", FVector(1596.0f, 1596.0f, 1024.0f), 24572032.0f, true, FVector(-45496.0f, -48836.0f, -2496.0f), 90.0f, FVector(1.0f, 1.0f, 1.0f) },
     { L"Athena.Location.Quest.EmpBox", FVector(1024.0f, 1024.0f, 512.0f), 9437184.0f, true, FVector(31216.0f, 39196.0f, -256.0f), 0.0f, FVector(1.0f, 1.0f, 1.0f) },
     { L"Athena.Location.Quest.SmokeStack.Bottom", FVector(2200.0002f, 2200.0005f, 5000.0f), 138720000.0f, true, FVector(79920.6f, 100843.9f, -4881.6f), 0.0f, FVector(1.0f, 1.0f, 1.0f), L"FortPoiVolume_Quest_SmokeStack_Bottom_02" },
@@ -4243,6 +4283,15 @@ static bool HasGrownSinceSeason12(const AFortPoiVolume* Volume, const FSeason12T
 
 // The transform 12.61 has for a volume, if its brush is 12.61's. Not where the build has no quest indicator data (Season 11,
 // 12.00), whose volumes were other ones.
+// 16.00 keeps three character volumes as 15.50 has them (name, brush and saved size) though the characters and the map table's entries for
+// two of them are gone: where 15.50 placed them, by those entries and Bandolier's patrol path.
+static const FSeason12Transform Season16Transforms[] =
+{
+    { L"Athena.Location.UnNamedPOI.Tandem.PretzelRestaurant_P", FVector(512.0f, 512.0f, 512.0f), 3145728.0f, true, FVector(56852.0f, 68964.0f, 16.0f), 0.0f, FVector(1.0f, 1.0f, 1.0f), L"FortPoiVolume_UnNamed_BushrangerB" },
+    { L"Athena.Location.POI.Tandem.MountainMeadow", FVector(512.0f, 512.0f, 512.0f), 3145728.0f, true, FVector(-85760.0f, 42388.0f, 5936.0f), 0.0f, FVector(1.0f, 1.0f, 1.0f), L"FortPoiVolume_UnNamed_Longshot" },
+    { L"Athena.Location.UnNamedPOI.Tandem.FlushBuilding", FVector(1024.0f, 1024.0f, 1024.0f), 12582912.0f, true, FVector(-87579.0f, -30254.0f, -3484.0f), 0.0f, FVector(1.0f, 1.0f, 1.0f), L"FortPoiVolume_UnNamed_FlushFactory_Tandem" },
+};
+
 static const FSeason12Transform* FindSeason12Transform(const AFortPoiVolume* Volume, const FVector& BrushExtent)
 {
     if (!UFortQuestIndicatorData::IsAvailable())
@@ -4262,6 +4311,16 @@ static const FSeason12Transform* FindSeason12Transform(const AFortPoiVolume* Vol
         if (IsItsOwn(Transform))
         {
             return &Transform;
+        }
+    }
+    if (Packed::Changelist() >= Season16Changelist)
+    {
+        for (const FSeason12Transform& Transform : Season16Transforms)
+        {
+            if (IsItsOwn(Transform))
+            {
+                return &Transform;
+            }
         }
     }
     if (Packed::Changelist() >= Snowdown2020Changelist)
@@ -5147,6 +5206,7 @@ namespace
 
 // UFortPoiCollisionComponent's OverlapComponent override (3.0 0x9FA6C0, slot 0xFC): sub rsp; add rcx,
 // PoiBodyInstance; ...; call FBodyInstance::OverlapTest. The slot CheckPawnOverlap and GetTagsForPawnLocation call.
+// 16.00 (CL-15685441 0x4349518, slot 0x10C) clears the call's last argument first: sub rsp; and qword [rsp+20h], 0; add rcx.
 static int32_t OverlapComponentIndex(UFortPoiCollisionComponent* Component)
 {
     static int32_t Index = -2;
@@ -5161,8 +5221,12 @@ static int32_t OverlapComponentIndex(UFortPoiCollisionComponent* Component)
     for (int32_t Slot = 0; VTable && Slot < 0x200 && Index < 0; ++Slot)
     {
         const uint8_t* Code = static_cast<const uint8_t*>(VTable[Slot]);
-        if (Finder::IsReadable(Code, 16) && Code[0] == 0x48 && Code[1] == 0x83 && Code[2] == 0xEC && Code[4] == 0x48 && Code[5] == 0x81 && Code[6] == 0xC1
-            && *reinterpret_cast<const int32_t*>(Code + 7) == BodyOffset)
+        if (!Finder::IsReadable(Code, 24) || Code[0] != 0x48 || Code[1] != 0x83 || Code[2] != 0xEC)
+        {
+            continue;
+        }
+        const uint8_t* const Add = Code[4] == 0x48 && Code[5] == 0x83 && Code[6] == 0x64 && Code[7] == 0x24 && Code[9] == 0x00 ? Code + 10 : Code + 4;
+        if (Add[0] == 0x48 && Add[1] == 0x81 && Add[2] == 0xC1 && *reinterpret_cast<const int32_t*>(Add + 3) == BodyOffset)
         {
             Index = Slot;
         }

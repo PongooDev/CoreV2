@@ -453,6 +453,7 @@
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Abilities\FortGameplayAbility_RangedWeapon.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Abilities\FortGameplayAbility_SpyTech_GrantItem.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Abilities\FortGameplayAbility_SpyTech_GrantItemMulti.h" />
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Abilities\FortGameplayAbility_ShowFutureStormCircle.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Abilities\FortPlayerBountyGameplayAbility.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Abilities\FortHomebaseSet.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Abilities\FortPlayerAttrSet.h" />
@@ -780,7 +781,9 @@
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Player\FortControllerComponent_ExternalEmote.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Player\RespawnAndSpectatePlayerComponent.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\UI\FortUIInfoComponent.h" />
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Player\FortControllerComponent_GameplayCinematic.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Player\FortControllerComponent_PerkSystem.h" />
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Player\FortControllerComponent_SpecialEvent.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Player\FortControllerComponent_RechargeWeapons.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Player\FortControllerComponent_Collections.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Player\FortControllerComponent_InventoryService.h" />
@@ -790,6 +793,9 @@
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Conversation\FortConversationContextLibrary.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Conversation\FortConversationRequirement.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Conversation\FortConversationTaskNode.h" />
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Conversation\FortControllerComponent_ConversationHistory.h" />
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Conversation\FortControllerEffect.h" />
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Conversation\FortNonPlayerConversationParticipantComponent.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Conversation\FortNPCConversationParticipantComponent.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\FortAffiliationFunctionLibrary.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Pawns\FortPawnComponent_Convert.h" />
@@ -1067,6 +1073,7 @@
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Abilities\FortGameplayAbility_RangedWeapon.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Abilities\FortGameplayAbility_SpyTech_GrantItem.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Abilities\FortGameplayAbility_SpyTech_GrantItemMulti.cpp" />
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Abilities\FortGameplayAbility_ShowFutureStormCircle.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Abilities\FortPlayerBountyGameplayAbility.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Abilities\FortVehicleMovementSet.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Athena\AthenaBarrierFlag.cpp" />
@@ -1291,7 +1298,9 @@
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Creative\CaptureComponent.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Player\FortControllerComponent_Ghost.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Player\FortControllerComponent_Interaction.cpp" />
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Player\FortControllerComponent_GameplayCinematic.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Player\FortControllerComponent_PerkSystem.cpp" />
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Player\FortControllerComponent_SpecialEvent.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Player\FortControllerComponent_RechargeWeapons.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Player\FortControllerComponent_Collections.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Player\FortControllerComponent_InventoryService.cpp" />
@@ -1301,10 +1310,13 @@
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Conversation\FortConversationContextLibrary.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Conversation\FortConversationRequirement.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Conversation\FortConversationTaskNode.cpp" />
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Conversation\FortNonPlayerConversationParticipantComponent.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Conversation\FortNPCConversationParticipantComponent.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\FortAffiliationFunctionLibrary.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Pawns\FortPawnComponent_Convert.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Conversation\FortConversationTaskNode_Service.cpp" />
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Conversation\FortControllerComponent_ConversationHistory.cpp" />
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Conversation\FortControllerEffect.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Items\AthenaSeasonItemDefinition.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Player\FortPlayerController.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Player\FortPlayerControllerBuilding.cpp" />

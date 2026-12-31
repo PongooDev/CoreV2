@@ -8,6 +8,7 @@
 #include "UObject/Object.h"
 
 class AFortPlayerController;
+class UActorComponent;
 class UFortControllerComponent_MapDiscoverability;
 class UFortPoi_DiscoverableComponent;
 
@@ -85,6 +86,7 @@ private:
     // 14.60's 0x1FC7020 (21.40 0x148D81300, only its bSuppressEvents test is left).
     void CheckPOIOnVisit(const FGameplayTag& Location);
     static void CheckPOIOnVisitCall(UFortControllerComponent_MapDiscoverability* This, const FGameplayTag* Location);
+    static UActorComponent* GetComponentForVisitCall(AFortPlayerController* PlayerController);
 
     static inline bool bServerHalfStripped = false;
 };

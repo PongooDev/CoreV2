@@ -1,6 +1,6 @@
 #pragma once
 
-#include "ConversationParticipantComponent.h"
+#include "Conversation/FortNonPlayerConversationParticipantComponent.h"
 #include "GameplayTagContainer.h"
 #include "Items/FortTandemCharacterData.h"
 #include "Reflection.h"
@@ -8,10 +8,12 @@
 #include "UObject/AssetPtr.h"
 #include "UObject/Stack.h"
 
+class AController;
 class AFortAthenaAIBotController;
 class AFortPawn;
 class AFortPlayerPawn;
 class UDataTable;
+class UFortConversationGiftTypeDefinitions;
 class UFortQuestItemDefinition;
 
 // The rows of the characters' tables: which services, sales and quests each can have.
@@ -48,24 +50,58 @@ public:
     DefineUProperty(float, Weight)
 };
 
+// 16.00 on: which kinds of gift a character gives, and the items of the kind Item. No NPC is every character.
+struct FNPCConversationGiftRow
+{
+    DefineUnrealStruct(FNPCConversationGiftRow, FortniteGame)
+
+public:
+    DefineUProperty(FGameplayTag, NPC)
+    DefineUProperty(FGameplayTag, GiftTag)
+    DefineUProperty(FString, AnalyticsEventName)
+    DefineUProperty(float, Weight)
+};
+
+struct FNPCGiftItemInventoryRow
+{
+    DefineUnrealStruct(FNPCGiftItemInventoryRow, FortniteGame)
+
+public:
+    DefineUProperty(FGameplayTag, NPC)
+    DefineUProperty(FName, LootTier)
+    DefineUProperty(int32_t, LootLevel)
+    DefineUProperty(int32_t, OverrideNumDrops)
+    DefineUProperty(FGameplayTagContainer, LootTags)
+};
+
 // A character's part in talks. The AI spawner's conversation data makes it, with the tables and the character on it.
-class UFortNPCConversationParticipantComponent : public UConversationParticipantComponent
+class UFortNPCConversationParticipantComponent : public UFortNonPlayerConversationParticipantComponent
 {
     DefineUnrealClass(UFortNPCConversationParticipantComponent, FortniteGame)
     DefineUFunction(OnBotControllerAlertLevelChanged)
     DefineUFunction(OnBotControllerDBNOStatusChanged)
 
 public:
-    // UFortNonPlayerConversationParticipantComponent's.
-    DefineUProperty(FGameplayTag, ConversationEntryTag)
     DefineUProperty(UDataTable*, SalesInventory)
     DefineUProperty(UDataTable*, Services)
-    DefineUProperty(UDataTable*, Quests)
+    // Not on 16.00, whose season definition has the table (UAthenaSeasonItemDefinition::NPCConversationQuests).
+    DefineOptionalUProperty(UDataTable*, Quests)
     DefineUProperty(int32_t, MaxServices)
     DefineUProperty(UFortTandemCharacterData*, CharacterData)
     DefineUStructArrayProperty(FNPCSaleInventoryRow, SupportedSales)
     DefineUProperty(FGameplayTagContainer, SupportedServices)
     DefineUProperty(TArray<FSoftObjectPtr>, SupportedQuests)
+    // From 16.00.
+    DefineUProperty(UDataTable*, GiftItemInventory)
+    DefineUProperty(UDataTable*, Gifts)
+    DefineUProperty(UFortConversationGiftTypeDefinitions*, GiftTypeDefinitions)
+    DefineUStructArrayProperty(FNPCConversationGiftRow, SupportedGiftTypes)
+    DefineUStructArrayProperty(FNPCGiftItemInventoryRow, SupportedGiftItems)
+    static bool HasGifts()
+    {
+        return StaticClass() && FNPCConversationGiftRow::StaticStruct() && FNPCGiftItemInventoryRow::StaticStruct() && Member_GiftItemInventory.IsAvailable() && Member_Gifts.IsAvailable()
+            && Member_GiftTypeDefinitions.IsAvailable() && Member_SupportedGiftTypes.IsAvailable() && Member_SupportedGiftItems.IsAvailable();
+    }
     DefineUProperty(AFortAthenaAIBotController*, BotControllerOwner)
     DefineUProperty(AFortPlayerPawn*, PlayerPawnOwner)
     DefineUProperty(bool, bCanStartConversation)
@@ -77,6 +113,10 @@ public:
     bool IsServiceSupported(const FGameplayTag& ServiceTag) const;
     // Core's name: the quest of a slot, counted from 1; null without one.
     UFortQuestItemDefinition* GetSupportedQuest(int32_t QuestSlot) const;
+    // Core's name: a kind of gift by weight whose requirements the player meets; null for none.
+    const FNPCConversationGiftRow* PickGiftType(AController* Player) const;
+    // Core's name: null for a character that has none to give.
+    const FNPCGiftItemInventoryRow* PickGiftItem() const;
 
     // Core's name: the character talks to somebody, or to nobody any more.
     void SetConversationModeActive(bool bActive);

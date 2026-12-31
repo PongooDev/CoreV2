@@ -7,7 +7,9 @@
 #include "Hooks.h"
 #include "Natives.h"
 #include "Pawns/FortPawn.h"
+#include "ReflectionParams.h"
 #include "Templates/Casts.h"
+#include "UObject/AssetPtr.h"
 #include "UObject/Class.h"
 #include "UObject/UnrealType.h"
 
@@ -15,6 +17,30 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortPlayerConversation, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogFortPlayerConversation)
+
+UFortPlayerConversationComponent* UFortPlayerConversationComponent::Get(AController* Player)
+{
+    UConversationParticipantComponent* const Participant = UConversationContextHelpers::FindConversationComponent(reinterpret_cast<AActor*>(Player));
+    return Participant && StaticClass() && Participant->IsA(StaticClass()) ? static_cast<UFortPlayerConversationComponent*>(Participant) : nullptr;
+}
+
+void UFortPlayerConversationComponent::ClientReceiveConversationGiftUINotification(const FString& ItemDefinitionPath, int32_t Count)
+{
+    // Epic's FConversationGiftUINotificationInfo (16.00 CL-15685441: 0x30 bytes).
+    struct FConversationGiftUINotificationInfo
+    {
+        FSoftObjectPtr SoftItemPtr;
+        int32_t Count = 0;
+    };
+    Reflection::FParams Params(FindStaticFunction_ClientReceiveConversationGiftUINotification());
+    FConversationGiftUINotificationInfo Info;
+    Info.SoftItemPtr.ObjectID.AssetPathName = FName(*ItemDefinitionPath);
+    Info.Count = Count;
+    if (Params.Set(L"ConversationGiftUINotification", Info))
+    {
+        Params.Call(this);
+    }
+}
 
 void UFortPlayerConversationComponent::ServerAbortConversation(AController* Player)
 {
@@ -104,7 +130,8 @@ void UFortPlayerConversationComponent::HookExternalRefreshTriggers()
     {
         return;
     }
-    if (!Finder::StrippedCallIn(reinterpret_cast<uintptr_t>(Equipped->GetNativeFunc()), &Finder::IsStubFunction))
+    const bool bNoBody = Finder::ExecHasNoBody(Equipped);
+    if (!bNoBody && !Finder::StrippedCallIn(reinterpret_cast<uintptr_t>(Equipped->GetNativeFunc()), &Finder::IsStubFunction))
     {
         UE_LOG(LogFortPlayerConversation, Log, TEXT("Finder: UFortPlayerConversationComponent::HandleWaponEquipped is native in this build"));
         return;
@@ -128,9 +155,10 @@ void UFortPlayerConversationComponent::HookExternalRefreshTriggers()
             }
         }
     }
-    if (Leas != 2)
+    // 16.00 (CL-15685441, 0x3428298) binds the weapon's by its name alone.
+    if (Leas != (bNoBody ? 1 : 2))
     {
-        UE_LOG(LogFortPlayerConversation, Error, TEXT("Finder: BindExternalRefreshTriggers takes the shared empty function's address %d times, not twice, so a wheel doesn't follow the player's bars"), Leas);
+        UE_LOG(LogFortPlayerConversation, Error, TEXT("Finder: BindExternalRefreshTriggers takes the shared empty function's address %d times, not %d, so a wheel doesn't follow the player's bars"), Leas, bNoBody ? 1 : 2);
         return;
     }
     Hooks::RedirectAddress(L"UFortPlayerConversationComponent::HandleInventoryChanged (BindExternalRefreshTriggers)", reinterpret_cast<uint8_t*>(InventoryLea), reinterpret_cast<void*>(&HandleInventoryChangedHK));

@@ -2,12 +2,15 @@
 #include "Conversation/FortNPCConversationParticipantComponent.h"
 #include "Athena/AI/FortAthenaAIBotController.h"
 #include "Athena/AthenaSpecialActorComponent.h"
+#include "Conversation/FortControllerComponent_ConversationHistory.h"
+#include "Conversation/FortControllerEffect.h"
 #include "Conversation/FortConversationContextLibrary.h"
 #include "ConversationInstance.h"
 #include "ConversationRegistry.h"
 #include "Engine/DataTable.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
+#include "Items/AthenaSeasonItemDefinition.h"
 #include "Logging/LogMacros.h"
 #include "Math/UnrealMathUtility.h"
 #include "Online/FortMcpProfileCollections.h"
@@ -52,6 +55,47 @@ UFortQuestItemDefinition* UFortNPCConversationParticipantComponent::GetSupported
     }
     const FString Path = SupportedQuestList[QuestSlot - 1].ObjectID.AssetPathName.ToString();
     return LoadObject<UFortQuestItemDefinition>(nullptr, *Path);
+}
+
+const FNPCConversationGiftRow* UFortNPCConversationParticipantComponent::PickGiftType(AController* Player) const
+{
+    const UFortConversationGiftTypeDefinitions* const Definitions = HasGifts() && UFortConversationGiftTypeDefinitions::StaticClass() ? static_cast<UFortConversationGiftTypeDefinitions*>(GiftTypeDefinitions) : nullptr;
+    if (!Definitions)
+    {
+        return nullptr;
+    }
+    const TStructArray<FNPCConversationGiftRow>& GiftTypes = SupportedGiftTypes;
+    TArray<const FNPCConversationGiftRow*> Fitting;
+    float TotalWeight = 0.0f;
+    for (int32_t Index = 0; Index < GiftTypes.Num(); ++Index)
+    {
+        const FConversationGiftTypeDefinition* const Definition = GiftTypes[Index].Weight > 0.0f ? Definitions->Find(GiftTypes[Index].GiftTag) : nullptr;
+        if (Definition && Definition->AreRequirementsMet(Player))
+        {
+            Fitting.Add(&GiftTypes[Index]);
+            TotalWeight += GiftTypes[Index].Weight;
+        }
+    }
+    float Pick = FMath::FRand() * TotalWeight;
+    for (int32_t Index = 0; Index < Fitting.Num(); ++Index)
+    {
+        Pick -= Fitting[Index]->Weight;
+        if (Pick < 0.0f || Index == Fitting.Num() - 1)
+        {
+            return Fitting[Index];
+        }
+    }
+    return nullptr;
+}
+
+const FNPCGiftItemInventoryRow* UFortNPCConversationParticipantComponent::PickGiftItem() const
+{
+    if (!HasGifts())
+    {
+        return nullptr;
+    }
+    const TStructArray<FNPCGiftItemInventoryRow>& GiftItems = SupportedGiftItems;
+    return GiftItems.Num() > 0 ? &GiftItems[FMath::RandRange(0, GiftItems.Num() - 1)] : nullptr;
 }
 
 template <class T>
@@ -123,7 +167,18 @@ void UFortNPCConversationParticipantComponent::RollOffers()
         Sale.Priority = Row->Priority;
     }
 
-    TArray<const FNPCQuestRow*> QuestRows = GetRowsFor<FNPCQuestRow>(Quests, CharacterTag);
+    // 16.00: the season's own table.
+    UDataTable* QuestTable = nullptr;
+    if (Member_Quests.IsAvailable())
+    {
+        QuestTable = Quests;
+    }
+    else if (UAthenaSeasonItemDefinition::HasNPCConversationQuests())
+    {
+        const UAthenaSeasonItemDefinition* const Season = UAthenaSeasonItemDefinition::GetBuildSeason();
+        QuestTable = Season ? static_cast<UDataTable*>(Season->NPCConversationQuests) : nullptr;
+    }
+    TArray<const FNPCQuestRow*> QuestRows = GetRowsFor<FNPCQuestRow>(QuestTable, CharacterTag);
     TArray<FSoftObjectPtr>& PickedQuests = SupportedQuests;
     while (QuestRows.Num() > 0)
     {
@@ -140,6 +195,30 @@ void UFortNPCConversationParticipantComponent::RollOffers()
         }
         PickedQuests.Add(FSoftObjectPtr(static_cast<const TAssetPtr<UObject>&>(QuestRows[Picked]->Quest)));
         QuestRows.RemoveAt(Picked);
+    }
+
+    // A character's own gifts, else everybody's (16.00's rows are all without a character).
+    if (HasGifts())
+    {
+        TArray<const FNPCConversationGiftRow*> GiftTypes = GetRowsFor<FNPCConversationGiftRow>(Gifts, CharacterTag);
+        for (const FNPCConversationGiftRow* const Row : GiftTypes.Num() > 0 ? GiftTypes : GetRowsFor<FNPCConversationGiftRow>(Gifts, FGameplayTag()))
+        {
+            FNPCConversationGiftRow& GiftType = SupportedGiftTypes.AddDefaulted();
+            GiftType.NPC = Row->NPC;
+            GiftType.GiftTag = Row->GiftTag;
+            GiftType.AnalyticsEventName = Row->AnalyticsEventName;
+            GiftType.Weight = Row->Weight;
+        }
+        TArray<const FNPCGiftItemInventoryRow*> GiftItems = GetRowsFor<FNPCGiftItemInventoryRow>(GiftItemInventory, CharacterTag);
+        for (const FNPCGiftItemInventoryRow* const Row : GiftItems.Num() > 0 ? GiftItems : GetRowsFor<FNPCGiftItemInventoryRow>(GiftItemInventory, FGameplayTag()))
+        {
+            FNPCGiftItemInventoryRow& GiftItem = SupportedGiftItems.AddDefaulted();
+            GiftItem.NPC = Row->NPC;
+            GiftItem.LootTier = Row->LootTier;
+            GiftItem.LootLevel = Row->LootLevel;
+            GiftItem.OverrideNumDrops = Row->OverrideNumDrops;
+            GiftItem.LootTags = Row->LootTags;
+        }
     }
 
     const int32_t Limit = MaxServices;
@@ -174,7 +253,13 @@ void UFortNPCConversationParticipantComponent::OnConversationStarted(UConversati
 #if WITH_SERVER_CODE
     const UFortTandemCharacterData* const Character = CharacterData;
     AFortPlayerController* const Player = Character ? UFortConversationContextLibrary::GetParticipantPlayerController(FConversationContext::CreateServerContext(Conversation, nullptr)) : nullptr;
-    if (UFortControllerComponent_Collections* const Collections = UFortControllerComponent_Collections::Get(Player))
+    UFortControllerComponent_Collections* const Collections = UFortControllerComponent_Collections::Get(Player);
+    if (UFortControllerComponent_ConversationHistory* const History = Player ? UFortControllerComponent_ConversationHistory::Get(Player) : nullptr)
+    {
+        // Best guess of who is known: the character collection of the player's profile.
+        History->OnConversationStarted(Character->GameplayTag, Collections && !Collections->HasMetCharacter(Character->GameplayTag));
+    }
+    if (Collections)
     {
         Collections->OnCharacterEncountered(Character->GameplayTag, GetOwner(), ECharacterEncounterType::GetConverstation());
     }
@@ -297,7 +382,7 @@ void UFortNPCConversationParticipantComponent::SetBotControllerOwner(AFortAthena
         Params.Call(Listener);
     }
     const UConversationRegistry* const Registry = UConversationRegistry::GetFromWorld(BotController->GetWorld());
-    const bool bHasEntryTag = Registry && Member_ConversationEntryTag.IsAvailable();
+    const bool bHasEntryTag = Registry && HasConversationEntryTag();
     UE_LOG(LogFortConversation, Log, TEXT("%s %s: %s, %d entry points"), *Pawn->GetName(), bCanStartConversation ? TEXT("can be talked to") : TEXT("can't be talked to yet"),
         bHasEntryTag ? *ConversationEntryTag.TagName.ToString() : TEXT("no conversation"), bHasEntryTag ? Registry->GetEntryPointGUIDs(ConversationEntryTag).Num() : 0);
 #endif

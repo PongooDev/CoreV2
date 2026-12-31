@@ -153,4 +153,9 @@ public:
 
     // The redirects, found from AFortAthenaMutator_PerkSystemMutator's own code (12.00+ only).
     static void HookCallSites();
+
+private:
+    static void FindFactionTagNative();
+    // 16.00's places. The number of them written.
+    static int32_t HookInlinedCallSites(uintptr_t Maker, uintptr_t UnlockForPlayer, uintptr_t UnlockLog, uintptr_t ItemSelected, uintptr_t AliveLog);
 };

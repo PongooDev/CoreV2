@@ -24,12 +24,14 @@
 #include "Engine/World.h"
 #include "Finder.h"
 #include "FortAssetManager.h"
+#include "FortGameMode.h"
 #include "FortGameState.h"
 #include "FortKismetLibrary.h"
 #include "FortTeamInfo.h"
 #include "GameFramework/GameModeBase.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerState.h"
+#include "HAL/UnrealMemory.h"
 #include "Hooks.h"
 #include "Items/FortItem.h"
 #include "Items/FortItemDefinition.h"
@@ -69,6 +71,8 @@
 #include "UObject/UnrealType.h"
 #include "UObject/UObjectIterator.h"
 #include "UObject/WeakObjectPtr.h"
+
+#include <intrin.h>
 
 #include <utility>
 #include "Logging/LogMacros.h"
@@ -1219,10 +1223,11 @@ static bool RowMatches(const FFortQuestObjectiveStatTableRow* Row, uint8_t Type,
 
 // An inline stat's TemplateIds ("AthenaGadget:Item_Name") name the items the event's target has to be; empty is any target.
 // No 12.50 or 12.60 quest has one (12.60 FModel sweep of every quest definition), so this is Core's best reading of the
-// name: the item definition whose asset name is the id's part after the type.
+// name: the item definition whose asset name is the id's part after the type. 16.00's crafting quests (Quest_S16_W1_Epic_Q03 and
+// _Q06) have one that is an empty string, beside the target tag they ask for: that names no item.
 static bool MatchesTemplateIds(const TArray<FString>& TemplateIds, UObject* TargetObject)
 {
-    if (TemplateIds.Num() == 0)
+    if (!TemplateIds.ContainsByPredicate([](const FString& TemplateId) { return !TemplateId.IsEmpty(); }))
     {
         return true;
     }
@@ -3917,7 +3922,7 @@ void UFortQuestManager::HookGiveAthenaXp()
     // Finder's result (std::vector), kept by rule.
     const std::vector<std::pair<uintptr_t, uintptr_t>> Calls = Finder::DecodedDirectCalls(Exec);
     const uintptr_t Native = Calls.empty() ? 0 : Calls.back().second;
-    if (!Native || !Finder::IsStubFunction(Native))
+    if ((!Native || !Finder::IsStubFunction(Native)) && !Finder::ExecHasNoBody(Function))
     {
         UE_LOG(LogFortQuest, Log, TEXT("Finder: UFortQuestManager::GiveAthenaXp is native in this build (exec +0x%llX)"), Exec - Finder::ImageBase());
         return;
@@ -4665,7 +4670,7 @@ void UFortQuestManager::HookInitializeQuestAbilities()
     // Finder's result (std::vector), kept by rule.
     const std::vector<std::pair<uintptr_t, uintptr_t>> Calls = Finder::DecodedDirectCalls(Exec);
     const uintptr_t Native = Calls.empty() ? 0 : Calls.back().second;
-    if (!Native || !Finder::IsStubFunction(Native))
+    if ((!Native || !Finder::IsStubFunction(Native)) && !Finder::ExecHasNoBody(Function))
     {
         UE_LOG(LogFortQuest, Log, TEXT("Finder: UFortQuestManager::InitializeQuestAbilities is native in this build (exec +0x%llX)"), Exec - Finder::ImageBase());
         return;
@@ -5408,6 +5413,14 @@ static void SendComplexCustomStatEventWithResultsHK(UFortQuestManager* This, UOb
     }
 }
 
+// 16.00 (CL-15685441, 0x4A1E3C8): the stripped native ignores TargetObject, the results and Count, and its callers no longer
+// pass them: rdx and the stack hold whatever was there (0x4322DC8, thanking the bus driver). Only the containers are read; the
+// exec, which has them all, is Core's own (execSendComplexCustomStatEvent).
+static void SendComplexCustomStatEventTagsHK(UFortQuestManager* This, [[maybe_unused]] void* NotPassed, FGameplayTagContainer AdditionalSourceTags, FGameplayTagContainer TargetTags)
+{
+    SendComplexCustomStatEventHK(This, nullptr, AdditionalSourceTags, TargetTags, 1);
+}
+
 // Collect and Craft events name the item definition, which item-event objectives (ItemReference) and stat rows with
 // Item.* conditions are matched against.
 void UFortQuestManager::SendNamedStatEvent(const wchar_t* Type, UObject* TargetObject, const FGameplayTagContainer& TargetTags, const FGameplayTagContainer& AdditionalSourceTags, int32_t Count, bool bFlush)
@@ -5546,6 +5559,254 @@ void UFortQuestManager::SendEndMatch(const FString& MatchmakingSessionId, const 
 #endif
 }
 
+#if WITH_SERVER_CODE
+// 16.00 on: what the senders with the wrapper inlined into nothing sent (Finder::InlinedStatEventSites). The quest manager an
+// event's tags are gathered of isn't kept by its sender, so it is remembered by where the source tags are.
+static TMap<const void*, UFortQuestManager*> GatheringQuestManagers;
+static void (*GetSourceAndContextTagsOG)(UFortQuestManager* This, FGameplayTagContainer& SourceTags, FGameplayTagContainer& ContextTags) = nullptr;
+static void* (*AppendInteractTagsOG)(void* This, FGameplayTagContainer& TargetTags) = nullptr;
+
+static uint8_t* AddressOf(const Finder::FSenderLocal& Local, const CONTEXT& Registers)
+{
+    return Local.bFound ? reinterpret_cast<uint8_t*>(Local.bFrame ? Registers.Rbp : Registers.Rsp) + Local.Displacement : nullptr;
+}
+
+// Logs each sender's first event and every tenfold after it: a player's distance alone is an event a second.
+static void SendInlinedStatEvent(UFortQuestManager* QuestManager, Finder::EStatEventSender Sender, uint8_t Type, UObject* TargetObject, const FGameplayTagContainer* TargetTags, const FGameplayTagContainer* SourceTags, const FGameplayTagContainer* ContextTags, int32_t Count = 1, bool bFlush = false)
+{
+    static int32_t Sent[static_cast<int32_t>(Finder::EStatEventSender::Max)] = {};
+    const FGameplayTagContainer NoTags;
+    int32_t Number = ++Sent[static_cast<int32_t>(Sender)];
+    const int32_t Total = Number;
+    while (Number >= 10 && Number % 10 == 0)
+    {
+        Number /= 10;
+    }
+    if (Number == 1)
+    {
+        UE_LOG(LogFortQuest, Log, TEXT("Stat event sender %d: event type %d number %d, target %s, count %d, quest manager %s"), static_cast<int32_t>(Sender), static_cast<int32_t>(Type), Total, *GetNameSafe(TargetObject), Count,
+            *GetNameSafe(QuestManager));
+    }
+    if (QuestManager)
+    {
+        SendStatEventCall(QuestManager, Type, TargetObject, TargetTags ? *TargetTags : NoTags, SourceTags ? *SourceTags : NoTags, ContextTags ? *ContextTags : NoTags, Count, bFlush);
+    }
+}
+
+// The metres since the last event. 15.50's sender (0x2E59800) counts the distance it has just added to the player state's running
+// total; 16.00's (0x4986E64) keeps the total alone.
+static int32_t TraveledSinceLastEvent(APawn* Pawn, int32_t TotalOffset)
+{
+    static TMap<const void*, float> LastTotals;
+    const uint8_t* const PlayerState = Pawn ? reinterpret_cast<const uint8_t*>(static_cast<APlayerState*>(Pawn->PlayerState)) : nullptr;
+    if (!PlayerState)
+    {
+        return 0;
+    }
+    const float Total = *reinterpret_cast<const float*>(PlayerState + TotalOffset);
+    float& Last = LastTotals.FindOrAdd(PlayerState);
+    const float Traveled = Total >= Last ? Total - Last : Total;
+    Last = Total;
+    return static_cast<int32_t>(Traveled);
+}
+
+static void SendInlinedStatEvents(const Finder::FInlinedStatEventSite& Site, const CONTEXT& Registers, const FGameplayTagContainer* InteractTargetTags)
+{
+    using ESender = Finder::EStatEventSender;
+    using EEvent = EFortQuestObjectiveStatEvent;
+    const FGameplayTagContainer* SourceTags = reinterpret_cast<const FGameplayTagContainer*>(AddressOf(Site.SourceTags, Registers));
+    const FGameplayTagContainer* const ContextTags = reinterpret_cast<const FGameplayTagContainer*>(AddressOf(Site.ContextTags, Registers));
+    const FGameplayTagContainer* const TargetTags = InteractTargetTags ? InteractTargetTags : reinterpret_cast<const FGameplayTagContainer*>(AddressOf(Site.TargetTags, Registers));
+    const auto Object = [](DWORD64 Register) { return reinterpret_cast<UObject*>(Register); };
+    const auto QuestManagerOf = [](DWORD64 Controller) -> UFortQuestManager*
+    {
+        using FGetQuestManager = UFortQuestManager* (*)(void*, uint8_t);
+        void* const This = reinterpret_cast<void*>(Controller);
+        return This ? reinterpret_cast<FGetQuestManager>((*static_cast<void***>(This))[Finder::StrippedStatEventsQuestManagerSlot()])(This, static_cast<uint8_t>(ESubGame::GetInvalid())) : nullptr;
+    };
+    UFortQuestManager* QuestManager = nullptr;
+    if (Site.Gather)
+    {
+        UFortQuestManager** const Gathering = GatheringQuestManagers.Find(SourceTags);
+        QuestManager = Gathering ? *Gathering : nullptr;
+        GatheringQuestManagers.Remove(SourceTags);
+    }
+    const auto Send = [&](uint8_t Type, UObject* Target, int32_t Count = 1, bool bFlush = false)
+    {
+        SendInlinedStatEvent(QuestManager, Site.Sender, Type, Target, TargetTags, SourceTags, ContextTags, Count, bFlush);
+    };
+
+    // Counts and flushes as 15.50's senders pass them.
+    switch (Site.Sender)
+    {
+    case ESender::Land:
+        Send(EEvent::GetLand(), Object(Registers.Rdi));
+        // A pawn that lands off the POI manager's map. On it the manager has just been told (0x434AF1C) and sends the visit.
+        if ((Registers.R13 & 8) && !Registers.Rsi)
+        {
+            Send(EEvent::GetVisit(), Object(Registers.Rdi));
+        }
+        break;
+    case ESender::StormPhase:
+    {
+        using FGetPawn = UObject* (*)(void*);
+        void* const Controller = reinterpret_cast<void*>(Registers.Rdi);
+        Send(EEvent::GetStormPhase(), reinterpret_cast<FGetPawn>((*static_cast<void***>(Controller))[Site.Member / 8])(Controller));
+        break;
+    }
+    case ESender::LauncherInteract:
+        Send(EEvent::GetInteract(), Object(Registers.Rsi), 1, true);
+        break;
+    case ESender::PlaceTrap:
+        Send(EEvent::GetPlaceTrap(), Object(Registers.Rsi));
+        break;
+    case ESender::DownOrElim:
+        Send(EEvent::GetDownOrElim(), Object(Registers.Rdi));
+        break;
+    case ESender::HealSelf:
+    case ESender::HealOther:
+        Send(EEvent::GetHeal(), Object(Registers.Rsi), static_cast<int32_t>(Registers.R14));
+        break;
+    case ESender::Visit:
+    {
+        UObject* const Place = *reinterpret_cast<UObject**>(AddressOf(Site.Object, Registers));
+        Send(EEvent::GetVisit(), Place);
+        if (*AddressOf(Site.Flag, Registers))
+        {
+            Send(EEvent::GetVisitDiscoverPOI(), Place, 100);
+        }
+        break;
+    }
+    case ESender::WeakSpot:
+        Send(EEvent::GetComplexCustom(), Object(Registers.Rbx));
+        break;
+    case ESender::BattleLabSpawn:
+        Send(EEvent::GetComplexCustom(), nullptr);
+        break;
+    case ESender::Interact:
+        // 15.50 (0x2706F5C) also sends the team TeamInteract, but only for an instigator that is no player controller, which has no
+        // quest manager to get here with.
+        Send(EEvent::GetInteract(), Object(Registers.Rbx), 1, true);
+        break;
+    case ESender::WaveComplete:
+        Send(EEvent::GetWaveComplete(), Object(Registers.Rsi), 1, true);
+        break;
+    case ESender::DistanceTraveled:
+        Send(EEvent::GetDistanceTraveled(), Object(Registers.Rdi), TraveledSinceLastEvent(reinterpret_cast<APawn*>(Registers.Rdi), Site.Member));
+        break;
+    case ESender::VehicleTricks:
+    {
+        float AirTime = 0.f;
+        FMemory::Memcpy(&AirTime, &Registers.Xmm6, sizeof(AirTime));
+        Send(EEvent::GetEarnVehicleTrickPoints(), Object(Registers.Rdi), static_cast<int32_t>(Registers.R14));
+        Send(EEvent::GetVehicleAirTime(), Object(Registers.Rdi), static_cast<int32_t>(AirTime));
+        break;
+    }
+    case ESender::KillContribution:
+        // The entry of the contributors' array the loop is at (mov rdx, [r12]; add rdx, 8; add rdx, r14).
+        QuestManager = QuestManagerOf(Registers.Rsi);
+        SourceTags = reinterpret_cast<const FGameplayTagContainer*>(*reinterpret_cast<uint8_t**>(Registers.R12) + Registers.R14 + 8);
+        Send(EEvent::GetKillContribution(), Object(Registers.Rdi));
+        break;
+    case ESender::Kill:
+        QuestManager = QuestManagerOf(*reinterpret_cast<DWORD64*>(AddressOf(Site.Object, Registers)));
+        Send(EEvent::GetKill(), Object(Registers.Rdi));
+        break;
+    case ESender::ScoreTeamEvent:
+        // With the game mode's own context tags.
+        if ((QuestManager = QuestManagerOf(Registers.Rdi)) != nullptr)
+        {
+            UWorld* const World = Object(Registers.Rdi)->GetWorld();
+            AFortGameMode* const GameMode = World ? Cast<AFortGameMode>(reinterpret_cast<UObject*>(World->GetAuthGameMode())) : nullptr;
+            const FGameplayTagContainer* const GameContextTags = GameMode ? &static_cast<const FGameplayTagContainer&>(GameMode->GameContextTags) : nullptr;
+            SendInlinedStatEvent(QuestManager, Site.Sender, static_cast<uint8_t>(Registers.Rbx), Object(Registers.R12), TargetTags, SourceTags, GameContextTags);
+        }
+        break;
+    case ESender::ScoreBuildingEvent:
+        QuestManager = QuestManagerOf(Registers.Rdi);
+        Send(static_cast<uint8_t>(Registers.R15), Object(Registers.R14));
+        break;
+    default:
+        break;
+    }
+}
+
+static const Finder::FInlinedStatEventSite* InlinedSiteBefore(const void* ReturnAddress)
+{
+    for (const Finder::FInlinedStatEventSite& Site : Finder::InlinedStatEventSites())
+    {
+        if (Site.Site + 5 == ReturnAddress)
+        {
+            return &Site;
+        }
+    }
+    return nullptr;
+}
+
+// In place of the free of the first tag container.
+static void InlinedStatEventCall()
+{
+    const Finder::FInlinedStatEventSite* const Site = InlinedSiteBefore(_ReturnAddress());
+    CONTEXT Registers;
+    if (!Site || !Hooks::CallerRegisters(_ReturnAddress(), Registers))
+    {
+        UE_LOG(LogFortQuest, Error, TEXT("Stat event sender %d: its registers can't be read, the event is lost"), Site ? static_cast<int32_t>(Site->Sender) : -1);
+        return;
+    }
+    SendInlinedStatEvents(*Site, Registers, nullptr);
+    FMemory::Free(*reinterpret_cast<void**>(AddressOf(Site->Freed, Registers)));
+}
+
+static void GetSourceAndContextTagsCall(UFortQuestManager* This, FGameplayTagContainer& SourceTags, FGameplayTagContainer& ContextTags)
+{
+    GetSourceAndContextTagsOG(This, SourceTags, ContextTags);
+    GatheringQuestManagers.Add(&SourceTags, This);
+    // WaveComplete's containers go once, after the last player: its send was right after each gathering.
+    const Finder::FInlinedStatEventSite* const Site = InlinedSiteBefore(_ReturnAddress());
+    CONTEXT Registers;
+    if (Site && Hooks::CallerRegisters(_ReturnAddress(), Registers))
+    {
+        SendInlinedStatEvents(*Site, Registers, nullptr);
+    }
+}
+
+// ServerAttemptInteract_Implementation's last addition to the target's tags, before its send.
+static void* AppendInteractTagsCall(void* This, FGameplayTagContainer& TargetTags)
+{
+    void* const Result = AppendInteractTagsOG(This, TargetTags);
+    const Finder::FInlinedStatEventSite* const Site = InlinedSiteBefore(_ReturnAddress());
+    CONTEXT Registers;
+    if (Site && Hooks::CallerRegisters(_ReturnAddress(), Registers))
+    {
+        SendInlinedStatEvents(*Site, Registers, &TargetTags);
+    }
+    return Result;
+}
+
+static void HookInlinedStatEvents()
+{
+    for (const Finder::FInlinedStatEventSite& Site : Finder::InlinedStatEventSites())
+    {
+        const auto CalledBy = [](uint8_t* Call) { return reinterpret_cast<void*>(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(Call), 1, 5)); };
+        if (Site.Gather)
+        {
+            GetSourceAndContextTagsOG = GetSourceAndContextTagsOG ? GetSourceAndContextTagsOG : reinterpret_cast<decltype(GetSourceAndContextTagsOG)>(CalledBy(Site.Gather));
+            Hooks::RedirectCall(L"UFortQuestManager::GetSourceAndContextTags (a stat event's)", Site.Gather, reinterpret_cast<void*>(&GetSourceAndContextTagsCall));
+        }
+        if (Site.Resume)
+        {
+            static constexpr uint8_t NoArguments[1] = {};
+            Hooks::InsertCall(L"UFortQuestManager::SendStatEventWithTags (inlined away)", Site.Site, NoArguments, 0, reinterpret_cast<void*>(&InlinedStatEventCall), Site.Resume);
+        }
+        else if (Site.Site != Site.Gather)
+        {
+            AppendInteractTagsOG = reinterpret_cast<decltype(AppendInteractTagsOG)>(CalledBy(Site.Site));
+            Hooks::RedirectCall(L"UFortQuestManager::SendStatEventWithTags (inlined away, Interact)", Site.Site, reinterpret_cast<void*>(&AppendInteractTagsCall));
+        }
+    }
+}
+#endif
+
 void UFortQuestManager::Hook()
 {
 #if WITH_SERVER_CODE
@@ -5588,7 +5849,19 @@ void UFortQuestManager::Hook()
     {
         Hooks::RedirectCall(L"UFortQuestManager::SendTeamStatEvent (stripped)", Call, reinterpret_cast<void*>(&SendTeamStatEvent));
     }
-    Hooks::Detour(L"UFortQuestManager::SendCustomStatEvent (stripped)", reinterpret_cast<void*>(Natives::UFortQuestManager_SendCustomStatEvent), &SendCustomStatEventHK, nullptr);
+    HookInlinedStatEvents();
+    // 16.00 (CL-15685441): only the exec (0x4E80C48, no other UFunction's) calls it (0x4A1E4E4), without the Count and
+    // bForceFlush its stripped body ignores: r8 and r9 hold whatever the parameters' steps left there.
+    UFunction* const Custom = Finder::HasColdPieces() ? FindStaticFunction_SendCustomStatEvent() : nullptr;
+    if (Custom)
+    {
+        Custom->SetNativeFunc(&execSendCustomStatEvent);
+        Log::Info(L"Hook UFortQuestManager::SendCustomStatEvent: native (the build's isn't given the count)");
+    }
+    else
+    {
+        Hooks::Detour(L"UFortQuestManager::SendCustomStatEvent (stripped)", reinterpret_cast<void*>(Natives::UFortQuestManager_SendCustomStatEvent), &SendCustomStatEventHK, nullptr);
+    }
     // 12.60 on: SendCustomStatEventDirect can send only through the SendStatEventWithTags stripped here, so its UFunction
     // gets Core's native (its exec reads all four parameters and calls the gutted body, no other function shares it).
     if (UFunction* Direct = FindStaticFunction_SendCustomStatEventDirect())
@@ -5618,8 +5891,14 @@ void UFortQuestManager::Hook()
         }
         else
         {
+            const bool bTagsOnly = bWithResults && Finder::HasColdPieces();
             Hooks::Detour(L"UFortQuestManager::SendComplexCustomStatEvent (stripped send)", Native,
-                bWithResults ? reinterpret_cast<void*>(&SendComplexCustomStatEventWithResultsHK) : reinterpret_cast<void*>(&SendComplexCustomStatEventHK), nullptr);
+                bTagsOnly ? reinterpret_cast<void*>(&SendComplexCustomStatEventTagsHK) : bWithResults ? reinterpret_cast<void*>(&SendComplexCustomStatEventWithResultsHK) : reinterpret_cast<void*>(&SendComplexCustomStatEventHK), nullptr);
+            if (bTagsOnly)
+            {
+                ComplexCustom->SetNativeFunc(&execSendComplexCustomStatEvent);
+                Log::Info(L"Hook UFortQuestManager::SendComplexCustomStatEvent: native (its callers pass only the tags in this build)");
+            }
         }
     }
 #endif
@@ -5703,6 +5982,37 @@ void UFortQuestManager::SendCustomStatEventDirect(FName ObjectiveBackendName, UF
 #else
     (void)ObjectiveBackendName; (void)QuestItem; (void)Count; (void)bForceFlush;
 #endif
+}
+
+DEFINE_FUNCTION(UFortQuestManager::execSendComplexCustomStatEvent)
+{
+    P_GET_OBJECT(UObject, Z_Param_TargetObject);
+    P_GET_STRUCT(FGameplayTagContainer, Z_Param_AdditionalSourceTags);
+    P_GET_STRUCT(FGameplayTagContainer, Z_Param_TargetTags);
+    P_GET_UBOOL_REF(Z_Param_Out_QuestActive);
+    P_GET_UBOOL_REF(Z_Param_Out_QuestCompleted);
+    P_GET_PROPERTY(UIntProperty, Z_Param_Count);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    UFortQuestManager* const This = static_cast<UFortQuestManager*>(Context);
+#if WITH_SERVER_CODE
+    NoteZipliningStatEvent(This, Z_Param_AdditionalSourceTags);
+#endif
+    This->SendComplexCustomStatEvent(Z_Param_TargetObject, Z_Param_AdditionalSourceTags, Z_Param_TargetTags, Z_Param_Out_QuestActive, Z_Param_Out_QuestCompleted, Z_Param_Count);
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(UFortQuestManager::execSendCustomStatEvent)
+{
+    // An FDataTableRowHandle, whose reflected members don't give it a size here: 0x10 bytes on 16.00.
+    alignas(void*) uint8_t Z_Param_ObjectiveStat[0x10]{};
+    P_STACK.StepCompiledIn<UStructProperty>(&Z_Param_ObjectiveStat);
+    P_GET_PROPERTY(UIntProperty, Z_Param_Count);
+    P_GET_UBOOL(Z_Param_bForceFlush);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    SendCustomStatEventHK(static_cast<UFortQuestManager*>(Context), &Z_Param_ObjectiveStat, Z_Param_Count, Z_Param_bForceFlush);
+    P_NATIVE_END;
 }
 
 DEFINE_FUNCTION(UFortQuestManager::execSendCustomStatEventDirect)

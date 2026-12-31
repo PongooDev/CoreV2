@@ -10,12 +10,18 @@ class AFortWeapon;
 class UFortPlayerConversationComponent : public UConversationParticipantComponent
 {
     DefineUnrealClass(UFortPlayerConversationComponent, FortniteConversationRuntime)
+    DefineUFunction(ClientReceiveConversationGiftUINotification)
     DefineUFunction(HandleWaponEquipped)
     DefineUFunction(RequestServerAbortConversation)
 
 public:
     DefineOptionalUProperty(float, AbortConversationRange)
     static bool HasAbortConversationRange() { return Member_AbortConversationRange.IsAvailable(); }
+
+    // Core's name: null without one.
+    static UFortPlayerConversationComponent* Get(AController* Player);
+    // From 16.00. Epic's takes an FConversationGiftUINotificationInfo: the item, and how many of it.
+    void ClientReceiveConversationGiftUINotification(const FString& ItemDefinitionPath, int32_t Count);
 
     // The talk of a player who leaves, dies or is knocked. Nothing on a build without conversations.
     static void ServerAbortConversation(AController* Player);

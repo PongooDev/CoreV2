@@ -54,6 +54,16 @@ class EFortQuestObjectiveStatEvent
     DefineUEnumValue(HasConverted)
     // 11.00 on: a place the player's map discovery has no entry for yet (AFortPoiManager::ProcessTagDeltaForController).
     DefineUEnumValue(VisitDiscoverPOI)
+    // What the senders without a call send (Finder::InlinedStatEventSites).
+    DefineUEnumValue(Visit)
+    DefineUEnumValue(Land)
+    DefineUEnumValue(PlaceTrap)
+    DefineUEnumValue(Heal)
+    DefineUEnumValue(EarnVehicleTrickPoints)
+    DefineUEnumValue(VehicleAirTime)
+    DefineUEnumValue(StormPhase)
+    DefineUEnumValue(DistanceTraveled)
+    DefineUEnumValue(DownOrElim)
     DefineUEnumValue(Max_None)
 };
 
@@ -198,6 +208,7 @@ class UFortQuestManager : public UObject
     DefineUProperty(bool, bDoQuestStateLogging)
     DefineUFunction(GetSourceAndContextTags)
     DefineUFunction(GetQuestWithDefinition)
+    DefineUFunction(SendCustomStatEvent)
     DefineUFunction(SendComplexCustomStatEvent)
     // 7.10's name for it (Epic's spelling; 7.20 has both).
     DefineUFunction(SendComplexCustomStatEven)
@@ -349,7 +360,11 @@ private:
     DECLARE_FUNCTION(execGiveAthenaXp);
     static void HookGiveAthenaXp();
     static inline bool bGiveAthenaXpRestored = false;
+    // 16.00 on: the UFunction's own native, for the Count and bForceFlush the stripped native isn't given any more.
+    DECLARE_FUNCTION(execSendCustomStatEvent);
     DECLARE_FUNCTION(execSendCustomStatEventDirect);
+    // 16.00 on: the UFunction's own native, for the parameters the stripped native isn't given any more.
+    DECLARE_FUNCTION(execSendComplexCustomStatEvent);
     // EquippedQuestAbilities, or Core's own list for 10.20 to 10.40, whose quest manager reflects none.
     TStructArray<FFortAbilitySetHandle>& GetEquippedQuestAbilities();
     void EquipQuestAbilitySets(APawn* PlayerPawn, bool bNewOnly);

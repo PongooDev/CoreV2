@@ -174,7 +174,9 @@
 #include "Athena/Mutators/RegisterWithMutatorComponent.h"
 #include "Pawns/FortPlayerPawn.h"
 #include "Quests/FortQuestManager.h"
+#include "Player/FortControllerComponent_GameplayCinematic.h"
 #include "Player/FortControllerComponent_Ghost.h"
+#include "Player/FortControllerComponent_SpecialEvent.h"
 #include "Player/FortControllerComponent_Interaction.h"
 #include "STW/FortGameStateBoss.h"
 #include "STW/FortPlayerStateEndless.h"
@@ -202,6 +204,7 @@
 #include "Abilities/FortGameplayAbilityAthena_PeriodicItemGrant.h"
 #include "Abilities/FortGameplayAbility_SpyTech_GrantItem.h"
 #include "Abilities/FortGameplayAbility_SpyTech_GrantItemMulti.h"
+#include "Abilities/FortGameplayAbility_ShowFutureStormCircle.h"
 #include "Abilities/FortPlayerBountyGameplayAbility.h"
 #include "Items/FortHeldObjectComponent.h"
 #include "Items/InventoryManagementLibrary.h"
@@ -618,6 +621,8 @@ static void InstallHooks()
             UFortNPCConversationParticipantComponent::HookNatives();
             UAthenaSpecialActorComponent::HookVTables();
             UFortConversationRequirement_HasService::HookVTables();
+            // 16.00+: a character's storm service, before the services that sell it.
+            UFortGameplayAbility_ShowFutureStormCircle::HookVTables();
             UFortConversationTaskNode::HookVTables();
             AFortAthenaVehicleSpawner::HookVTables();
             // 13.40's cars: their starting fuel (stripped). After the spawners, which find the actors' BeginPlay slot.
@@ -924,6 +929,8 @@ static void InstallHooks()
             ANightNightBase::HookNatives();
             // 14.50+: a season's last event sends its players to sleep.
             AFortAthenaMutator_SpecialEvent::HookNatives();
+            UFortControllerComponent_SpecialEvent::HookVTables();
+            UFortControllerComponent_GameplayCinematic::HookNatives();
             Finder::ResolveLootTierRedirectLive();
             Finder::ResolvePlaylistDataTablesLive();
             AFortPlayerControllerAthena::HookCallSites();

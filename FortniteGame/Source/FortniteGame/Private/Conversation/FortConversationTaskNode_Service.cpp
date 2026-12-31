@@ -1,11 +1,14 @@
 #include "pch.h"
 #include "Conversation/FortConversationTaskNode.h"
+#include "Abilities/FortGameplayAbility.h"
 #include "Abilities/GameplayAbilityTypes.h"
 #include "AbilitySystemBlueprintLibrary.h"
+#include "AbilitySystemComponent.h"
 #include "Athena/AI/FortAthenaAIBotController.h"
 #include "Athena/AthenaMarkerComponent.h"
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/FortPlayerStateAthena.h"
+#include "Conversation/FortControllerEffect.h"
 #include "Conversation/FortConversationContextLibrary.h"
 #include "Conversation/FortConversationTaskNode_GrantPlayerBounty.h"
 #include "Conversation/FortNPCConversationParticipantComponent.h"
@@ -14,6 +17,7 @@
 #include "FortAssetManager.h"
 #include "FortGameData.h"
 #include "FortKismetLibrary.h"
+#include "FortPlayerConversationComponent.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerState.h"
 #include "Items/FortInventory.h"
@@ -23,6 +27,7 @@
 #include "Kismet/KismetSystemLibrary.h"
 #include "Kismet/KismetTextLibrary.h"
 #include "Logging/LogMacros.h"
+#include "Math/UnrealMathUtility.h"
 #include "Pawns/FortPawn.h"
 #include "Pawns/FortPawnComponent_Convert.h"
 #include "Player/FortControllerComponent_InventoryService.h"
@@ -388,6 +393,154 @@ FConversationTaskResult UFortConversationTaskNode_HireNPC::ExecuteTaskNode_Imple
     ModifyCurrency(Player, -Price.GetValue());
     UE_LOG(LogFortConversation, Log, TEXT("%s hires %s for %d bars"), *Player->GetName(), *Character->GetName(), Price.GetValue());
     SendServiceStatEvent(Player, L"Athena.Quests.TandemService.Hire");
+    return AdvanceConversation();
+}
+
+// Source is what the ability asks for as its GetCurrentSourceObject (GA_NPCService_RiftToGo: an actor its rift leaves behind, and no
+// rift without one). False when it couldn't be given, or not be started with bActivate.
+static bool GiveServiceAbility(const AFortPawn* Pawn, UClass* AbilityClass, int32_t Level, UObject* Source, bool bActivate)
+{
+    UAbilitySystemComponent* const AbilitySystem = Pawn ? static_cast<UAbilitySystemComponent*>(Pawn->AbilitySystemComponent) : nullptr;
+    UObject* const AbilityDefault = AbilityClass ? AbilityClass->GetDefaultObject() : nullptr;
+    if (!AbilitySystem || !AbilityDefault)
+    {
+        return false;
+    }
+    UScriptStruct* const SpecStruct = FGameplayAbilitySpec::StaticStruct();
+    TArray<uint8_t> SpecStorage;
+    SpecStorage.AddZeroed(SpecStruct->GetStructureSize());
+    SpecStruct->InitializeStruct(SpecStorage.GetData());
+    FGameplayAbilitySpec& Spec = *reinterpret_cast<FGameplayAbilitySpec*>(SpecStorage.GetData());
+    FGameplayAbilitySpecHandle NewHandle;
+    NewHandle.GenerateNewHandle();
+    Spec.Handle = NewHandle;
+    Spec.Ability = static_cast<UGameplayAbility*>(AbilityDefault);
+    Spec.Level = Level;
+    Spec.InputID = INDEX_NONE;
+    Spec.SourceObject = Source;
+    const FGameplayAbilitySpecHandle Handle = !NewHandle.IsValid() ? NewHandle : bActivate ? AbilitySystem->GiveAbilityAndActivateOnce(Spec) : AbilitySystem->GiveAbility(Spec);
+    SpecStruct->DestroyStruct(SpecStorage.GetData());
+    return Handle.IsValid();
+}
+
+// The price and whether the ability can start now are the requirement's (intact, 16.00 CL-15685441 0x4582BB8). Best guess of the rest.
+FConversationTaskResult UFortConversationTaskNode_ApplyAbility::ExecuteTaskNode_Implementation(const FConversationContext& Context) const
+{
+    AFortPlayerControllerAthena* const Player = GetPlayer(Context);
+    const AFortPawn* const Pawn = GetPlayerPawn(Player);
+    const TOptional<int32_t> Price = Pawn ? FindServicePrice(PricingKey, 0) : TOptional<int32_t>();
+    if (!CanAfford(Context, Price))
+    {
+        return ReturnToCurrentClientChoice();
+    }
+    UClass* const AbilityClass = GrantedAbility;
+    if (!GiveServiceAbility(Pawn, AbilityClass, Level, reinterpret_cast<UObject*>(UFortConversationContextLibrary::GetParticipantActorNPC(Context)), bActivateImmediatelyOnGranting))
+    {
+        UE_LOG(LogFortConversation, Warning, TEXT("%s can't be given %s, the %d bars stay"), *Player->GetName(), AbilityClass ? *AbilityClass->GetName() : TEXT("an ability"), Price.GetValue());
+        return ReturnToCurrentClientChoice();
+    }
+    ModifyCurrency(Player, -Price.GetValue());
+    UE_LOG(LogFortConversation, Log, TEXT("%s buys %s for %d bars"), *Player->GetName(), *AbilityClass->GetName(), Price.GetValue());
+    const FGameplayTag ServiceTag = ServiceGameplayTag;
+    if (ServiceTag.IsValid())
+    {
+        SendServiceStatEvent(Player, *ServiceTag.TagName.ToString());
+    }
+    return AdvanceConversation();
+}
+
+// The requirement (intact, 16.00 CL-15685441 0x4582F88) asks for the price of this row and that no such ability runs.
+FConversationTaskResult UFortConversationTaskNode_ShowFutureStormCircle::ExecuteTaskNode_Implementation(const FConversationContext& Context) const
+{
+    AFortPlayerControllerAthena* const Player = GetPlayer(Context);
+    const AFortPawn* const Pawn = GetPlayerPawn(Player);
+    const TOptional<int32_t> Price = Pawn ? FindServicePrice(FName(L"ShowFutureStormCircle"), 0) : TOptional<int32_t>();
+    if (!CanAfford(Context, Price))
+    {
+        return ReturnToCurrentClientChoice();
+    }
+    if (!GiveServiceAbility(Pawn, GrantedAbility, Level, reinterpret_cast<UObject*>(UFortConversationContextLibrary::GetParticipantActorNPC(Context)), true))
+    {
+        UE_LOG(LogFortConversation, Warning, TEXT("%s can't be shown the storm circle after the next, the %d bars stay"), *Player->GetName(), Price.GetValue());
+        return ReturnToCurrentClientChoice();
+    }
+    ModifyCurrency(Player, -Price.GetValue());
+    UE_LOG(LogFortConversation, Log, TEXT("%s buys the storm circle after the next for %d bars"), *Player->GetName(), Price.GetValue());
+    SendServiceStatEvent(Player, L"Athena.Quests.TandemService.ShowFutureStormCircle");
+    return AdvanceConversation();
+}
+
+// Who has a gift of whom: one of each character in a match.
+struct FGivenGift
+{
+    TWeakObjectPtr<UFortNPCConversationParticipantComponent> Character;
+    TWeakObjectPtr<AFortPlayerControllerAthena> Player;
+};
+static TArray<FGivenGift> GivenGifts;
+
+// Best guess (nothing but the base's empty result is left in 16.00 CL-15685441, 0x457E858): one gift of each character for a
+// player, of a kind drawn by weight. The build's data and its effects say what it is, and the client's handler what is shown.
+FConversationTaskResult UFortConversationTaskNode_GiveGift::ExecuteTaskNode_Implementation(const FConversationContext& Context) const
+{
+    AFortPlayerControllerAthena* const Player = GetPlayer(Context);
+    UFortNPCConversationParticipantComponent* const Character = GetPlayerPawn(Player) ? UFortNPCConversationParticipantComponent::Get(Context) : nullptr;
+    for (int32_t Index = GivenGifts.Num() - 1; Index >= 0; --Index)
+    {
+        if (!GivenGifts[Index].Character.Get() || !GivenGifts[Index].Player.Get())
+        {
+            GivenGifts.RemoveAt(Index);
+        }
+        else if (GivenGifts[Index].Character.Get() == Character && GivenGifts[Index].Player.Get() == Player)
+        {
+            return AdvanceConversation();
+        }
+    }
+    const FNPCConversationGiftRow* const GiftType = Character ? Character->PickGiftType(reinterpret_cast<AController*>(Player)) : nullptr;
+    if (!GiftType)
+    {
+        return AdvanceConversation();
+    }
+    FGivenGift Given;
+    Given.Character = Character;
+    Given.Player = Player;
+    GivenGifts.Add(Given);
+
+    const FGameplayTag GiftTag = GiftType->GiftTag;
+    const FConversationGiftTypeDefinition* const Definition = static_cast<UFortConversationGiftTypeDefinitions*>(Character->GiftTypeDefinitions)->Find(GiftTag);
+    AController* const CharacterController = reinterpret_cast<AController*>(static_cast<AFortAthenaAIBotController*>(Character->BotControllerOwner));
+    TArray<FEffectUIParameters> UIParameters;
+    const TArray<UFortControllerEffect*>& Effects = Definition->Effects;
+    for (const UFortControllerEffect* const Effect : Effects)
+    {
+        if (Effect)
+        {
+            Effect->ApplyEffect(reinterpret_cast<AController*>(Player), CharacterController, GiftTag, UIParameters);
+        }
+    }
+    UE_LOG(LogFortConversation, Log, TEXT("%s has %s's gift %s, %d to show"), *Player->GetName(), *Character->GetName(), *GiftTag.TagName.ToString(), UIParameters.Num());
+
+    const UGiftUINotificationHandler* const Handler = Definition->UINotificationType;
+    UFortPlayerConversationComponent* const PlayerConversation = Handler && Handler->IsA(UFortUINotificationHandler_ReceivedGiftItem::StaticClass()) ? UFortPlayerConversationComponent::Get(reinterpret_cast<AController*>(Player)) : nullptr;
+    const bool bEveryOne = PlayerConversation && static_cast<const UFortUINotificationHandler_ReceivedGiftItem*>(Handler)->bCanGenerateMultipleNotifications;
+    for (int32_t Index = 0; PlayerConversation && Index < (bEveryOne ? UIParameters.Num() : FMath::Min(UIParameters.Num(), 1)); ++Index)
+    {
+        // Epic's client reads them the same way (0x45657B4).
+        FString ItemDefinitionPath;
+        int32_t Count = 0;
+        for (const TPair<FString, FString>& Parameter : UIParameters[Index].ParameterKeyValuePairs)
+        {
+            if (Parameter.Key.Equals(FString(L"ItemDefinitionPath")))
+            {
+                ItemDefinitionPath = Parameter.Value;
+            }
+            else if (Parameter.Key.Equals(FString(L"Count")))
+            {
+                Count = FCString::Atoi(*Parameter.Value);
+            }
+        }
+        PlayerConversation->ClientReceiveConversationGiftUINotification(ItemDefinitionPath, Count);
+    }
+    SendServiceStatEvent(Player, *GiftTag.TagName.ToString());
     return AdvanceConversation();
 }
 

@@ -91,6 +91,57 @@ public:
     FConversationTaskResult ExecuteTaskNode_Implementation(const FConversationContext& Context) const;
 };
 
+// An ability for bars (from 16.00): RiftToGo and PropDisguise, whose price row, tag and event name are their constructors'.
+class UFortConversationTaskNode_ApplyAbility : public UFortConversationTaskNode_Service
+{
+    DefineUnrealClass(UFortConversationTaskNode_ApplyAbility, FortniteGame)
+
+public:
+    DefineUProperty(UClass*, GrantedAbility)
+    DefineUProperty(int32_t, Level)
+    DefineUProperty(bool, bActivateImmediatelyOnGranting)
+    DefineUProperty(FGameplayTag, ServiceGameplayTag)
+    DefineUProperty(FName, PricingKey)
+    static bool HasGrantedAbility()
+    {
+        return StaticClass() && Member_GrantedAbility.IsAvailable() && Member_Level.IsAvailable() && Member_bActivateImmediatelyOnGranting.IsAvailable() && Member_ServiceGameplayTag.IsAvailable() && Member_PricingKey.IsAvailable();
+    }
+
+    FConversationTaskResult ExecuteTaskNode_Implementation(const FConversationContext& Context) const;
+};
+
+class UFortConversationTaskNode_RiftToGo : public UFortConversationTaskNode_ApplyAbility
+{
+    DefineUnrealClass(UFortConversationTaskNode_RiftToGo, FortniteGame)
+};
+
+class UFortConversationTaskNode_PropDisguise : public UFortConversationTaskNode_ApplyAbility
+{
+    DefineUnrealClass(UFortConversationTaskNode_PropDisguise, FortniteGame)
+};
+
+// The storm circle after the next (from 16.00).
+class UFortConversationTaskNode_ShowFutureStormCircle : public UFortConversationTaskNode_Service
+{
+    DefineUnrealClass(UFortConversationTaskNode_ShowFutureStormCircle, FortniteGame)
+
+public:
+    DefineUProperty(UClass*, GrantedAbility)
+    DefineUProperty(int32_t, Level)
+    static bool HasGrantedAbility() { return StaticClass() && Member_GrantedAbility.IsAvailable() && Member_Level.IsAvailable(); }
+
+    FConversationTaskResult ExecuteTaskNode_Implementation(const FConversationContext& Context) const;
+};
+
+// The first step of every character's talk (from 16.00): it may give the player something.
+class UFortConversationTaskNode_GiveGift : public UFortConversationTaskNode
+{
+    DefineUnrealClass(UFortConversationTaskNode_GiveGift, FortniteGame)
+
+public:
+    FConversationTaskResult ExecuteTaskNode_Implementation(const FConversationContext& Context) const;
+};
+
 class UFortConversationTaskNode_DuelNPC : public UFortConversationTaskNode_Service
 {
     DefineUnrealClass(UFortConversationTaskNode_DuelNPC, FortniteGame)

@@ -535,6 +535,16 @@ static FGameplayTagContainer PlacesOfCharacter(const AFortGameStateAthena* GameS
 }
 #endif
 
+bool UFortControllerComponent_Collections::HasMetCharacter(const FGameplayTag& Character) const
+{
+#if WITH_SERVER_CODE
+    const FCollectedVariant* const Collected = CollectionOf(this).Collected.Find(Character.TagName.ToString());
+    return Collected && Collected->Count > 0;
+#else
+    return false;
+#endif
+}
+
 void UFortControllerComponent_Collections::OnCharacterEncountered(const FGameplayTag& Character, const AActor* Actor, ECharacterEncounterType EncounterType)
 {
 #if WITH_SERVER_CODE
@@ -796,7 +806,7 @@ void UFortControllerComponent_Collections::HookNatives()
     {
         return;
     }
-    if (!Finder::StrippedCallIn(reinterpret_cast<uintptr_t>(Function->GetNativeFunc()), &Finder::IsStubFunction))
+    if (!Finder::StrippedCallIn(reinterpret_cast<uintptr_t>(Function->GetNativeFunc()), &Finder::IsStubFunction) && !Finder::ExecHasNoBody(Function))
     {
         UE_LOG(LogFort, Log, TEXT("Finder: UFortControllerComponent_Collections::OnFishCollected is native in this build"));
         return;

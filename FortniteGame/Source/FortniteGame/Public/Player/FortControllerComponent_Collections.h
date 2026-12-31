@@ -28,6 +28,8 @@ public:
     // Core's names from here on. Adds a catch to the player's collection for the match, and tells their client.
     EFortCollectedState AddCollected(const FString& Variant, const TArray<FString>& ContextTags, const FFortMcpCollectedFishProperties& Props);
     // 15.00's characters. A player talks to one or hurts one, who is Actor.
+    // Core's name: whether the player has met the character, in this match or before.
+    bool HasMetCharacter(const FGameplayTag& Character) const;
     void OnCharacterEncountered(const FGameplayTag& Character, const AActor* Actor, ECharacterEncounterType EncounterType);
     // The same for whatever a player hurts: only a character of the collection counts.
     void OnActorAttacked(AActor* Actor);

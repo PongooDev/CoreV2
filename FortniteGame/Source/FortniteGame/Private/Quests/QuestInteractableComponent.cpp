@@ -102,6 +102,35 @@ static ptrdiff_t StoredOptionalOffset(FNativeFuncPtr Exec)
             }
         }
     }
+    // 16.00 (CL-15685441) calls TOptional::operator= (0x15925D4), OnPlaylistDataReady from the exec itself (0x4EEFC41): lea rcx,
+    // [rdi+348h]; mov [rbp+20h], al; lea rdx, [rbp+20h]; call.
+    TArray<uintptr_t> Bodies = Finder::HasColdPieces() ? ExecTargets(Exec) : TArray<uintptr_t>();
+    if (Finder::HasColdPieces())
+    {
+        Bodies.Add(reinterpret_cast<uintptr_t>(Exec));
+    }
+    for (const uintptr_t Body : Bodies)
+    {
+        for (const auto& [Site, Target] : Finder::FunctionStart(Body) == Body ? Finder::DecodedDirectCalls(Body) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+        {
+            static constexpr uint8_t Compare[] = { 0x48, 0x3B, 0xD1 };
+            static constexpr uint8_t SetsIsSet[] = { 0xC6, 0x41, 0x01, 0x01 };
+            const uint8_t* const Assign = reinterpret_cast<const uint8_t*>(Target);
+            bool bAssigns = false;
+            for (int32_t At = 0; !bAssigns && Finder::IsReadable(Assign, 0x20) && At < 0x10; ++At)
+            {
+                bAssigns = FMemory::Memcmp(Assign + At, SetsIsSet, sizeof(SetsIsSet)) == 0;
+            }
+            for (uintptr_t Lea = Site - 7; bAssigns && FMemory::Memcmp(Assign, Compare, sizeof(Compare)) == 0 && Lea + 0x18 >= Site && Lea >= Body; --Lea)
+            {
+                const uint8_t* const Code = reinterpret_cast<const uint8_t*>(Lea);
+                if ((Code[0] == 0x48 || Code[0] == 0x49) && Code[1] == 0x8D && (Code[2] & 0xF8) == 0x88 && (Code[2] & 7) != 4)
+                {
+                    return *reinterpret_cast<const int32_t*>(Code + 3);
+                }
+            }
+        }
+    }
     return -1;
 }
 
@@ -281,13 +310,17 @@ void UQuestInteractableComponent::HookVTables()
             BeginPlayIndex = BeginPlayIndex < 0 ? Index : -2;
         }
     }
+    if (BeginPlayIndex >= 0)
+    {
+        // Every component's, whatever becomes of the quest pickups.
+        Natives::UActorComponent_BeginPlayIndex = BeginPlayIndex;
+    }
     if (BeginPlayIndex < 0 || PlaylistDataReadyOffset <= 0 || CalendarEventActiveOffset <= 0)
     {
         UE_LOG(LogFortQuest, Error, TEXT("Finder: UQuestInteractableComponent's BeginPlay (slot %d) or the TOptionals its OnPlaylistDataReady (0x%llX) and OnCalendarUpdated (0x%llX) store aren't found, so its quest pickups stay off"),
             BeginPlayIndex, PlaylistDataReadyOffset, CalendarEventActiveOffset);
         return;
     }
-    Natives::UActorComponent_BeginPlayIndex = BeginPlayIndex;
     OnPlaylistDataReadyOG = PlaylistReady->GetNativeFunc();
     OnCalendarUpdatedOG = CalendarUpdated->GetNativeFunc();
     PlaylistReady->SetNativeFunc(&execOnPlaylistDataReady);

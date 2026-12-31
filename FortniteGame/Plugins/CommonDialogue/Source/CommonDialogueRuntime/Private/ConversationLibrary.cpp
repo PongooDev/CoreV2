@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "ConversationLibrary.h"
 #include "ConversationContext.h"
+#include "Conversation/FortNonPlayerConversationParticipantComponent.h"
 #include "ConversationInstance.h"
 #include "Engine/World.h"
 #include "Finder.h"
@@ -54,6 +55,13 @@ static DEFINE_FUNCTION(execStartConversation)
 void UConversationLibrary::HookNatives()
 {
     UFunction* const Function = StaticClass() ? FindStaticFunction_StartConversation() : nullptr;
+    if (Function && Finder::ExecHasNoBody(Function))
+    {
+        Function->SetNativeFunc(&execStartConversation);
+        const bool bInteractions = UFortNonPlayerConversationParticipantComponent::HookNatives();
+        UE_LOG(LogConversationLibrary, Log, TEXT("Finder: UConversationLibrary::StartConversation has no body, restored; the characters' interactions %s"), bInteractions ? TEXT("call it") : TEXT("weren't found, nobody can be talked to"));
+        return;
+    }
     uint8_t* const BodyCall = Function ? Finder::StrippedBodyCall(Function, &Finder::IsStubFunction) : nullptr;
     UClass* const ComponentClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortNonPlayerConversationParticipantComponent");
     UProperty* const EntryTag = ComponentClass ? ComponentClass->FindPropertyByName(FName(L"ConversationEntryTag", FNAME_Find)) : nullptr;

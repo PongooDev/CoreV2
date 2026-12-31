@@ -3,6 +3,7 @@
 #include "Abilities/FortAbilitySet.h"
 #include "AbilitySystemComponent.h"
 #include "Athena/AI/FortAthenaAIBotController.h"
+#include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/FortPlayerStateAthena.h"
 #include "Athena/Mutators/FortAthenaMutator.h"
@@ -14,6 +15,7 @@
 #include "Math/UnrealMathUtility.h"
 #include "McpProfile.h"
 #include "Natives.h"
+#include "ObjectLayout.h"
 #include "Player/FortPlayerState.h"
 #include "Quests/FortQuestManager.h"
 #include "ReflectionParams.h"
@@ -24,6 +26,8 @@
 #include "UObject/UObjectIterator.h"
 #include "Engine/World.h"
 #include "Logging/LogMacros.h"
+
+#include <intrin.h>
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortPerkSystem, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogFortPerkSystem)
@@ -797,6 +801,250 @@ static uintptr_t FunctionWithString(const wchar_t* Text, uintptr_t* OutReference
     return 0;
 }
 
+void UFortControllerComponent_PerkSystem::FindFactionTagNative()
+{
+    // GetAndCacheFactionTag (12.21 0xFFFF80095F1670F0, intact; its log text names AFortAthenaMutator_Infiltration's
+    // OnRep_MutatorData). Taken only where it works on CachedFactionTag (12.21 `lea r12, [rcx+288h]` at +0x12).
+    const uintptr_t FactionTag = Member_CachedFactionTag.IsAvailable()
+        ? FunctionWithString(L"[AFortAthenaMutator_Infiltration::OnRep_MutatorData()] No Player Perk Items Founds?! No Faction Tag!!") : 0;
+    const int32_t CachedFactionTagOffset = FactionTag ? Member_CachedFactionTag.GetOffsetChecked() : -1;
+    bool bReadsCachedFactionTag = false;
+    for (uintptr_t Address = FactionTag; Address && Address + 4 <= FactionTag + 0x40 && !bReadsCachedFactionTag; ++Address)
+    {
+        bReadsCachedFactionTag = *reinterpret_cast<const int32_t*>(Address) == CachedFactionTagOffset;
+    }
+    GetAndCacheFactionTagNative = bReadsCachedFactionTag ? reinterpret_cast<decltype(GetAndCacheFactionTagNative)>(FactionTag) : nullptr;
+    if (Member_CachedFactionTag.IsAvailable())
+    {
+        UE_LOG(LogFortPerkSystem, Log, TEXT("Finder: UFortControllerComponent_PerkSystem::GetAndCacheFactionTag %s"),
+            GetAndCacheFactionTagNative ? *FString::Printf(TEXT("0x%llX"), FactionTag - Finder::ImageBase()) : TEXT("not found: the faction tag isn't cached on the server"));
+    }
+}
+
+// 16.00 (CL 15685441) inlined the empty bodies away: each of their calls is left out. The calls beside them stand in.
+// The component maker's (0x43DE6AC) last call, SetDefaultPerks(&Mutator->DefaultPerks) (0x442F578); SetMutatorData came after it.
+static void (*SetDefaultPerksNative)(UFortControllerComponent_PerkSystem* This, const TArray<UFortSpyTechItemDefinition*>* InDefaultPerks) = nullptr;
+
+static void SetDefaultPerksHK(UFortControllerComponent_PerkSystem* This, const TArray<UFortSpyTechItemDefinition*>* InDefaultPerks)
+{
+    SetDefaultPerksNative(This, InDefaultPerks);
+    AFortAthenaMutator_PerkSystemMutator* const Mutator =
+        reinterpret_cast<AFortAthenaMutator_PerkSystemMutator*>(reinterpret_cast<uintptr_t>(InDefaultPerks) - AFortAthenaMutator_PerkSystemMutator::DefaultPerksOffset());
+    const FPerkMutatorData& Data = Mutator->MutatorData;
+    SetMutatorDataHK(This, &Data);
+}
+
+// AFortAthenaMutator_PerkSystemMutator::UnlockPerkForPlayer (0x43E5F60): its select screen parameter is gone from its frame by the
+// time it rolls, so its one caller's call keeps it.
+static void (*UnlockPerkForPlayerNative)(AFortAthenaMutator_PerkSystemMutator* This, APlayerController* Player, int32_t NumPerksToUnlock, bool bShowPerkSelectScreen) = nullptr;
+static bool bUnlockShowsSelectScreen = false;
+// Where its frame has the clamped count and the release time, from rbp (the references its log takes: 0x43E604B rbp+20h, 0x43E604F rbp+10h).
+static int8_t UnlockCountOffset = 0;
+static int8_t UnlockReleaseTimeOffset = 0;
+
+static void UnlockPerkForPlayerHK(AFortAthenaMutator_PerkSystemMutator* This, APlayerController* Player, int32_t NumPerksToUnlock, bool bShowPerkSelectScreen)
+{
+    bUnlockShowsSelectScreen = bShowPerkSelectScreen;
+    UnlockPerkForPlayerNative(This, Player, NumPerksToUnlock, bShowPerkSelectScreen);
+    bUnlockShowsSelectScreen = false;
+}
+
+// Its RollPerks(false) (0x43E609C), and the three that came after.
+static void RollPerksOfUnlockHK(UFortControllerComponent_PerkSystem* This, bool bReroll)
+{
+    CONTEXT Registers;
+    const bool bRead = Hooks::CallerRegisters(_ReturnAddress(), Registers);
+    RollPerksHK(This, bReroll);
+    if (This && bRead)
+    {
+        const float ReleaseTime = *reinterpret_cast<const float*>(Registers.Rbp + UnlockReleaseTimeOffset);
+        const int32_t Count = *reinterpret_cast<const int32_t*>(Registers.Rbp + UnlockCountOffset);
+        This->AddRerollsForPerkUnlock();
+        This->SetServerTimeToRelease(ReleaseTime);
+        This->AddPerksToUnlock(Count, bUnlockShowsSelectScreen);
+    }
+}
+
+// OnMutatorItemSelected (0x43DFD24) asks twice how many unlocks are left (0x4426B0C): right after SelectPerk(ItemIndex)
+// (0x43E0037; the index is in the frame, 0x43DFF1C rbp+40h), and right after GrantAbilitiesFromSpyTech, for a player who is
+// alive (the controller's virtual 0x43E005B), and ConsumePerkUnlock (0x43E00A1).
+static int32_t (*GetNumPerkUnlocksNative)(UFortControllerComponent_PerkSystem* This) = nullptr;
+static int8_t SelectedIndexOffset = 0;
+static int32_t PlayerIsAliveIndex = -1;
+
+static int32_t SelectPerkThenCountHK(UFortControllerComponent_PerkSystem* This)
+{
+    CONTEXT Registers;
+    if (This && Hooks::CallerRegisters(_ReturnAddress(), Registers))
+    {
+        This->SelectPerk(*reinterpret_cast<const int32_t*>(Registers.Rbp + SelectedIndexOffset));
+    }
+    return GetNumPerkUnlocksNative(This);
+}
+
+static int32_t ConsumeUnlockThenCountHK(UFortControllerComponent_PerkSystem* This)
+{
+    AFortPlayerControllerAthena* const Controller = This ? This->GetOwningController() : nullptr;
+    if (Controller)
+    {
+        if (CallVirtual<bool>(Controller, PlayerIsAliveIndex))
+        {
+            This->GrantAbilitiesFromSpyTech();
+        }
+        This->ConsumePerkUnlock();
+    }
+    return GetNumPerkUnlocksNative(This);
+}
+
+// FortGameStateAthena_OnClientPawnLoaded (0x43D2B18): GrantAbilitiesFromSpyTech from the bus on; its log is all that is left there.
+static bool (*OnClientPawnLoadedNative)(AFortAthenaMutator_PerkSystemMutator* This, AFortPlayerController* PlayerController) = nullptr;
+
+static bool OnClientPawnLoadedHK(AFortAthenaMutator_PerkSystemMutator* This, AFortPlayerController* PlayerController)
+{
+    AFortGameStateAthena* const GameState = This->GetWorld() ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(This->GetWorld()->GetGameState())) : nullptr;
+    if (PlayerController && GameState && static_cast<uint8_t>(GameState->GamePhase) >= EAthenaGamePhase::GetAircraft())
+    {
+        for (UActorComponent* const Component : reinterpret_cast<AActor*>(PlayerController)->GetComponentsByClass(UFortControllerComponent_PerkSystem::StaticClass()))
+        {
+            GrantAbilitiesFromSpyTechHK(reinterpret_cast<UFortControllerComponent_PerkSystem*>(Component));
+        }
+    }
+    return OnClientPawnLoadedNative(This, PlayerController);
+}
+
+// The bytes of Pattern (-1 for any) from Begin on, the last place before End; 0 for none.
+static uintptr_t LastBytesBefore(uintptr_t Begin, uintptr_t End, std::initializer_list<int32_t> Pattern)
+{
+    for (uintptr_t Address = End - Pattern.size(); Address >= Begin; --Address)
+    {
+        const uint8_t* Byte = reinterpret_cast<const uint8_t*>(Address);
+        bool bSame = true;
+        for (const int32_t Expected : Pattern)
+        {
+            bSame = bSame && (Expected < 0 || *Byte == Expected);
+            ++Byte;
+        }
+        if (bSame)
+        {
+            return Address;
+        }
+    }
+    return 0;
+}
+
+// 16.00's places for the above. The number of calls written.
+int32_t UFortControllerComponent_PerkSystem::HookInlinedCallSites(uintptr_t Maker, uintptr_t UnlockForPlayer, uintptr_t UnlockLog, uintptr_t ItemSelected, uintptr_t AliveLog)
+{
+    int32_t Redirected = 0;
+    auto Redirect = [&Redirected](const wchar_t* Name, uintptr_t Site, auto Destination)
+    {
+        if (Site && Hooks::RedirectCall(Name, reinterpret_cast<uint8_t*>(Site), reinterpret_cast<void*>(Destination)))
+        {
+            ++Redirected;
+        }
+        else
+        {
+            UE_LOG(LogFortPerkSystem, Warning, TEXT("Finder: %s's place isn't found, not restored"), Name);
+        }
+    };
+
+    // The maker's call that is given &DefaultPerks.
+    uintptr_t DefaultPerksSite = 0;
+    for (const auto& [Site, Target] : Maker ? Finder::DecodedDirectCalls(Maker) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+    {
+        const uintptr_t Lea = LastBytesBefore(Site - 0x10, Site, { 0x48, 0x8D, -1, -1, -1, 0x00, 0x00 });
+        if (Lea && *reinterpret_cast<const int32_t*>(Lea + 3) == AFortAthenaMutator_PerkSystemMutator::DefaultPerksOffset())
+        {
+            DefaultPerksSite = Site;
+            SetDefaultPerksNative = reinterpret_cast<decltype(SetDefaultPerksNative)>(Target);
+        }
+    }
+    Redirect(L"UFortControllerComponent_PerkSystem::SetMutatorData", DefaultPerksSite, &SetDefaultPerksHK);
+
+    // RollPerks: the unlock's callee that reads the component's RerollCount.
+    uintptr_t RollPerksBody = 0;
+    uintptr_t UnlockRollSite = 0;
+    for (const auto& [Site, Target] : UnlockForPlayer ? Finder::DecodedDirectCalls(UnlockForPlayer) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+    {
+        if (Site > UnlockLog && Finder::ReadsMemberAt(Target, Member_RerollCount.GetOffsetChecked()))
+        {
+            RollPerksBody = Target;
+            UnlockRollSite = Site;
+        }
+    }
+    const uintptr_t LogArguments = UnlockLog ? LastBytesBefore(UnlockLog - 0x30, UnlockLog, { 0x4C, 0x8D, 0x4D, -1, 0x48, 0x8D, 0x45, -1, 0x48, 0x89, 0x44, 0x24, 0x28 }) : 0;
+    const std::vector<uintptr_t> UnlockCalls = UnlockForPlayer ? Finder::CallsTo(UnlockForPlayer, false) : std::vector<uintptr_t>();
+    if (LogArguments && UnlockRollSite && UnlockCalls.size() == 1)
+    {
+        UnlockCountOffset = *reinterpret_cast<const int8_t*>(LogArguments + 3);
+        UnlockReleaseTimeOffset = *reinterpret_cast<const int8_t*>(LogArguments + 7);
+        UnlockPerkForPlayerNative = reinterpret_cast<decltype(UnlockPerkForPlayerNative)>(UnlockForPlayer);
+        Redirect(L"AFortAthenaMutator_PerkSystemMutator::UnlockPerkForPlayer", UnlockCalls[0], &UnlockPerkForPlayerHK);
+        Redirect(L"UFortControllerComponent_PerkSystem::RollPerks (unlock)", UnlockRollSite, &RollPerksOfUnlockHK);
+    }
+    else
+    {
+        Redirect(L"AFortAthenaMutator_PerkSystemMutator::UnlockPerkForPlayer", 0, &UnlockPerkForPlayerHK);
+    }
+    for (const uintptr_t Site : RollPerksBody ? Finder::CallsTo(RollPerksBody, false) : std::vector<uintptr_t>())
+    {
+        if (Site != UnlockRollSite)
+        {
+            Redirect(L"UFortControllerComponent_PerkSystem::RollPerks", Site, &RollPerksHK);
+        }
+    }
+
+    // The count of unlocks: the first call after the "is alive" log whose answer is tested, and the same one's before it.
+    uintptr_t CountSite = 0;
+    uintptr_t SelectSite = 0;
+    uintptr_t Count = 0;
+    const std::vector<std::pair<uintptr_t, uintptr_t>> ItemSelectedCalls = ItemSelected ? Finder::DecodedDirectCalls(ItemSelected) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+    for (const auto& [Site, Target] : ItemSelectedCalls)
+    {
+        const uint8_t* const Next = reinterpret_cast<const uint8_t*>(Site + 5);
+        if (Site > AliveLog && Next[0] == 0x85 && Next[1] == 0xC0 && (!CountSite || Site < CountSite))
+        {
+            CountSite = Site;
+            Count = Target;
+        }
+    }
+    int32_t SelectSites = 0;
+    for (const auto& [Site, Target] : ItemSelectedCalls)
+    {
+        if (Count && Target == Count && Site < AliveLog)
+        {
+            SelectSite = Site;
+            ++SelectSites;
+        }
+    }
+    const uintptr_t IndexStore = SelectSites == 1 ? LastBytesBefore(ItemSelected, SelectSite, { 0x44, 0x89, 0x75, -1 }) : 0;
+    const uintptr_t AliveCall = SelectSites == 1 ? LastBytesBefore(SelectSite, AliveLog, { 0xFF, 0x90, -1, -1, 0x00, 0x00, 0x84, 0xC0 }) : 0;
+    if (IndexStore && AliveCall)
+    {
+        SelectedIndexOffset = *reinterpret_cast<const int8_t*>(IndexStore + 3);
+        PlayerIsAliveIndex = *reinterpret_cast<const int32_t*>(AliveCall + 2) / 8;
+        GetNumPerkUnlocksNative = reinterpret_cast<decltype(GetNumPerkUnlocksNative)>(Count);
+    }
+    Redirect(L"UFortControllerComponent_PerkSystem::SelectPerk", IndexStore && AliveCall ? SelectSite : 0, &SelectPerkThenCountHK);
+    Redirect(L"UFortControllerComponent_PerkSystem::ConsumePerkUnlock", IndexStore && AliveCall ? CountSite : 0, &ConsumeUnlockThenCountHK);
+
+    const uintptr_t PawnLoaded = AFortAthenaMutator_PerkSystemMutator::OnClientPawnLoadedOverride();
+    void** const VTable = *reinterpret_cast<void***>(AFortAthenaMutator_PerkSystemMutator::StaticClass()->GetDefaultObject());
+    int32_t PawnLoadedIndex = -1;
+    for (int32_t Index = 0; PawnLoaded && Index < 0x200 && PawnLoadedIndex < 0; ++Index)
+    {
+        PawnLoadedIndex = reinterpret_cast<uintptr_t>(VTable[Index]) == PawnLoaded ? Index : -1;
+    }
+    if (PawnLoadedIndex >= 0 && Hooks::SwapVTable(L"AFortAthenaMutator_PerkSystemMutator::FortGameStateAthena_OnClientPawnLoaded", VTable, PawnLoadedIndex, reinterpret_cast<void*>(&OnClientPawnLoadedHK),
+        reinterpret_cast<void**>(&OnClientPawnLoadedNative)))
+    {
+        ++Redirected;
+    }
+    UE_LOG(LogFortPerkSystem, Log, TEXT("Finder: UFortControllerComponent_PerkSystem's inlined calls: RollPerks 0x%llX, the unlock's count rbp+0x%X and release time rbp+0x%X, unlocks left 0x%llX (index rbp+0x%X, alive slot 0x%X), pawn loaded slot 0x%X"),
+        RollPerksBody ? RollPerksBody - Finder::ImageBase() : 0, UnlockCountOffset, UnlockReleaseTimeOffset, Count ? Count - Finder::ImageBase() : 0, SelectedIndexOffset, PlayerIsAliveIndex, PawnLoadedIndex);
+    return Redirected;
+}
+
 void UFortControllerComponent_PerkSystem::HookCallSites()
 {
 #if WITH_SERVER_CODE
@@ -820,6 +1068,18 @@ void UFortControllerComponent_PerkSystem::HookCallSites()
 
     // The component maker's one stub call: SetMutatorData(&Mutator->MutatorData).
     const uintptr_t Maker = AFortAthenaMutator_PerkSystemMutator::PerkSystemComponentMaker();
+    if (Finder::HasColdPieces())
+    {
+        uintptr_t UnlockLog = 0;
+        uintptr_t AliveLogCall = 0;
+        const uintptr_t Unlock = FunctionWithString(L"[AFortAthenaMutator_PerkSystemMutator::UnlockPerkForPlayer()] Unlocking [%d] perks for player [%s], ReleaseTime = %f", &UnlockLog);
+        const uintptr_t Selected = FunctionWithString(L"[AFortAthenaMutator_Infiltration::OnMutatorItemSelected()] Player [%s] is alive, giving them perks immediately", &AliveLogCall);
+        Redirected = HookInlinedCallSites(Maker, Unlock, UnlockLog, Selected, AliveLogCall);
+        FindFactionTagNative();
+        AFortAthenaMutator_PerkSystemMutator::HandleInitNewPlayerIndex();
+        UE_LOG(LogFortPerkSystem, Log, TEXT("Finder: UFortControllerComponent_PerkSystem's inlined bodies restored at %d places"), Redirected);
+        return;
+    }
     Redirect(L"UFortControllerComponent_PerkSystem::SetMutatorData", Maker ? reinterpret_cast<uintptr_t>(Finder::StrippedCallIn(Maker, &Finder::IsStubFunction)) : 0,
         &SetMutatorDataHK);
 
@@ -885,22 +1145,7 @@ void UFortControllerComponent_PerkSystem::HookCallSites()
     Redirect(L"UFortControllerComponent_PerkSystem::GrantAbilitiesFromSpyTech (pawn loaded)",
         PawnLoaded ? reinterpret_cast<uintptr_t>(Finder::StrippedCallIn(PawnLoaded, &Finder::IsStubFunction)) : 0, &GrantAbilitiesFromSpyTechHK);
 
-    // GetAndCacheFactionTag (12.21 0xFFFF80095F1670F0, intact; its log text names AFortAthenaMutator_Infiltration's
-    // OnRep_MutatorData). Taken only where it works on CachedFactionTag (12.21 `lea r12, [rcx+288h]` at +0x12).
-    const uintptr_t FactionTag = Member_CachedFactionTag.IsAvailable()
-        ? FunctionWithString(L"[AFortAthenaMutator_Infiltration::OnRep_MutatorData()] No Player Perk Items Founds?! No Faction Tag!!") : 0;
-    const int32_t CachedFactionTagOffset = FactionTag ? Member_CachedFactionTag.GetOffsetChecked() : -1;
-    bool bReadsCachedFactionTag = false;
-    for (uintptr_t Address = FactionTag; Address && Address + 4 <= FactionTag + 0x40 && !bReadsCachedFactionTag; ++Address)
-    {
-        bReadsCachedFactionTag = *reinterpret_cast<const int32_t*>(Address) == CachedFactionTagOffset;
-    }
-    GetAndCacheFactionTagNative = bReadsCachedFactionTag ? reinterpret_cast<decltype(GetAndCacheFactionTagNative)>(FactionTag) : nullptr;
-    if (Member_CachedFactionTag.IsAvailable())
-    {
-        UE_LOG(LogFortPerkSystem, Log, TEXT("Finder: UFortControllerComponent_PerkSystem::GetAndCacheFactionTag %s"),
-            GetAndCacheFactionTagNative ? *FString::Printf(TEXT("0x%llX"), FactionTag - Finder::ImageBase()) : TEXT("not found: the faction tag isn't cached on the server"));
-    }
+    FindFactionTagNative();
 
     // Found here so a boot's log says whether a late joiner gets a component.
     AFortAthenaMutator_PerkSystemMutator::HandleInitNewPlayerIndex();

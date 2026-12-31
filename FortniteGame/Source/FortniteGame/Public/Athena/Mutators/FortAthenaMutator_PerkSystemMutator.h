@@ -23,6 +23,7 @@ public:
     // The tech everybody has (Infiltration's STID_DefaultPistol), and what each player's component is given of the settings.
     DefineUProperty(TArray<UFortSpyTechItemDefinition*>, DefaultPerks)
     DefineUStructProperty(FPerkMutatorData, MutatorData)
+    static ptrdiff_t DefaultPerksOffset() { return Member_DefaultPerks.GetOffsetChecked(); }
     static bool HasPerkSettings() { return StaticClass() && Member_DefaultPerks.IsAvailable() && Member_MutatorData.IsAvailable(); }
 
     // Core's, for Operation: Infiltration. Its next round waits for OnReleaseTimerFinished's delegate (14.10 0x2161EB0), after

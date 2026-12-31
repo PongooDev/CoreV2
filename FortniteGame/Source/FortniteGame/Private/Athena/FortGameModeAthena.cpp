@@ -79,6 +79,7 @@
 #include "Athena/Mutators/FortAthenaMutator_Payback.h"
 #include "Athena/Mutators/FortAthenaMutator_PlayerMarker.h"
 #include "Athena/Mutators/FortAthenaMutator_RoundHelper.h"
+#include "Athena/Mutators/FortAthenaMutator_SkinChangeOnWin.h"
 #include "BackendRequest.h"
 #include "Packed.h"
 #include "Building/BuildingSMActor.h"
@@ -5806,6 +5807,7 @@ static void RunGamePhase(AFortGameModeAthena* Athena)
     if (Phase == EAthenaGamePhase::GetEndGame())
     {
         PlaceTeamsLeftAtEnd(Athena);
+        AFortAthenaMutator_SkinChangeOnWin::ServerEndGamePhaseHasStarted(Athena);
     }
     if (FMatchResults* Results = MatchResultsOf(Athena))
     {

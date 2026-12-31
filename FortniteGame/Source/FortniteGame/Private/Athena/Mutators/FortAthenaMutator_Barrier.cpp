@@ -663,8 +663,9 @@ void AFortAthenaMutator_Barrier::OnObjectiveDestroyed(AAthenaBarrierObjective* O
     }
     if (UWorld* World = GetWorld())
     {
-        World->GetTimerManager().ClearTimer(Team0.GetHealthCheckTimerHandle());
-        World->GetTimerManager().ClearTimer(Team1.GetHealthCheckTimerHandle());
+        // Only this mascot's: where the playlist's WinConditionType doesn't end the match here, the other one plays on, and
+        // its CheckHealthThreshold clears its own timer (21.40's OnObjectiveDestroyed, 0x149279150, touches neither).
+        World->GetTimerManager().ClearTimer(Loser->GetHealthCheckTimerHandle());
     }
     const bool bWinningTeamSet = SetWinningTeam(static_cast<uint8_t>(Winner.TeamNum));
     ForceNetUpdate();

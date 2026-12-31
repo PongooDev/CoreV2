@@ -55,7 +55,8 @@ void AFortTimeOfDayManager::ApplyDirectOverrides(const FTimeOfDayDirectOverrides
 bool AFortAthenaMutator_TODOverride::HasShouldOverrideLighting()
 {
 #if WITH_SERVER_CODE
-    return StaticClass() && Member_LightIntensityOverride.IsAvailable() && Finder::ResolveShouldOverrideLightingLive(Member_LightIntensityOverride.GetOffsetChecked());
+    return StaticClass() && Member_LightIntensityOverride.IsAvailable()
+        && Finder::ResolveShouldOverrideLightingLive(Member_LightIntensityOverride.GetOffsetChecked(), Member_TimeOfDayOverride.IsAvailable() ? Member_TimeOfDayOverride.GetOffsetChecked() : -1);
 #else
     return false;
 #endif

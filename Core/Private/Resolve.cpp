@@ -20870,7 +20870,7 @@ bool Finder::ResolveOnPostEarnedKillLive(ptrdiff_t MutatorGenericInt0Offset, ptr
     return true;
 }
 
-bool Finder::ResolveShouldOverrideLightingLive(ptrdiff_t LightIntensityOverrideOffset)
+bool Finder::ResolveShouldOverrideLightingLive(ptrdiff_t LightIntensityOverrideOffset, ptrdiff_t TimeOfDayOverrideOffset)
 {
     static bool bSearched = false;
     if (bSearched)
@@ -20927,7 +20927,30 @@ bool Finder::ResolveShouldOverrideLightingLive(ptrdiff_t LightIntensityOverrideO
     // AFortAthenaMutator_TODOverride overrides as well. The 11.20+ zone settings mutator answers the island's time from it.
     const uintptr_t TimeBase = reinterpret_cast<uintptr_t>(MutatorVTable[Index - 1]);
     const uintptr_t TimeOwn = reinterpret_cast<uintptr_t>(TodVTable[Index - 1]);
-    if (Index > 1 && IsInText(TimeOwn) && TimeOwn != TimeBase && Finder::FunctionStart(TimeOwn) == TimeOwn)
+    // 16.00's (CL-15685441 slot 0x16E, 0x4408084) keeps no register, so it is a leaf without unwind data and FunctionStart
+    // doesn't know it: told by its read of TimeOfDayOverride through rcx (cmp byte ptr [rcx+2C0h], r10b) before its first
+    // jump. 15.50's saves rbx (0x251B580).
+    const auto ReadsTimeSetting = [&]()
+    {
+        for (uintptr_t At = TimeOwn; TimeOfDayOverrideOffset > 0 && At < TimeOwn + 0x40;)
+        {
+            hde64s Instruction{};
+            const uint32_t Length = hde64_disasm(reinterpret_cast<const void*>(At), &Instruction);
+            if (!Length || (Instruction.flags & F_ERROR) || (Instruction.flags & F_RELATIVE) || Instruction.opcode == 0xC3)
+            {
+                return false;
+            }
+            if ((Instruction.flags & F_MODRM) && Instruction.modrm_mod == 2 && Instruction.modrm_rm == 1 && !Instruction.rex_b
+                && Instruction.disp.disp32 == static_cast<uint32_t>(TimeOfDayOverrideOffset))
+            {
+                return true;
+            }
+            At += Length;
+        }
+        return false;
+    };
+    if (Index > 1 && IsInText(TimeOwn) && TimeOwn != TimeBase
+        && (Finder::FunctionStart(TimeOwn) == TimeOwn || (!Finder::FunctionStart(TimeOwn) && ReadsTimeSetting())))
     {
         Natives::AFortAthenaMutator_ShouldOverrideTimeOfDayIndex = Index - 1;
     }

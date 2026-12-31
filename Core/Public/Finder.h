@@ -818,7 +818,7 @@ namespace Finder
     // FortGameStateAthena_ShouldOverrideLighting (Natives), the one override of AFortAthenaMutator's vtable that reads
     // its LightIntensityOverride (movzx r32, byte ptr [reg+LightIntensityOverrideOffset]). False where there is none, or
     // more than one.
-    bool ResolveShouldOverrideLightingLive(ptrdiff_t LightIntensityOverrideOffset);
+    bool ResolveShouldOverrideLightingLive(ptrdiff_t LightIntensityOverrideOffset, ptrdiff_t TimeOfDayOverrideOffset);
     // From 6.01: the slot of AFortGameModeAthena's IsRespawningAllowed (Natives), the one function of its vtable that
     // both reads the game mode's GameplayMutators and tests the game state's bAllowRespawning. GameplayMutatorsOffset:
     // AFortGameModeAthena's GameplayMutators; AllowRespawningOffset and AllowRespawningMask: the byte and the bit of

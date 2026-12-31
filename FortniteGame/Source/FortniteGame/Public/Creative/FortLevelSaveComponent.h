@@ -209,6 +209,12 @@ public:
     // OnFinishedRead broadcast, which the component that made the record answers (ULevelSaveBaseComponent::
     // OnFinishedRecordRead: bValidRecord, and on 7.00 the record applied when bApplySaveAfterLoad).
     void NotifyFinishedRead(bool bSucceeded);
+    // Its Serialize (see the .cpp).
+    static void HookVTables();
+
+private:
+    void Serialize(void* Ar);
+    static void SerializeHK(ULevelSaveRecord* This, void* Ar);
 };
 
 // A prefab, gallery or island. From 7.00 its cooked asset holds the record of its actors.
@@ -245,11 +251,13 @@ public:
     // Core's: any asset loaded in the background, OnReady called once it is in memory or failed to load. False where that
     // can't be asked for (OnReady isn't called).
     static bool LoadAssetAsync(UObject* WorldContextObject, const FString& AssetPath, TFunction<void()> OnReady);
-    // The playset's ILevelSaveRecordProvider slot 3 (see the .cpp).
+    // The playset's ILevelSaveRecordProvider slot 3 and its PostLoad (see the .cpp).
     static void HookVTables();
 
 private:
     static ULevelSaveRecord* ProvideLevelSaveRecordHK(void* LevelSaveRecordProvider, UObject* Outer);
+    void PostLoad();
+    static void PostLoadHK(UFortPlaysetItemDefinition* This);
 };
 
 // The item a prefab or gallery is given and thrown as (Athena_PlaysetGrenade_Instance_*).
@@ -270,7 +278,15 @@ class UFortPlaysetPropItemDefinition : public UObject
 
 public:
     DefineUProperty(TArray<TAssetPtr<UObject>>, AssociatedPlaysets)
+    // The prop's one actor (PPID_X:PlaysetPropActorSaveRecord).
+    DefineUProperty(ULevelSaveRecord*, ActorSaveRecord)
     static bool HasAssociatedPlaysets() { return Member_AssociatedPlaysets.IsAvailable(); }
+    // Its PostLoad (see the .cpp).
+    static void HookVTables();
+
+private:
+    void PostLoad();
+    static void PostLoadHK(UFortPlaysetPropItemDefinition* This);
 };
 
 // A volume's record of its actors (from 6.20): it keeps the record, saves it on a timer (TimeBetweenSaves) and applies

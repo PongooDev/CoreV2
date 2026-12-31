@@ -4032,9 +4032,165 @@ ULevelSaveRecord* UFortPlaysetItemDefinition::ProvideLevelSaveRecordHK(void* Lev
     return ProvideLevelSaveRecordOriginal(LevelSaveRecordProvider, Outer);
 }
 
+// The two steps of ULevelSaveRecord::Serialize: the version and the header (its bool is false there), then the actors.
+static bool (*SerializeLevelSaveRecordVersion)(ULevelSaveRecord*, void* Ar, bool) = nullptr;
+static void (*SerializeLevelSaveRecordActors)(ULevelSaveRecord*, void* Ar) = nullptr;
+
+// From 15.30 (CL-15341163) the client's Serialize ends with if (Ar.IsLoading() && Ar.IsPersistent()), and there empties the
+// record it has just read from a package (15.30's test at 0x296578E, 15.50 0x2B5B780, 16.00 0x47BE184). 15.21 and older don't.
+// Best guess: Epic's server is compiled without that part, so it isn't here.
+void ULevelSaveRecord::Serialize(void* Ar)
+{
+    SerializeLevelSaveRecordVersion(this, Ar, false);
+    SerializeLevelSaveRecordActors(this, Ar);
+}
+
+void ULevelSaveRecord::SerializeHK(ULevelSaveRecord* This, void* Ar)
+{
+    This->Serialize(Ar);
+}
+
+void ULevelSaveRecord::HookVTables()
+{
+#if WITH_SERVER_CODE
+    UObject* const Default = StaticClass() ? StaticClass()->GetDefaultObject(false) : nullptr;
+    void** const VTable = Default ? *reinterpret_cast<void***>(Default) : nullptr;
+    // Slot 0x14 on 15.30 to 16.00.
+    for (int32_t Slot = 1; VTable && Slot < 0x20 && Finder::IsReadable(VTable + Slot, sizeof(void*)); ++Slot)
+    {
+        const uintptr_t Begin = reinterpret_cast<uintptr_t>(VTable[Slot]);
+        const uintptr_t End = Begin >= Finder::TextBegin() && Begin < Finder::TextEnd() ? Finder::FunctionEnd(Begin) : 0;
+        // test al, 1 (ArIsLoading); jz; test al, al (ArIsPersistent, the sign); jns; mov rcx, this; call the emptying.
+        uintptr_t Empties = 0;
+        for (uintptr_t At = Begin; End && End - Begin < 0x100 && At + 16 <= End && !Empties; ++At)
+        {
+            const uint8_t* const Code = reinterpret_cast<const uint8_t*>(At);
+            Empties = Code[0] == 0xA8 && Code[1] == 0x01 && Code[2] == 0x74 && Code[4] == 0x84 && Code[5] == 0xC0 && Code[6] == 0x79 && Code[8] == 0x48 && Code[9] == 0x8B && Code[11] == 0xE8 ? At + 11 : 0;
+        }
+        if (!Empties)
+        {
+            continue;
+        }
+        const std::vector<std::pair<uintptr_t, uintptr_t>> Calls = Finder::DecodedDirectCalls(Begin);
+        if (Calls.size() < 3 || Calls[2].first != Empties)
+        {
+            UE_LOG(LogFortLevelSaveComponent, Error, TEXT("Finder: ULevelSaveRecord::Serialize (slot 0x%X, 0x%llX) not understood, so the records in the paks stay empty"), Slot, Begin - Finder::ImageBase());
+            return;
+        }
+        SerializeLevelSaveRecordVersion = reinterpret_cast<decltype(SerializeLevelSaveRecordVersion)>(Calls[0].second);
+        SerializeLevelSaveRecordActors = reinterpret_cast<decltype(SerializeLevelSaveRecordActors)>(Calls[1].second);
+        Hooks::SwapVTable(L"ULevelSaveRecord::Serialize", VTable, Slot, reinterpret_cast<void*>(&SerializeHK));
+        UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Finder: ULevelSaveRecord::Serialize (slot 0x%X, 0x%llX) empties a record loaded from a package as the client's does, now it stays (steps 0x%llX and 0x%llX)"),
+            Slot, Begin - Finder::ImageBase(), Calls[0].second - Finder::ImageBase(), Calls[1].second - Finder::ImageBase());
+        return;
+    }
+#endif
+}
+
+// From 15.30 (CL-15341163) the client's paks keep the record of every prop and of the playsets that aren't made of props, but
+// both classes' PostLoad drops it: MarkPendingKill on the record, then the member null (15.30 0x2494720 and 0x29175F0, 15.50
+// 0x267D320 and 0x2B0CC90, 16.00 0x44F81E4 and 0x478E84C). 15.21 (CL-15083856) and older have no such code, and their cook
+// left the records out. A server needs them, so here the rest of PostLoad runs without seeing the record. Best guess: Epic's
+// server is compiled without that part.
+static void (*PlaysetPostLoadOriginal)(UFortPlaysetItemDefinition*) = nullptr;
+static void (*PlaysetPropPostLoadOriginal)(UFortPlaysetPropItemDefinition*) = nullptr;
+
+void UFortPlaysetItemDefinition::PostLoad()
+{
+    ULevelSaveRecord* const Record = LevelSaveRecord;
+    LevelSaveRecord = nullptr;
+    PlaysetPostLoadOriginal(this);
+    LevelSaveRecord = Record;
+}
+
+void UFortPlaysetItemDefinition::PostLoadHK(UFortPlaysetItemDefinition* This)
+{
+    This->PostLoad();
+}
+
+void UFortPlaysetPropItemDefinition::PostLoad()
+{
+    ULevelSaveRecord* const Record = ActorSaveRecord;
+    ActorSaveRecord = nullptr;
+    PlaysetPropPostLoadOriginal(this);
+    ActorSaveRecord = Record;
+}
+
+void UFortPlaysetPropItemDefinition::PostLoadHK(UFortPlaysetPropItemDefinition* This)
+{
+    This->PostLoad();
+}
+
+#if WITH_SERVER_CODE
+// The slot of the class's PostLoad if it drops the member at RecordOffset, -1 for any other: it is in the class's vtable only
+// where the class has its own, takes the member (mov rax, [rbx+Offset]) and writes null to it (mov qword [rbx+Offset], 0; 16.00
+// and qword [rbx+Offset], 0). No other virtual of the object's own does both through rbx.
+static int32_t FindRecordDroppingPostLoad(void** VTable, int32_t RecordOffset)
+{
+    int32_t Found = -1;
+    // UObject::PostLoad is slot 0xE on 15.30 to 16.00, before BeginDestroy.
+    for (int32_t Slot = 1; VTable && Slot < 0x18 && Finder::IsReadable(VTable + Slot, sizeof(void*)); ++Slot)
+    {
+        const uintptr_t Begin = reinterpret_cast<uintptr_t>(VTable[Slot]);
+        const uintptr_t End = Begin >= Finder::TextBegin() && Begin < Finder::TextEnd() ? Finder::FunctionEnd(Begin) : 0;
+        bool bTakes = false;
+        bool bDrops = false;
+        for (uintptr_t At = Begin; End && End - Begin < 0x100 && At + 11 <= End; ++At)
+        {
+            const uint8_t* const Code = reinterpret_cast<const uint8_t*>(At);
+            if (Code[0] != 0x48 || *reinterpret_cast<const int32_t*>(Code + 3) != RecordOffset)
+            {
+                continue;
+            }
+            bTakes = bTakes || (Code[1] == 0x8B && Code[2] == 0x83);
+            bDrops = bDrops || (Code[1] == 0xC7 && Code[2] == 0x83 && *reinterpret_cast<const int32_t*>(Code + 7) == 0) || (Code[1] == 0x83 && Code[2] == 0xA3 && Code[7] == 0);
+        }
+        if (bTakes && bDrops)
+        {
+            if (Found >= 0)
+            {
+                return -1;
+            }
+            Found = Slot;
+        }
+    }
+    return Found;
+}
+
+template <typename T>
+static void KeepRecordAtPostLoad(UClass* Class, const wchar_t* Name, int32_t RecordOffset, void (*Replacement)(T*), void (*&Original)(T*))
+{
+    UObject* const Default = Class ? Class->GetDefaultObject(false) : nullptr;
+    void** const VTable = Default ? *reinterpret_cast<void***>(Default) : nullptr;
+    const int32_t Slot = FindRecordDroppingPostLoad(VTable, RecordOffset);
+    if (Slot < 0)
+    {
+        return;
+    }
+    const uintptr_t Body = reinterpret_cast<uintptr_t>(VTable[Slot]);
+    Hooks::SwapVTable(Name, VTable, Slot, reinterpret_cast<void*>(Replacement), reinterpret_cast<void**>(&Original));
+    UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Finder: %s (slot 0x%X, 0x%llX) drops the record at +0x%X as the client's does, now it stays"), Name, Slot, Body - Finder::ImageBase(), RecordOffset);
+}
+#endif
+
+void UFortPlaysetPropItemDefinition::HookVTables()
+{
+#if WITH_SERVER_CODE
+    if (SerializeLevelSaveRecordActors && Member_ActorSaveRecord.IsAvailable())
+    {
+        KeepRecordAtPostLoad(StaticClass(), L"UFortPlaysetPropItemDefinition::PostLoad", Member_ActorSaveRecord.GetOffsetChecked(), &PostLoadHK, PlaysetPropPostLoadOriginal);
+    }
+#endif
+}
+
 void UFortPlaysetItemDefinition::HookVTables()
 {
 #if WITH_SERVER_CODE
+    // An emptied record would only hide that the playset has none (NeedsLevelSaveRecord).
+    if (SerializeLevelSaveRecordActors && Member_LevelSaveRecord.IsAvailable())
+    {
+        KeepRecordAtPostLoad(StaticClass(), L"UFortPlaysetItemDefinition::PostLoad", Member_LevelSaveRecord.GetOffsetChecked(), &PostLoadHK, PlaysetPostLoadOriginal);
+    }
     UClass* const Class = StaticClass();
     if (!Class || !Member_bUsePlaysetProps.IsAvailable() || !Member_AssociatedPlaysetProps.IsAvailable() || !Class->GetSuperClass())
     {

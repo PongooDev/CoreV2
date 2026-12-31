@@ -677,7 +677,8 @@ static uint8_t* FindMonitorVIPPlayerStateCall(uintptr_t PhaseFunction, ptrdiff_t
 void AFortAthenaMutator_Bodyguard::HookVTables()
 {
 #if WITH_SERVER_CODE
-    UObject* const Default = StaticClass() ? StaticClass()->GetDefaultObject(false) : nullptr;
+    // Called again as each later world starts: the slots then hold Core's functions, no stubs.
+    UObject* const Default = StaticClass() && !BodyguardOnGamePhaseChanged ? StaticClass()->GetDefaultObject(false) : nullptr;
     if (!Default)
     {
         return;

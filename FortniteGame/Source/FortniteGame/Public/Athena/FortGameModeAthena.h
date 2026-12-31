@@ -205,6 +205,10 @@ public:
     // 11.00+: the build's own (Natives::AFortGameModeAthena_PlaceBotOnTeam): the bot's controller joins Team, its player
     // state gets SquadId. False where the build's isn't found.
     bool PlaceBotOnTeam(AFortPlayerStateAthena* PlayerState, AFortTeamInfo* Team, uint8_t SquadId);
+    // Core's: PlayerState's player has changed teams outside the playlist's own team switching (the SwitchTeam cheat), which
+    // leaves SquadId as it was: they join a squad with room on the new team, else one of their own. False when the squad
+    // is one of their own although the team has others.
+    bool JoinSquadOfNewTeam(AFortPlayerStateAthena* PlayerState);
     // For the log: ", 20 : 20 on the teams", or nothing outside a large team game.
     FString DescribeTeamXPlayersLeft() const;
     // The playlist's (3.2's Teams of 20: teams of several squads), and 50v50's squads. A large

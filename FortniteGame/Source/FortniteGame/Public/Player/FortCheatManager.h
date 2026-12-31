@@ -222,6 +222,9 @@ public:
     void SpawnBot(const FString& Arguments);
     // The next of the playlist's teams, the first after the last.
     void SwitchTeam();
+    // Core's "cheat switchteam [team]" (#1279): that team, counted from 1, or the next one. The game's own exec has no
+    // parameter.
+    void SwitchTeam(const FString& Arguments);
     // The match ends: the player's team wins it, or without bVictory another team still in it.
     void AthenaForceVictory(bool bVictory);
     void AthenaForceVictory_Delayed(bool bVictory, float DelayTime);

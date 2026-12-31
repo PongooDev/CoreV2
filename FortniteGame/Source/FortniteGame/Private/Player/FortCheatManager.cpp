@@ -984,7 +984,7 @@ static constexpr FCoreCheat CoreCheats[] = {
     { L"World", L"MakeBuildingActorsGod", L"makebuildingactorsgod", L"buildings can't be damaged, toggles", ECheatMode::Both },
     { L"World", L"KillPawns", L"killpawns [class]", L"kill every pawn", ECheatMode::Both },
     { L"World", L"SimulateLoot", L"simulateloot <group> <tier> <level>", L"roll a loot group", ECheatMode::Both },
-    { L"Match", L"SwitchTeam", L"switchteam", L"to the next team", ECheatMode::BattleRoyale },
+    { L"Match", L"SwitchTeam", L"switchteam [team]", L"to that team (1, 2...), the next one without a number", ECheatMode::BattleRoyale },
     { L"Match", L"AthenaForceVictory", L"athenaforcevictory <1 | 0>", L"end the match, your team wins (1) or loses (0)", ECheatMode::BattleRoyale },
     { L"Match", L"StartMinigame", L"startminigame", L"start your island's game", ECheatMode::BattleRoyale },
     { L"Match", L"StartLavaMovement", L"startlavamovement", L"The Floor Is Lava: the lava rises (startfillfloormovement)", ECheatMode::BattleRoyale },
@@ -8772,6 +8772,11 @@ static AFortGameModeAthena* BattleRoyaleMatchOf(AFortPlayerController* PlayerCon
 
 void UFortCheatManager::SwitchTeam()
 {
+    SwitchTeam(FString());
+}
+
+void UFortCheatManager::SwitchTeam(const FString& Arguments)
+{
 #if WITH_SERVER_CODE
     AFortPlayerController* const PlayerController = GetPlayerController();
     AFortGameModeAthena* const GameMode = BattleRoyaleMatchOf(PlayerController);
@@ -8791,11 +8796,47 @@ void UFortCheatManager::SwitchTeam()
         Reply(First >= Last ? TEXT("This playlist has no other team") : TEXT("You can only switch teams while you're in the match"));
         return;
     }
-    const uint8_t NewTeam = Team < First || Team >= Last ? First : static_cast<uint8_t>(Team + 1);
+    // The playlist's teams start at DefaultFirstTeam (3): a player counts them from 1.
+    const int32_t NumTeams = Last - First + 1;
+    const int32_t Number = Team < First || Team > Last ? 0 : Team - First + 1;
+    const TArray<FString> Words = SplitWords(Arguments);
+    int32_t NewNumber = Number % NumTeams + 1;
+    if (Words.Num() > 0)
+    {
+        bool bNumber = Words.Num() == 1;
+        for (int32_t Index = 0; Index < Words[0].Len(); ++Index)
+        {
+            bNumber = bNumber && Words[0][Index] >= L'0' && Words[0][Index] <= L'9';
+        }
+        NewNumber = bNumber && Words[0].Len() <= 4 ? FCString::Atoi(*Words[0]) : 0;
+        if (NewNumber < 1 || NewNumber > NumTeams)
+        {
+            Reply(bNumber ? FString::Printf(TEXT("This match has teams 1 to %d, no team %s"), NumTeams, *Words[0])
+                          : FString::Printf(TEXT("Usage: switchteam [team], a team from 1 to %d; the next one without a number"), NumTeams));
+            return;
+        }
+        if (NewNumber == Number)
+        {
+            Reply(FString::Printf(TEXT("You are on team %d already (teams 1 to %d)"), Number, NumTeams));
+            return;
+        }
+    }
+    const uint8_t NewTeam = static_cast<uint8_t>(First + NewNumber - 1);
     UFortKismetLibrary::ChangeTeam(reinterpret_cast<AActor*>(PlayerController), nullptr, NewTeam, FGameplayTagContainer());
-    const uint8_t Now = TeamOf(PlayerController);
-    Reply(Now == NewTeam ? FString::Printf(TEXT("You are on team %d now (it was %d; teams %d to %d)"), Now, Team, First, Last)
-                         : FString::Printf(TEXT("The game didn't let you change to team %d"), NewTeam));
+    if (TeamOf(PlayerController) != NewTeam)
+    {
+        // Outside a playlist with team switching AttemptChangeTeam (15.21 0x26E0C80) asks the reservation beacon first, which
+        // moves a whole party and only for its leader, into a team with room for it. The cheat moves one player: the change
+        // itself, which AttemptChangeTeam ends in.
+        CallVirtual<bool>(static_cast<AFortGameMode*>(GameMode), Natives::AFortGameMode_AttemptChangeTeamInfoForControllerIndex, static_cast<uint32_t>(NewTeam), PlayerController);
+    }
+    if (TeamOf(PlayerController) != NewTeam)
+    {
+        Reply(FString::Printf(TEXT("The game didn't let you change to team %d"), NewNumber));
+        return;
+    }
+    const bool bJoinedSquad = GameMode->JoinSquadOfNewTeam(Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerController->PlayerState))));
+    Reply(FString::Printf(TEXT("You are on team %d now (it was %d; teams 1 to %d)%s"), NewNumber, Number, NumTeams, bJoinedSquad ? TEXT("") : TEXT(". Its squad is full, so you're in a squad of your own")));
 #endif
 }
 

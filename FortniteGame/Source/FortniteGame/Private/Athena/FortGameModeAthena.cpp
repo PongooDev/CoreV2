@@ -5168,6 +5168,69 @@ static void CheckTeamSwitches(AFortGameModeAthena* GameMode)
     }
 }
 
+bool AFortGameModeAthena::JoinSquadOfNewTeam(AFortPlayerStateAthena* PlayerState)
+{
+#if WITH_SERVER_CODE
+    AFortGameStateAthena* const GameState = AthenaGameStateOf(this);
+    UFortPlaylistAthena* const Playlist = GameState && AFortGameStateAthena::HasCurrentPlaylist() ? GameState->GetCurrentPlaylist() : nullptr;
+    if (!PlayerState || !Playlist || !AFortPlayerStateAthena::HasSquadId())
+    {
+        return true;
+    }
+    if (UFortPlaylistAthena::HasAllowTeamSwitching() && Playlist->bAllowTeamSwitching)
+    {
+        CheckTeamSwitches(this);
+        return true;
+    }
+    const uint8_t Team = static_cast<uint8_t>(PlayerState->TeamIndex);
+    const int32_t PlaylistSquadSize = UFortPlaylistAthena::HasTeamSizes() ? static_cast<int32_t>(Playlist->MaxSquadSize) : 0;
+    const int32_t SquadSize = PlaylistSquadSize > 0 ? PlaylistSquadSize : FCoreAthenaBotManager::MaxSquadSize;
+    // The members of each squad, and the squads on the new team in the order of the player states.
+    TMap<uint8_t, int32_t> Members;
+    TArray<uint8_t> TeamSquads;
+    for (APlayerState* const Other : static_cast<const TArray<APlayerState*>&>(GameState->PlayerArray))
+    {
+        AFortPlayerStateAthena* const OtherState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(Other));
+        const uint8_t OtherSquad = OtherState && OtherState != PlayerState ? static_cast<uint8_t>(OtherState->SquadId) : 0;
+        if (OtherSquad == 0)
+        {
+            continue;
+        }
+        ++Members.FindOrAdd(OtherSquad);
+        if (static_cast<uint8_t>(OtherState->TeamIndex) == Team && !UFortServerBotManagerAthena::IsNonParticipant(reinterpret_cast<const UObject*>(OtherState->GetOwner())))
+        {
+            TeamSquads.AddUnique(OtherSquad);
+        }
+    }
+    uint8_t Squad = 0;
+    for (const uint8_t Candidate : TeamSquads)
+    {
+        Squad = Squad == 0 && Members.FindOrAdd(Candidate) < SquadSize ? Candidate : Squad;
+    }
+    const bool bJoined = Squad != 0 || TeamSquads.Num() == 0;
+    for (uint32_t Candidate = 255; Squad == 0 && Candidate > 0; --Candidate)
+    {
+        Squad = Members.Contains(static_cast<uint8_t>(Candidate)) ? 0 : static_cast<uint8_t>(Candidate);
+    }
+    const uint8_t OldSquad = static_cast<uint8_t>(PlayerState->SquadId);
+    if (Squad != 0 && Squad != OldSquad)
+    {
+        PlayerState->SquadId = Squad;
+        PlayerState->ForceNetUpdate();
+    }
+    GameState->AddPlayerStateToGameMemberInfo(PlayerState);
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %s is on team %u now and leaves squad %u for squad %u%s"), *PlayerState->GetPlayerName(), Team, OldSquad, static_cast<uint8_t>(PlayerState->SquadId),
+        bJoined ? TEXT("") : TEXT(", their own as the team's are full"));
+    if (FCoreAthenaBotManager* const BotManager = FCoreAthenaBotManager::Get())
+    {
+        BotManager->PostTeamChange();
+    }
+    return bJoined;
+#else
+    return true;
+#endif
+}
+
 bool AFortGameModeAthena::IsRespawningAllowed(AFortPlayerState* PlayerState)
 {
     // From 5.41 the build's own, intact and virtual (HookVTables finds its slot), which is what the pawn's death handler

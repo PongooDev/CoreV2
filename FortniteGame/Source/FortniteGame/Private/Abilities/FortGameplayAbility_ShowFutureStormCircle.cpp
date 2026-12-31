@@ -189,6 +189,11 @@ void UFortGameplayAbility_ShowFutureStormCircle::EndAbilityHK(UFortGameplayAbili
 void UFortGameplayAbility_ShowFutureStormCircle::HookVTables()
 {
 #if WITH_SERVER_CODE
+    // Asked again with each new world.
+    if (bRestored)
+    {
+        return;
+    }
     UObject* const Default = StaticClass() ? StaticClass()->GetDefaultObject() : nullptr;
     UObject* const ParentDefault = Default && UFortGameplayAbility::StaticClass() ? UFortGameplayAbility::StaticClass()->GetDefaultObject() : nullptr;
     if (!ParentDefault || !FindStaticFunction_HandleSafeZoneUpdated() || !AFortGameModeAthena::HasSafeZoneUpdated() || !Member_NumCirclesToShowBeforeEnding.IsAvailable()

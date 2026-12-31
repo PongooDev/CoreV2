@@ -131,7 +131,9 @@ static EConversationRequirementResult IsRequirementSatisfied_ImplementationHK(co
 void UFortConversationRequirement_HasService::HookVTables()
 {
 #if WITH_SERVER_CODE
-    if (!StaticClass() || !UConversationInstance::IsAvailable())
+    // Asked again with each new world.
+    static bool bRestored = false;
+    if (bRestored || !StaticClass() || !UConversationInstance::IsAvailable())
     {
         return;
     }
@@ -158,5 +160,6 @@ void UFortConversationRequirement_HasService::HookVTables()
         Hooks::SwapVTable(L"UFortConversationRequirement::IsRequirementSatisfied", VTable, Index, reinterpret_cast<void*>(&IsRequirementSatisfied_ImplementationHK));
         Swapped.Add(VTable);
     }
+    bRestored = Swapped.Num() > 0;
 #endif
 }

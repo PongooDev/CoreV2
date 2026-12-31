@@ -17037,6 +17037,8 @@ bool Finder::ResolveAthenaAIControllerUnregisterLive(ptrdiff_t AIControllersOffs
     return true;
 }
 
+static int32_t BroadcastLockOffset(uintptr_t Broadcast);
+
 bool Finder::ResolvePreGarbageCollectLive()
 {
     // UE 4.21 and 4.22's CollectGarbageInternal, after it flushed async loading (the "is flushing async loading" log),
@@ -17045,23 +17047,14 @@ bool Finder::ResolvePreGarbageCollectLive()
     // (6.21 CL-4526925 0x18EB920: 0x196A2A0, 0x2AF1B0; 7.20 CL-4727874 0x1A73F5A: 0x1AE9CD0, 0x2B2F60; 7.30 CL-4834550
     // 0x1AB53CA; 7.40 CL-5046157 0x1ACF48A). The getter returns its function-local static (lea rax, [rip+X] after the
     // thread-safe init check), and Broadcast first takes the invocation list's lock (inc dword ptr [rcx+14h]).
+    // 16.00 (CL-15685441) logs in a piece far from the function, 0x2EB9F0B, which jumps back to the broadcast at 0x10A124B
+    // (0x10A1004 returns 0x9107930).
     static bool bTried = false;
     if (Natives::FCoreUObjectDelegates_PreGarbageCollect || bTried)
     {
         return Natives::FCoreUObjectDelegates_PreGarbageCollect != nullptr;
     }
     bTried = true;
-    const auto TakesLock = [](uintptr_t Broadcast)
-    {
-        for (uintptr_t At = Broadcast; At < Broadcast + 0x10 && IsInText(At + 3); ++At)
-        {
-            if (Byte(At) == 0xFF && Byte(At + 1) == 0x41 && Byte(At + 2) == 0x14)
-            {
-                return true;
-            }
-        }
-        return false;
-    };
     const auto ReturnedStatic = [](uintptr_t Getter) -> uintptr_t
     {
         for (uintptr_t At = Getter; At < Getter + 0x40 && IsInText(At + 7); ++At)
@@ -17074,18 +17067,28 @@ bool Finder::ResolvePreGarbageCollectLive()
         }
         return 0;
     };
+    const auto BroadcastedAt = [&ReturnedStatic](uintptr_t At) -> uintptr_t
+    {
+        const uintptr_t Getter = Finder::RelativeTarget(At, 1, 5);
+        const uintptr_t Broadcast = Finder::RelativeTarget(At + 8, 1, 5);
+        return IsInText(Getter) && IsInText(Broadcast) && BroadcastLockOffset(Broadcast) == 0x14 ? ReturnedStatic(Getter) : 0;
+    };
+    const auto IsBroadcastOfGetter = [](uintptr_t At)
+    {
+        return IsInText(At + 13) && Byte(At) == 0xE8 && Byte(At + 5) == 0x48 && Byte(At + 6) == 0x8B && Byte(At + 7) == 0xC8 && Byte(At + 8) == 0xE8;
+    };
     std::vector<uintptr_t> Found;
     for (const uintptr_t Reference : Finder::StringRefs(L"CollectGarbageInternal() is flushing async loading"))
     {
         for (uintptr_t At = Reference; At < Reference + 0x100 && IsInText(At + 13); ++At)
         {
-            if (Byte(At) != 0xE8 || Byte(At + 5) != 0x48 || Byte(At + 6) != 0x8B || Byte(At + 7) != 0xC8 || Byte(At + 8) != 0xE8)
+            const uintptr_t Back = Finder::HasColdPieces() && Byte(At) == 0xE9 ? Finder::RelativeTarget(At, 1, 5) : 0;
+            const uintptr_t Call = Back && IsInText(Back) && IsBroadcastOfGetter(Back) ? Back : At;
+            if (!IsBroadcastOfGetter(Call))
             {
                 continue;
             }
-            const uintptr_t Getter = Finder::RelativeTarget(At, 1, 5);
-            const uintptr_t Broadcast = Finder::RelativeTarget(At + 8, 1, 5);
-            const uintptr_t Static = IsInText(Getter) && IsInText(Broadcast) && TakesLock(Broadcast) ? ReturnedStatic(Getter) : 0;
+            const uintptr_t Static = BroadcastedAt(Call);
             if (Static && std::find(Found.begin(), Found.end(), Static) == Found.end())
             {
                 Found.push_back(Static);
@@ -17422,7 +17425,8 @@ bool Finder::ResolveCoreDelegatesOnExit()
     // broadcasts FCoreDelegates::OnExit, the static 0x18 before it:
     //   lea rcx, Delegate; call TMulticastDelegate<void>::Broadcast
     // (12.21 0x5FBCB8: 0x78A9BE8; 12.50 0x68C1C8: 0x7B8DFF8; 12.61 0x684698: 0x7C231F8; 13.00 0x907528: 0x836E668; 13.20
-    // 0x90B6F8: 0x84E4A78; 13.30 0x912F78: 0x85A7AC8, each the second of two).
+    // 0x90B6F8: 0x84E4A78; 13.30 0x912F78: 0x85A7AC8, each the second of two). 16.00 (CL-15685441,
+    // 0x10A8EE5: 0x8D9D460) has it 0x18 after OnPreExit.
     static bool bTried = false;
     if (Natives::FCoreDelegates_OnExit || bTried)
     {
@@ -17430,18 +17434,6 @@ bool Finder::ResolveCoreDelegatesOnExit()
     }
     bTried = true;
 
-    // Broadcast first takes the invocation list's lock (inc dword ptr [rcx+14h]).
-    const auto TakesLock = [](uintptr_t Broadcast)
-    {
-        for (uintptr_t At = Broadcast; At < Broadcast + 0x10 && IsInText(At + 3); ++At)
-        {
-            if (Byte(At) == 0xFF && Byte(At + 1) == 0x41 && Byte(At + 2) == 0x14)
-            {
-                return true;
-            }
-        }
-        return false;
-    };
     uintptr_t Delegate = 0;
     int32_t Candidates = 0;
     for (const uintptr_t Reference : Finder::StringRefs(L"Preparing to exit."))
@@ -17456,7 +17448,7 @@ bool Finder::ResolveCoreDelegatesOnExit()
             }
             const uintptr_t Static = Finder::RelativeTarget(At, 3, 7);
             const uintptr_t Target = Finder::RelativeTarget(At + 7, 1, 5);
-            if (IsInText(Static) || !IsInText(Target) || !TakesLock(Target))
+            if (IsInText(Static) || !IsInText(Target) || BroadcastLockOffset(Target) != 0x14)
             {
                 continue;
             }
@@ -17465,7 +17457,7 @@ bool Finder::ResolveCoreDelegatesOnExit()
                 PreExit = Static;
                 Broadcast = Target;
             }
-            else if (Target == Broadcast && Static == PreExit - 0x18)
+            else if (Target == Broadcast && (Static == PreExit - 0x18 || (Finder::HasColdPieces() && Static == PreExit + 0x18)))
             {
                 Delegate = Static;
                 ++Candidates;

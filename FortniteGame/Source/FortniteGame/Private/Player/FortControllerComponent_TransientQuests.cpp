@@ -12,10 +12,12 @@
 #include "Engine/World.h"
 #include "Finder.h"
 #include "GameFramework/Pawn.h"
+#include "HAL/IConsoleManager.h"
 #include "Items/FortItemDefinition.h"
 #include "Items/FortTandemCharacterData.h"
 #include "Logging/LogMacros.h"
 #include "Math/UnrealMathUtility.h"
+#include "Natives.h"
 #include "Online/FortMcpProfileCollections.h"
 #include "Pawns/FortPawn.h"
 #include "Player/FortPlayerController.h"
@@ -297,6 +299,13 @@ void UFortControllerComponent_TransientQuests::StartPlayerBountyThreatLevelUpdat
     // The client only hears of a change, as from 21.40's (0x148DAED40).
     uint8_t ThreatLevel = UpdatePlayerBountyThreatLevel(MediumThreatRange, HighThreatRange);
     ClientBroadcastOnPlayerBountyThreatLevelUpdated(ThreatLevel);
+    // 21.40 clamps the rate to the two variables; nothing in 15.x reads them.
+    const auto RateLimit = [](const wchar_t* Name, float Default)
+    {
+        IConsoleVariable* const Limit = Natives::IConsoleManager_Singleton ? IConsoleManager::Get().FindConsoleVariable(Name) : nullptr;
+        return Limit ? Limit->GetFloat() : Default;
+    };
+    const float ThreatRefreshRate = FMath::Clamp(RefreshRate, RateLimit(L"Fort.Bounty.MinimumThreatLevelRefreshRate", 0.25f), RateLimit(L"Fort.Bounty.MaximumThreatLevelRefreshRate", 15.0f));
     World->GetTimerManager().SetTimer(ThreatLevelTimerHandle, FTimerDelegate::CreateWeakLambda(this, [this, MediumThreatRange, HighThreatRange, ThreatLevel]() mutable
     {
         const uint8_t NewThreatLevel = UpdatePlayerBountyThreatLevel(MediumThreatRange, HighThreatRange);
@@ -305,7 +314,7 @@ void UFortControllerComponent_TransientQuests::StartPlayerBountyThreatLevelUpdat
             ThreatLevel = NewThreatLevel;
             ClientBroadcastOnPlayerBountyThreatLevelUpdated(NewThreatLevel);
         }
-    }), FMath::Max(RefreshRate, 0.1f), true);
+    }), ThreatRefreshRate, true);
 #endif
 }
 

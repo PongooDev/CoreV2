@@ -27917,33 +27917,39 @@ bool Finder::ResolvePakPlatformFileMount()
         // 0x6FCBFF, IPlatformFilePak's own at 0x28770CB): call Get; mov rcx, rax; lea rdx, [L"PakFile"]; call
         // FindPlatformFile. One of the ten on 8.40 calls GetPlatformFile(TEXT("PakFile")) (0x1B4B8B0, 0x318A5D) instead,
         // so the pair most of them call wins. FPakPlatformFile::GetTypeName's lea rax, [L"PakFile"]; ret isn't one.
-        TArray<TPair<uintptr_t, uintptr_t>> Lookups;
-        for (const uintptr_t Ref : Finder::StringRefs(L"PakFile"))
+        // No TArray here: on 15.50 this runs before the engine has made its allocator (TakeOverPakSigning).
+        const auto IsLookup = [](uintptr_t Ref)
         {
-            if (Byte(Ref) == 0x48 && Byte(Ref + 1) == 0x8D && Byte(Ref + 2) == 0x15 && Byte(Ref - 8) == 0xE8
-                && Byte(Ref - 3) == 0x48 && Byte(Ref - 2) == 0x8B && Byte(Ref - 1) == 0xC8 && Byte(Ref + 7) == 0xE8)
-            {
-                Lookups.Add({ Finder::RelativeTarget(Ref - 8, 1, 5), Finder::RelativeTarget(Ref + 7, 1, 5) });
-            }
-        }
+            return Byte(Ref) == 0x48 && Byte(Ref + 1) == 0x8D && Byte(Ref + 2) == 0x15 && Byte(Ref - 8) == 0xE8
+                && Byte(Ref - 3) == 0x48 && Byte(Ref - 2) == 0x8B && Byte(Ref - 1) == 0xC8 && Byte(Ref + 7) == 0xE8;
+        };
+        const auto References = Finder::StringRefs(L"PakFile");
         uintptr_t Get = 0;
         uintptr_t FindPlatformFile = 0;
+        int32_t NumLookups = 0;
         int32_t Most = 0;
-        for (const TPair<uintptr_t, uintptr_t>& Candidate : Lookups)
+        for (const uintptr_t Ref : References)
         {
-            int32_t Same = 0;
-            for (const TPair<uintptr_t, uintptr_t>& Other : Lookups)
+            if (!IsLookup(Ref))
             {
-                Same += Other.Key == Candidate.Key && Other.Value == Candidate.Value;
+                continue;
+            }
+            ++NumLookups;
+            const uintptr_t CandidateGet = Finder::RelativeTarget(Ref - 8, 1, 5);
+            const uintptr_t CandidateFind = Finder::RelativeTarget(Ref + 7, 1, 5);
+            int32_t Same = 0;
+            for (const uintptr_t Other : References)
+            {
+                Same += IsLookup(Other) && Finder::RelativeTarget(Other - 8, 1, 5) == CandidateGet && Finder::RelativeTarget(Other + 7, 1, 5) == CandidateFind;
             }
             if (Same > Most)
             {
-                Get = Candidate.Key;
-                FindPlatformFile = Candidate.Value;
+                Get = CandidateGet;
+                FindPlatformFile = CandidateFind;
                 Most = Same;
             }
         }
-        const int32_t Disagreeing = Lookups.Num() - Most;
+        const int32_t Disagreeing = NumLookups - Most;
 
         // FPakPlatformFile::Mount (8.40 0x2883A10) logs "Failed to mount pak \"%s\", pak is invalid." in its first
         // piece (its "Mounting pak file %s." is in a separate function's .pdata, 0x2884270), and opens with
@@ -28002,7 +28008,7 @@ bool Finder::ResolvePakPlatformFileMount()
         if (!Get || !FindPlatformFile || Disagreeing > Most || !bMountLogsFailure || SignedOffset <= 0)
         {
             Log::Error(L"Finder: FPakPlatformFile::Mount not found (FPlatformFileManager::Get 0x{:X} and FindPlatformFile 0x{:X} from {} lookups, {} disagreeing; Mount 0x{:X}, bSigned {})",
-                Get ? Get - Finder::ImageBase() : 0, FindPlatformFile ? FindPlatformFile - Finder::ImageBase() : 0, Lookups.Num(), Disagreeing,
+                Get ? Get - Finder::ImageBase() : 0, FindPlatformFile ? FindPlatformFile - Finder::ImageBase() : 0, NumLookups, Disagreeing,
                 Mount ? Mount - Finder::ImageBase() : 0, SignedOffset);
             return false;
         }
@@ -28012,7 +28018,7 @@ bool Finder::ResolvePakPlatformFileMount()
         Natives::FPakPlatformFile_Mount = reinterpret_cast<decltype(Natives::FPakPlatformFile_Mount)>(Mount);
         Natives::FPakPlatformFile_bSigned = SignedOffset;
         Log::Info(L"Finder: FPlatformFileManager::Get +0x{:X}, FindPlatformFile +0x{:X} ({} of {} lookups), FPakPlatformFile::Mount +0x{:X}, bSigned +0x{:X}",
-            Get - Finder::ImageBase(), FindPlatformFile - Finder::ImageBase(), Most, Lookups.Num(), Mount - Finder::ImageBase(), SignedOffset);
+            Get - Finder::ImageBase(), FindPlatformFile - Finder::ImageBase(), Most, NumLookups, Mount - Finder::ImageBase(), SignedOffset);
         return true;
     }();
     return bResolved;

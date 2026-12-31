@@ -277,6 +277,9 @@ static void ClearPakPrecacherSigningKey()
 // Earlier builds keep their path.
 static constexpr uint32_t FirstLateConfigPakChangelist = 13315662;
 
+// 15.50 (CL-15526472): the engine starts only after CoreRedirect's finders, its first OpenRead 3.5 s past the handover.
+static constexpr uint32_t FirstLateAllocatorChangelist = 15526472;
+
 // The launcher's config pak (Core-Launcher ConfigPak, mount point ../../../), in the order the config hierarchy reads
 // them ({PROJECT}{ED}Default{TYPE}.ini, then {PROJECT}{ED}{PLATFORM}/{PLATFORM}{TYPE}.ini, {ED} = NoRedist/), and the
 // loaded ini each one is a layer of.
@@ -759,7 +762,16 @@ void FPakPlatformFile::TurnOffSigningAndRemount(FPakPlatformFile* This)
         {
             continue;  // Core-Launcher installs its paks as pakchunkCore*-WindowsClient_P.pak (ServerAssetsPakName, the config pak)
         }
-        if (This->Mount(*PakPath, ProjectContentPakOrder))  // Mount adds the _P.pak bonus the engine would have given it
+        // Mount adds the _P.pak bonus the engine would have given it. With IoStore it can answer false for a pak it did mount
+        // (15.00 to 15.30: the config pak, which has no container), so the engine's own list decides then.
+        bool bMounted = This->Mount(*PakPath, ProjectContentPakOrder);
+        if (!bMounted)
+        {
+            TArray<FString> NowMounted;
+            TArray<FString> NowPending;
+            bMounted = ReadEnginePakRecord(This, NowMounted, NowPending) && ContainsName(NowMounted, BaseName);
+        }
+        if (bMounted)
         {
             ++Remounted;
             Mounted.Add(BaseName);
@@ -791,10 +803,12 @@ bool FPakPlatformFile::TakeOverPakSigning()
         return true;
     }
     // 8.51, 9.00 and 9.30 hand over from the packer's stub before the engine's first allocation makes the FMalloc
-    // (GMalloc still null), and the finders below build TArrays: FMemory::Realloc returned null and the redirect wrote
-    // to 0x0 in ResolvePakPlatformFileMount. The caller asks again after ResolveRuntime, the time 8.40-11.50 used before
-    // 12.00 needed the earlier swap; 10.40+ have the allocator by the handover.
-    if (!*Natives::GMalloc)
+    // (GMalloc still null). The caller asks again after ResolveRuntime, the time 8.40-11.50 used before 12.00 needed the
+    // earlier swap; 10.40 to 15.30 have the allocator by the handover.
+    // 15.50 has none after ResolveRuntime either, so signing stayed on and no unsigned pak loaded (Core-Backend #614).
+    // Nothing below may allocate with FMemory (no TArray or FString, here or in the finders it calls), so there the swaps
+    // go in without it: OpenReadThunk does the work, on the engine's thread, which can't open a file before its allocator.
+    if (!*Natives::GMalloc && Packed::Changelist() < FirstLateAllocatorChangelist)
     {
         return false;
     }

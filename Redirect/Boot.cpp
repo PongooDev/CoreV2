@@ -63,7 +63,8 @@ static void Start()
     // the engine thread reads its config hierarchy meanwhile (12.00 did so before ResolveRuntime finished) and the config
     // pak has to be mounted by the first ini read. .text detours wait for FEngineLoop::Init's code check; the swap is
     // undone inside the thunk's one-shot. Self-gated to CL >= 6005771, so older builds are untouched. 8.51-9.30 hand over
-    // before the engine has its allocator, so there it waits for ResolveRuntime below.
+    // before the engine has its allocator, so there it waits for ResolveRuntime below; 15.50 does too, but takes over
+    // without it, as its allocator comes later still.
     const bool bTookOverPakSigning = FPakPlatformFile::TakeOverPakSigning();
 
     // One of the client's or the gameserver's addresses missing mustn't leave the client on Epic's login screen: on 6.10

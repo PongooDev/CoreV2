@@ -12,7 +12,7 @@
 DEFINE_LOG_CATEGORY_STATIC(LogSpecialEventComponent, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogSpecialEventComponent)
 
-void UFortControllerComponent_SpecialEvent::ServerHandleSpecialClientEvent_Implementation(FGameplayTag EventTag, int32_t Count)
+void UFortControllerComponent_SpecialEvent::ServerHandleSpecialClientEvent_Implementation(const FGameplayTag& EventTag, int32_t Count)
 {
 #if WITH_SERVER_CODE
     AFortAthenaMutator_SpecialEvent* const Mutator = SpecialEventMutator.Get();
@@ -33,7 +33,7 @@ void UFortControllerComponent_SpecialEvent::ServerHandleSpecialClientEvent_Imple
 #endif
 }
 
-void UFortControllerComponent_SpecialEvent::ServerHandleSpecialClientEvent_ImplementationHK(UFortControllerComponent_SpecialEvent* This, FGameplayTag EventTag, int32_t Count)
+void UFortControllerComponent_SpecialEvent::ServerHandleSpecialClientEvent_ImplementationHK(UFortControllerComponent_SpecialEvent* This, const FGameplayTag& EventTag, int32_t Count)
 {
     This->ServerHandleSpecialClientEvent_Implementation(EventTag, Count);
 }

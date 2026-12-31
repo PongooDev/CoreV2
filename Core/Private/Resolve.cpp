@@ -14646,6 +14646,57 @@ bool Finder::ResolveMutatorIsBlockingXPLive()
     return true;
 }
 
+// 16.00 (CL-15685441): the iterator's functions are the same, in other registers, with their rare code in separate pieces and no
+// jump from Next (0x42F2800) to the step (0xBD4CF8) at its end, a call instead. Next: mov [rdi+1Ch], edx (MutatorIndex); test rsi,
+// rsi (Current); jz; mov rax, [rsi]; xor edx, edx; mov rcx, rsi; call qword ptr [rax+disp32]; mov edx, [rdi+1Ch]; test edx, edx.
+static bool ResolveMutatorIteratorInPieces()
+{
+    const uintptr_t Site = UniqueFunction({ 0x89, 0x57, 0x1C, 0x48, 0x85, 0xF6, 0x74, -1, 0x48, 0x8B, 0x06, 0x33, 0xD2, 0x48, 0x8B, 0xCE, 0xFF, 0x90, -1, -1, -1, -1, 0x8B, 0x57, 0x1C, 0x85, 0xD2 });
+    const uintptr_t Next = Site ? Finder::FunctionStart(Site) : 0;
+    const uintptr_t NextEnd = Next ? Finder::FunctionEnd(Next) : 0;
+    const int32_t ApplyContextActor = Site ? *reinterpret_cast<const int32_t*>(Site + 18) : 0;
+    if (!NextEnd || ApplyContextActor <= 0 || ApplyContextActor % 8 != 0)
+    {
+        return false;
+    }
+    // The step is what Next calls that calls Next.
+    uintptr_t StartContext = 0;
+    for (const auto& [Call, Target] : Finder::DecodedDirectCalls(Next))
+    {
+        const std::vector<std::pair<uintptr_t, uintptr_t>> Calls = Finder::DecodedDirectCalls(Target);
+        if (std::any_of(Calls.begin(), Calls.end(), [Next](const std::pair<uintptr_t, uintptr_t>& Inner) { return Inner.second == Next; }))
+        {
+            StartContext = Target;
+        }
+    }
+    // The members of Core's FFortMutatorIterator, which the build writes into: mov [rbx+18h], edi (ContextIndex) in the step,
+    // mov [rdi+30h], rsi (Current) and cmp [rdi+38h], bl (bOnlyActive) in Next.
+    if (!StartContext || !FindInstruction(StartContext, StartContext + 0x60, { 0x89, 0x7B, 0x18 }) || !FindInstruction(Next, NextEnd, { 0x48, 0x89, 0x77, 0x30 })
+        || !FindInstruction(Next, NextEnd, { 0x38, 0x5F, 0x38 }))
+    {
+        Log::Warning(L"Finder: the mutator iterator (0x{:X}, 0x{:X}) isn't as Core knows it", StartContext ? StartContext - Finder::ImageBase() : 0, Next - Finder::ImageBase());
+        return false;
+    }
+    // Its constructor (0xE3E0BC): or dword ptr [rcx], -1 (the context actor's index, rcx at +10h by then) and mov [rbx+38h], r9b.
+    uintptr_t Constructor = 0;
+    for (const uintptr_t Caller : Finder::CallsTo(StartContext, false))
+    {
+        const uintptr_t Function = Finder::FunctionStart(Caller);
+        if (Function && Function != Next && FindInstruction(Function, Function + 0x60, { 0x83, 0x09, 0xFF }) && FindInstruction(Function, Function + 0x60, { 0x44, 0x88, 0x4B, 0x38 }))
+        {
+            Constructor = Function;
+            break;
+        }
+    }
+    Natives::AFortAthenaMutator_ApplyContextActorIndex = ApplyContextActor / 8;
+    Natives::FFortMutatorIterator_StartContext = reinterpret_cast<decltype(Natives::FFortMutatorIterator_StartContext)>(StartContext);
+    Natives::FFortMutatorIterator_Next = reinterpret_cast<decltype(Natives::FFortMutatorIterator_Next)>(Next);
+    Natives::FFortMutatorIterator_Constructor = reinterpret_cast<decltype(Natives::FFortMutatorIterator_Constructor)>(Constructor);
+    Log::Info(L"Finder: the mutator iterator: next context 0x{:X}, next mutator 0x{:X}, constructor 0x{:X}, AFortAthenaMutator::ApplyContextActor slot 0x{:X}", StartContext - Finder::ImageBase(),
+        Next - Finder::ImageBase(), Constructor ? Constructor - Finder::ImageBase() : 0, Natives::AFortAthenaMutator_ApplyContextActorIndex);
+    return true;
+}
+
 bool Finder::ResolveMutatorIteratorLive()
 {
     static bool bSearched = false;
@@ -14722,6 +14773,10 @@ bool Finder::ResolveMutatorIteratorLive()
                 }
             }
         }
+    }
+    if (Finder::HasColdPieces() && ResolveMutatorIteratorInPieces())
+    {
+        return true;
     }
     Log::Info(L"Finder: the mutator iterator not found");
     return false;

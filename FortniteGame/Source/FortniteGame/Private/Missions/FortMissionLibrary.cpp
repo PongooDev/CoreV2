@@ -496,6 +496,38 @@ DEFINE_FUNCTION(UFortMissionLibrary::execFindActorsWithTags)
     P_NATIVE_END;
 }
 
+static FNativeFuncPtr TeleportPawnNearLocationOG = nullptr;
+
+// 16.00's exec (0x4DF51B0) is intact and does the teleport here too. Wrapped all the same, the owner's exception for a server
+// crash in Epic's own script: GA_NPC_Parent_AttemptToGetUnstuck_Terrestrial, which every animal has, teleports its pawn when its
+// move fails and nobody is near. It then hands its parent (GA_NPC_Parent_EQS_Move) the failed move's result, the parent calls
+// NPC EQS MoveFailed, and that teleports again, inside itself, until the stack is used up (0xC00000FD). The client has no limit
+// on script recursion; Epic's servers most likely had UE4's (RECURSE_LIMIT). At the second teleport of one frame the ability
+// loses its destination, so its script goes the way it has for that (QueryAndMove): another query, another move, later.
+DEFINE_FUNCTION(UFortMissionLibrary::execTeleportPawnNearLocation)
+{
+    UObject* const Caller = static_cast<FFrame*>(TheStack)->Object;
+    TeleportPawnNearLocationOG(Context, TheStack, RESULT_PARAM);
+    UClass* const CallerClass = Caller ? Caller->GetClass() : nullptr;
+    UProperty* const PawnProperty = CallerClass && CallerClass->FindPropertyByName(FName(L"CanTeleportToFixNavigation", FNAME_Find)) ? CallerClass->FindPropertyByName(FName(L"NPC ActivatingFortAIPawn", FNAME_Find)) : nullptr;
+    UProperty* const DestinationProperty = PawnProperty ? CallerClass->FindPropertyByName(FName(L"MoveDestinationLocation", FNAME_Find)) : nullptr;
+    AActor* const Pawn = DestinationProperty ? *PawnProperty->ContainerPtrToValuePtr<AActor*>(Caller) : nullptr;
+    UWorld* const World = Pawn ? Pawn->GetWorld() : nullptr;
+    if (!World)
+    {
+        return;
+    }
+    static FWeakObjectPtr LastCaller;
+    static float LastTime = -1.0f;
+    if (LastCaller.Get() == Caller && LastTime == World->GetTimeSeconds())
+    {
+        *DestinationProperty->ContainerPtrToValuePtr<FVector>(Caller) = FVector(0.0f, 0.0f, 0.0f);
+        UE_LOG(LogFortMission, Verbose, TEXT("%s's move out of where it is stuck failed: it looks for another"), *reinterpret_cast<UObject*>(Pawn)->GetName());
+    }
+    LastCaller = FWeakObjectPtr(Caller);
+    LastTime = World->GetTimeSeconds();
+}
+
 void UFortMissionLibrary::HookNatives()
 {
     if (!Natives::FFrame_Step && !Finder::ResolveScriptFrame())
@@ -556,4 +588,12 @@ void UFortMissionLibrary::HookNatives()
         Function->SetNativeFunc(&execGiveMissionSchematicItemDirectlyToPlayer);
         UE_LOG(LogFort, Log, TEXT("Hook UFortMissionLibrary::GiveMissionSchematicItemDirectlyToPlayer: native"));
     }
+#if WITH_SERVER_CODE
+    if (UFunction* const Function = Finder::HasColdPieces() ? FindStaticFunction_TeleportPawnNearLocation() : nullptr; Function && !TeleportPawnNearLocationOG)
+    {
+        TeleportPawnNearLocationOG = Function->GetNativeFunc();
+        Function->SetNativeFunc(&execTeleportPawnNearLocation);
+        UE_LOG(LogFort, Log, TEXT("Hook UFortMissionLibrary::TeleportPawnNearLocation: native"));
+    }
+#endif
 }

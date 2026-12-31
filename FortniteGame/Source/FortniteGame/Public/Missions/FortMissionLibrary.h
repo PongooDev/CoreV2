@@ -28,6 +28,7 @@ class UFortMissionLibrary : public UObject
     DefineUFunction(GiveMissionSchematicItemDirectlyToPlayer)
     DefineUFunction(StopAIEncounter)
     DefineUFunction(FindActorsWithTags)
+    DefineUFunction(TeleportPawnNearLocation)
 
 public:
     static void ExecuteMissionEvent(UObject* WorldContextObject, FName EventType, UObject* Params);
@@ -53,6 +54,7 @@ public:
     DECLARE_FUNCTION(execGiveMissionSchematicItemDirectlyToPlayer);
     DECLARE_FUNCTION(execStopAIEncounter);
     DECLARE_FUNCTION(execFindActorsWithTags);
+    DECLARE_FUNCTION(execTeleportPawnNearLocation);
 
     static void HookNatives();
 };

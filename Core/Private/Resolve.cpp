@@ -25833,6 +25833,24 @@ int32_t Finder::ActorEnteredVolumeIndex()
     return -1;
 }
 
+// AFortPlayerControllerAthena::FixupInvalidRespawnStats, 0 where the watcher's start wasn't resolved.
+static uintptr_t FixupInvalidRespawnStats()
+{
+    const uintptr_t Start = reinterpret_cast<uintptr_t>(Natives::AFortPlayerControllerAthena_StartRespawnInvalidationTimer);
+    const std::vector<std::pair<uintptr_t, uintptr_t>> Taken = Start ? Finder::DecodedAddressesTaken(Start) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+    const uintptr_t Watcher = !Taken.empty() && IsInText(Taken[0].second) && Finder::FunctionStart(Taken[0].second) == Taken[0].second ? Taken[0].second : 0;
+    std::vector<std::pair<uintptr_t, uintptr_t>> Branches = Watcher ? Finder::DecodedDirectBranches(Watcher) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+    // 16.00's watcher (0x431F56C) calls FixupInvalidRespawnVisuals (0x430ACB4) itself, after FixupInvalidRespawnStats (0x430AB50).
+    if (Finder::HasColdPieces() && !Branches.empty()
+        && Branches.back().second == Finder::FunctionStart(OnlyRef(L"AFortPlayerControllerAthena::FixupInvalidRespawnVisuals has been triggered.")))
+    {
+        Branches.pop_back();
+    }
+    const uintptr_t Fixup = !Branches.empty() && Branches.back().second != Watcher && IsInText(Branches.back().second)
+        && Finder::FunctionStart(Branches.back().second) == Branches.back().second ? Branches.back().second : 0;
+    return Fixup;
+}
+
 uint8_t* Finder::FixupInvalidRespawnStatsRemovalCall()
 {
     // StartRespawnInvalidationWatcher (12.61 0xFFFF80099AA1B780, 12.00 0xFFFF8008903F8C40, 11.31 0xFFFF8008916C21B0, 10.40
@@ -25841,12 +25859,7 @@ uint8_t* Finder::FixupInvalidRespawnStatsRemovalCall()
     // IsRespawningAllowed says no. Its one stub call is "mov rdx, rbx; mov rcx, rdi; call" (12.61 0xFFFF80099A9FC2BC, 12.00
     // 0xFFFF8008903DBCEC, 11.31 0xFFFF8008916A6B13, 10.40 0xFFFF800893C030A3, 9.41 0xFFFF8009861E8053). 9.41 has no
     // FixupInvalidRespawnVisuals log line to find it by, so it is read from the start Core already calls.
-    const uintptr_t Start = reinterpret_cast<uintptr_t>(Natives::AFortPlayerControllerAthena_StartRespawnInvalidationTimer);
-    const std::vector<std::pair<uintptr_t, uintptr_t>> Taken = Start ? Finder::DecodedAddressesTaken(Start) : std::vector<std::pair<uintptr_t, uintptr_t>>();
-    const uintptr_t Watcher = !Taken.empty() && IsInText(Taken[0].second) && Finder::FunctionStart(Taken[0].second) == Taken[0].second ? Taken[0].second : 0;
-    const std::vector<std::pair<uintptr_t, uintptr_t>> Branches = Watcher ? Finder::DecodedDirectBranches(Watcher) : std::vector<std::pair<uintptr_t, uintptr_t>>();
-    const uintptr_t Fixup = !Branches.empty() && Branches.back().second != Watcher && IsInText(Branches.back().second)
-        && Finder::FunctionStart(Branches.back().second) == Branches.back().second ? Branches.back().second : 0;
+    const uintptr_t Fixup = FixupInvalidRespawnStats();
     uintptr_t Found = 0;
     int32_t StubCalls = 0;
     for (const auto& [Site, Target] : Fixup ? Finder::DecodedDirectCalls(Fixup) : std::vector<std::pair<uintptr_t, uintptr_t>>())
@@ -25864,6 +25877,18 @@ uint8_t* Finder::FixupInvalidRespawnStatsRemovalCall()
         }
     }
     return StubCalls == 1 && Found ? reinterpret_cast<uint8_t*>(Found) : nullptr;
+}
+
+std::vector<uint8_t*> Finder::FixupInvalidRespawnStatsCalls(void*& OutFunction)
+{
+    std::vector<uint8_t*> Calls;
+    const uintptr_t Fixup = Finder::HasColdPieces() ? FixupInvalidRespawnStats() : 0;
+    OutFunction = reinterpret_cast<void*>(Fixup);
+    for (const uintptr_t Site : Fixup ? Finder::CallsTo(Fixup, true) : std::vector<uintptr_t>())
+    {
+        Calls.push_back(reinterpret_cast<uint8_t*>(Site));
+    }
+    return Calls;
 }
 
 std::vector<uint8_t*> Finder::ClearAreaCalls()

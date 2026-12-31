@@ -1199,6 +1199,8 @@ namespace Finder
     // StrippedAthenaPawnDiedIndex resolved (its first lea is the watcher, whose last branch is FixupInvalidRespawnStats).
     // Null where that start wasn't found or the call isn't a stub (before 9.41).
     uint8_t* FixupInvalidRespawnStatsRemovalCall();
+    // 16.00 on (HasColdPieces), where that call is gone: FixupInvalidRespawnStats itself and every call of it. Empty elsewhere.
+    std::vector<uint8_t*> FixupInvalidRespawnStatsCalls(void*& OutFunction);
     // The calls to the stripped AFortGameModeAthena::ClearArea: where AFortAthenaMutator_Disco puts a dance floor down, in
     // AAthenaCapturePoint's Tick and where AFortAthenaMutator_DeimosSurvival puts its objective down. Empty on a build that
     // keeps the function (9.00) or has no dance floors.

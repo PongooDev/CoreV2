@@ -519,6 +519,21 @@ void AFortGameModeAthena::SendCreativeRankStatEvent(AFortPlayerControllerAthena*
 #endif
 }
 
+#if WITH_SERVER_CODE
+static void (*FixupInvalidRespawnStatsOG)(AFortPlayerControllerAthena* This) = nullptr;
+
+// 16.00 (CL-15685441 0x430AB50) has nothing left of the clean-up, which stood before the player state's respawn data is
+// cleared: done before the whole function, on its own condition (no MyFortPawn, slot 0x2A7).
+static void FixupInvalidRespawnStatsHK(AFortPlayerControllerAthena* This)
+{
+    if (!static_cast<AFortPawn*>(This->MyFortPawn))
+    {
+        AFortGameModeAthena::CleanupLatePlayerRespawnAttemptCall(AFortGameModeAthena::GetCurrent(This), This);
+    }
+    FixupInvalidRespawnStatsOG(This);
+}
+#endif
+
 void AFortPlayerControllerAthena::HookVTables()
 {
 #if WITH_SERVER_CODE
@@ -617,6 +632,16 @@ void AFortPlayerControllerAthena::HookVTables()
     {
         Hooks::RedirectCall(L"AFortPlayerControllerAthena::FixupInvalidRespawnStats -> AFortGameModeAthena::CleanupLatePlayerRespawnAttempt", FixupCall,
             reinterpret_cast<void*>(&AFortGameModeAthena::CleanupLatePlayerRespawnAttemptCall));
+    }
+    else
+    {
+        void* Fixup = nullptr;
+        const std::vector<uint8_t*> FixupCalls = Finder::FixupInvalidRespawnStatsCalls(Fixup);
+        FixupInvalidRespawnStatsOG = reinterpret_cast<decltype(FixupInvalidRespawnStatsOG)>(Fixup);
+        for (uint8_t* const Call : FixupCalls)
+        {
+            Hooks::RedirectCall(L"AFortPlayerControllerAthena::FixupInvalidRespawnStats (CleanupLatePlayerRespawnAttempt)", Call, reinterpret_cast<void*>(&FixupInvalidRespawnStatsHK));
+        }
     }
     AFortPlayerStateAthena::HookSecondsAliveCalls();
     // The player state's own store of a death, which the restored handler hands its FDeathInfo to (OnPawnDied). From

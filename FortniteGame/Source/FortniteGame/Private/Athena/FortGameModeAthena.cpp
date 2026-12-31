@@ -2262,10 +2262,11 @@ static void CheckMatchResults(AFortGameModeAthena* GameMode, FMatchResults& Resu
             continue;
         }
         Player.bReported = true;
+        bool bLeftAlive = false;
         // 11.00+: a player who left the match alive loses its XP with its challenge progress (owner's rule; SendEndOfMatchQuests
         // has the test), whether the build killed their pawn, someone eliminated the one they left behind or their team got
         // its place later. A tournament's or the Arena's team scores the eliminations of all its players from the report, so
-        // there they stay in it without XP. Before 11.00 the same for a player whose own leaving gave the team its place.
+        // there they stay in it without XP, marked leftAlive (the backend gives them no Hype). Before 11.00 the same for a player whose own leaving gave the team its place.
         if ((UFortPlayerControllerAthenaXPComponent::HoldsMatchQuestProgress() || Player.bLeftAsLast) && !Player.bOut && !IsPlayerHere(GameState, AccountId))
         {
             AFortGameStateAthena* AthenaGameState = AFortGameStateAthena::HasCurrentPlaylist() ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(GameState)) : nullptr;
@@ -2276,19 +2277,21 @@ static void CheckMatchResults(AFortGameModeAthena* GameMode, FMatchResults& Resu
             {
                 continue;
             }
+            bLeftAlive = true;
             Player.AccoladeXp = 0;
             Player.RestedXPAccum = 0;
             Player.Accolades = FString();
         }
         Reported.Add(AccountId);
         const FString SourceTags = TagsJson(Player.SourceTags);
-        Body += FString::Printf(TEXT("%s{\"accountId\":\"%s\",\"place\":%d,\"kills\":%d,\"botKills\":%d,\"secondsAlive\":%d%s%s%s%s}"), Count++ > 0 ? TEXT(",") : TEXT(""),
+        Body += FString::Printf(TEXT("%s{\"accountId\":\"%s\",\"place\":%d,\"kills\":%d,\"botKills\":%d,\"secondsAlive\":%d%s%s%s%s%s}"), Count++ > 0 ? TEXT(",") : TEXT(""),
             *AccountId, Player.Place, FMath::Max(Player.Kills, 0), Player.BotKills, FMath::Max(Player.SecondsAlive, 0),
             Player.PlayersOutlived >= 0 ? *FString::Printf(TEXT(",\"playersOutlived\":%d"), Player.PlayersOutlived) : TEXT(""),
             Player.Side ? *FString::Printf(TEXT(",\"side\":\"%s\""), Player.Side) : TEXT(""),
             Player.AccoladeXp >= 0 ? *FString::Printf(TEXT(",\"accoladeXp\":%d%s,\"accolades\":[%s]"), Player.AccoladeXp,
                 Player.RestedXPAccum >= 0 ? *FString::Printf(TEXT(",\"restedXp\":%d"), Player.RestedXPAccum) : TEXT(""), *Player.Accolades) : TEXT(""),
-            SourceTags.IsEmpty() ? TEXT("") : *FString::Printf(TEXT(",\"sourceTags\":[%s]"), *SourceTags));
+            SourceTags.IsEmpty() ? TEXT("") : *FString::Printf(TEXT(",\"sourceTags\":[%s]"), *SourceTags),
+            bLeftAlive ? TEXT(",\"leftAlive\":true") : TEXT(""));
         UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %s placed %d with %d kills, %d s alive, source tags [%s]"), *AccountId, Player.Place, Player.Kills, Player.SecondsAlive, *SourceTags);
     }
 

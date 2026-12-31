@@ -492,6 +492,12 @@ public:
     // when their client is ready to start the match (#296).
     static void ReplicateServerFinishedLoadingAfterGameState();
 
+    // 21.40 0x14AB35B20, empty there too: items the caller has chosen leave Inventory as pickups tossed onto the floor
+    // around DestructionPawn, as a player's death drop (AFortPlayerControllerAthena::DropInventoryOnDeath). The bot
+    // controller's pawn-death handler calls it (AFortAthenaAIBotController::DropItemsOnDeathCall). Epic's also takes the
+    // player controller, two counts (-1 there) and a delegate for each pickup. Returns the pickups (15.30+).
+    static TArray<AFortPickup*> DropItemsAsPickups(const TArray<UFortWorldItem*>& ItemsToDropViaPickup, AFortPawn* DestructionPawn, AFortInventory* Inventory);
+
     // The game's own removals from a player's inventory (IFortInventoryOwnerInterface::RemoveInventoryItem) reach Core.
     static bool HasInventoryRemovalHook() { return RemoveInventoryItemOG != nullptr; }
     static ptrdiff_t CriticalMatchBonusOffset();

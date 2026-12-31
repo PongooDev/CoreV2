@@ -4950,3 +4950,64 @@ void AFortPlayerController::HookActorOptionsNatives()
         bOptions ? TEXT("true") : TEXT("false (as the build has it)"), bChannels ? TEXT("true") : TEXT("false (as the build has it)"));
 #endif
 }
+
+TArray<AFortPickup*> AFortPlayerController::DropItemsAsPickups(const TArray<UFortWorldItem*>& ItemsToDropViaPickup, AFortPawn* DestructionPawn, AFortInventory* Inventory)
+{
+    TArray<AFortPickup*> Pickups;
+#if WITH_SERVER_CODE
+    UWorld* const World = DestructionPawn ? DestructionPawn->GetWorld() : nullptr;
+    if (!World || !Inventory || ItemsToDropViaPickup.Num() == 0)
+    {
+        return Pickups;
+    }
+    const FVector DeathLocation = DestructionPawn->GetTransform().GetLocation();
+    const TArray<FVector> Spots = AFortPlayerControllerAthena::GetInventoryDropSpots(DestructionPawn, DeathLocation, ItemsToDropViaPickup.Num());
+    UScriptStruct* const EntryStruct = FFortItemEntry::StaticStruct();
+    TArray<uint8_t> Storage;
+    Storage.AddZeroed(EntryStruct->GetStructureSize());
+    FFortItemEntry* const Copy = reinterpret_cast<FFortItemEntry*>(Storage.GetData());
+    int32_t Dropped = 0;
+    FString Described;
+    for (int32_t Index = 0; Index < ItemsToDropViaPickup.Num(); ++Index)
+    {
+        UFortWorldItem* const Item = ItemsToDropViaPickup[Index];
+        if (!Item || Inventory->FindWorldItem(static_cast<FFortItemEntry&>(Item->ItemEntry).ItemGuid) != Item)
+        {
+            continue;
+        }
+        EntryStruct->InitializeStruct(Copy);
+        EntryStruct->CopyScriptStruct(Copy, &static_cast<FFortItemEntry&>(Item->ItemEntry));
+        Inventory->RemoveWorldItem(Item);
+        const UFortWorldItemDefinition* const DropDefinition = Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(Copy->ItemDefinition));
+        if (DropDefinition && DropDefinition->ShouldDestroyOnDrop(Copy->Count))
+        {
+            // Destroyed by its DropBehavior, as a player's death drop does.
+        }
+        else if (AFortPickup* const Pickup = AFortPickup::CreatePickup(World, *Copy, &DeathLocation))
+        {
+            Pickups.Add(Pickup);
+            Pickup->PawnWhoDroppedPickup = DestructionPawn;
+            if (Spots.Num() > 0)
+            {
+                Pickup->TossOntoFloor(Spots[Index % Spots.Num()], DestructionPawn);
+            }
+            if (++Dropped <= 6)
+            {
+                const UFortItemDefinition* const Definition = Copy->ItemDefinition;
+                Described += FString::Printf(L"%s%d %s", Described.IsEmpty() ? L"" : L", ", static_cast<int32_t>(Copy->Count),
+                    *(Definition ? reinterpret_cast<const UObject*>(Definition)->GetName() : FString(L"None")));
+            }
+        }
+        EntryStruct->DestroyStruct(Copy);
+    }
+    static int32_t Logged = 0;
+    if (Logged < 20)
+    {
+        ++Logged;
+        AActor* const Owner = Inventory->GetOwner();
+        UE_LOG(LogFort, Log, TEXT("Phoebe: %s drops %d of %d item(s) on death: %s"), Owner ? *Owner->GetName() : L"a bot", Dropped, ItemsToDropViaPickup.Num(),
+            Described.IsEmpty() ? L"none" : *Described);
+    }
+#endif
+    return Pickups;
+}

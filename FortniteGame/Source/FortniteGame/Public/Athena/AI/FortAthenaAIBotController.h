@@ -116,12 +116,6 @@ public:
     // room, and the bot took and dropped it about once a second for good (#917). bAsLootEvaluator (a pickup's give): the
     // build's own check decides first where it is found (Natives::AFortAthenaAIBotController_ShouldPickupItem).
     int32_t FindSlotFor(UFortWorldItem* Item, bool bAsLootEvaluator = false) const;
-    // What the bot controller's pawn-death handler (Natives::AFortAthenaAIBotController_DropItemsOnDeathCall) hands the
-    // compiled-out drop (Core's name; 21.40 names none): the droppable items it gathered (bCanBeDropped and its drop
-    // rule), the dead PlayerBotPawn and the bot's Inventory. Each item leaves the inventory as a pickup tossed onto the
-    // floor around the body, as a player's death drop (AFortPlayerControllerAthena::DropInventoryOnDeath) does.
-    // Returns the pickups.
-    static TArray<AFortPickup*> DropItemsOnDeath(const TArray<UFortWorldItem*>& Items, AFortPawn* DeadPawn, AFortInventory* InInventory);
     // IFortInventoryOwnerInterface::RemoveInventoryItem: the bot controller's slot (CL-9562734 interface +0x330, slot 0x17)
     // is the stripped `xor al, al; ret`, so a reload took no ammo and a used consumable stayed (and a weapon's or
     // consumable's use that asks for the removal failed). Restored as AFortAIPawn's: Count taken off the item's stack, the

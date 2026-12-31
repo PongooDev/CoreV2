@@ -563,6 +563,31 @@ namespace Finder
         void* BeginInteract = nullptr;
     };
     bool ResolveFortCurieLandscapeFireLive(FFortCurieLandscapeFire& Out);
+    // 15.50+ (CL-15526472), where UFortCurieFirePropagationManager has the grass too: the calls left around what the build
+    // strips of it, and the members reflection doesn't have. False, with an error, when a part isn't found once.
+    struct FFortCurieFirePropagation
+    {
+        // NotifyFireAttached: the look-up of the fire's propagation data, then the burning actor's fire bounds, which the
+        // stripped search for its neighbours used.
+        uint8_t* GetPropagationDataCall = nullptr;
+        uint8_t* GetFireBoundsCall = nullptr;
+        // IgniteGrassGridCell's new burning area; TickGrassFireBurnout's and ExtinguishGrassInBounds' removal of one.
+        uint8_t* AddElementEffectAreaCall = nullptr;
+        uint8_t* RemoveElementEffectAreaCalls[2] = {};
+        void* UpdateFireNeighborData = nullptr;
+        void* GetFirePropagationFuelCost = nullptr;
+        void* IsCurieParticipant = nullptr;
+        // How UpdateFireNeighborData makes a neighbour's interact without magnitude: UCurieManager's slot, and the function
+        // that sets the magnitude.
+        int32_t CreateInteractParamsIndex = -1;
+        void* InitializeZeroMagnitudeInteractParams = nullptr;
+        // 21.40's FireNeighborHandleToSupportingFireMap, IgnitedContainerToNeighborsMap and
+        // PendingZeroMagnitudeInteractContainers.
+        ptrdiff_t NeighborDataOffset = 0;
+        ptrdiff_t IgnitedNeighborsOffset = 0;
+        ptrdiff_t PendingInteractsOffset = 0;
+    };
+    bool ResolveFortCurieFirePropagationLive(FFortCurieFirePropagation& Out);
     // From 13.20: every call the build left of AFortSafeZoneIndicator's three stripped members, all of the shared empty
     // function (13.20: 16 sites in 6 functions). Both offsets are the members holding the indicator (the game mode's and
     // the game state's SafeZoneIndicator). False, with an error, when either of the two setters has no call.

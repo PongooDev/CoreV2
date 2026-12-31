@@ -10,7 +10,14 @@ struct FFortCurieFirePropagationManagerConfig
 
 public:
     DefineUProperty(FVector, DefaultFireBoundsExpansion)
+    DefineUProperty(float, FirePropagationDelay)
+    DefineUProperty(float, IncompletePropagationRefundFuelMultiplier)
+    DefineUProperty(int32_t, DefaultConnectivityPoints)
     static bool IsAvailable() { return StaticStruct() && Member_DefaultFireBoundsExpansion.IsAvailable(); }
+    static bool HasSpreadConfig()
+    {
+        return StaticStruct() && Member_FirePropagationDelay.IsAvailable() && Member_IncompletePropagationRefundFuelMultiplier.IsAvailable() && Member_DefaultConnectivityPoints.IsAvailable();
+    }
 };
 
 // 14.60+: what the Curie.Fire console variables were. The spatial manager keeps a copy of it (+0x28, unreflected).

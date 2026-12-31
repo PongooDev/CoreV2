@@ -350,14 +350,6 @@ static void HookInlinedCalls(const Finder::FFortCurieSpatialManagerCalls& Calls)
 }
 #endif
 
-// 15.50 (CL-15526472): UFortCurieFirePropagationManager spreads fire between buildings and over the grass itself
-// (NotifyFireAttached, TickBuildingFirePropagation, IgniteGrassInBounds), without the functions restored here.
-static bool FirePropagationManagerOwnsGrass()
-{
-    static const bool bOwnsGrass = !Finder::StringRefs(L"UFortCurieFirePropagationManager::NotifyFireAttached").empty();
-    return bOwnsGrass;
-}
-
 void UFortCurieSpatialManager::HookCalls()
 {
 #if WITH_SERVER_CODE
@@ -367,9 +359,9 @@ void UFortCurieSpatialManager::HookCalls()
         return;
     }
     bHooked = true;
-    if (FirePropagationManagerOwnsGrass())
+    if (UFortCurieFirePropagationManager::OwnsGrass())
     {
-        Log::Warning(L"Fire: this build's fire propagation isn't restored yet, fire doesn't spread");
+        UFortCurieFirePropagationManager::HookCalls();
         return;
     }
     Finder::FFortCurieSpatialManagerCalls Calls;
@@ -471,6 +463,12 @@ static int32_t GetSpatialManagerMemberOffset(const wchar_t* Name)
 {
     UProperty* const Property = UFortCurieSpatialManager::StaticClass()->FindPropertyByName(FName(Name, FNAME_Find));
     return Property ? Property->GetOffset_ForInternal() : 0;
+}
+
+UFortCurieSpatialManager* UFortCurieSpatialManager::FromElementSpatialGrid(uint8_t* ElementSpatialGrid)
+{
+    static const int32_t Offset = GetSpatialManagerMemberOffset(L"ElementSpatialGrid");
+    return reinterpret_cast<UFortCurieSpatialManager*>(ElementSpatialGrid - Offset);
 }
 
 UFortCurieSpatialManager* FFortCurieGrassGrid::GetSpatialManager() const
@@ -655,7 +653,7 @@ void UFortCurieSpatialManager::HookLandscapeFireCalls()
         return;
     }
     bHooked = true;
-    if (FirePropagationManagerOwnsGrass() || !Finder::ResolveFortCurieLandscapeFireLive(LandscapeFire))
+    if (UFortCurieFirePropagationManager::OwnsGrass() || !Finder::ResolveFortCurieLandscapeFireLive(LandscapeFire))
     {
         return;
     }

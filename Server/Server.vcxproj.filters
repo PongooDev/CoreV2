@@ -2929,6 +2929,9 @@
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Curie\FortCurieSpatialManager.h">
       <Filter>FortniteGame\Source\FortniteGame\Public\Curie</Filter>
     </ClInclude>
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Curie\FortCurieFirePropagationManager.h">
+      <Filter>FortniteGame\Source\FortniteGame\Public\Curie</Filter>
+    </ClInclude>
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Quests\QuestInteractableComponent.h">
       <Filter>FortniteGame\Source\FortniteGame\Public\Quests</Filter>
     </ClInclude>
@@ -4416,6 +4419,9 @@
       <Filter>FortniteGame\Source\FortniteGame\Private\Quests</Filter>
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Curie\FortCurieSpatialManager.cpp">
+      <Filter>FortniteGame\Source\FortniteGame\Private\Curie</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Curie\FortCurieFirePropagationManager.cpp">
       <Filter>FortniteGame\Source\FortniteGame\Private\Curie</Filter>
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Quests\QuestInteractableComponent.cpp">

@@ -14458,6 +14458,99 @@ bool Finder::ResolveFortCurieLandscapeFireLive(FFortCurieLandscapeFire& Out)
     return true;
 }
 
+bool Finder::ResolveFortCurieFirePropagationLive(FFortCurieFirePropagation& Out)
+{
+    // The RVAs are 15.50's (CL-15526472).
+    const uintptr_t Attached = FunctionOf(L"UFortCurieFirePropagationManager::NotifyFireAttached"); // 0x27F8730
+    const uintptr_t Ended = FunctionOf(L"STAT_FortCurieFirePropagationManager_NotifyBuildingEndedActorFireOverlap"); // 0x27F7D50
+    const uintptr_t Update = FunctionOf(L"STAT_FortCurieFirePropagationManager_UpdateFireNeighborData"); // 0x280B4D0
+    const uintptr_t FuelCost = FunctionOf(L"UFortCurieFirePropagationManager::GetFirePropagationFuelCost"); // 0x27F29D0
+    const uintptr_t AddArea = FunctionOf(L"STAT_FFortCurieElementSpatialGridAddElementEffectArea"); // 0x27E7FD0
+    const uintptr_t RemoveArea = FunctionOf(L"STAT_FFortCurieElementSpatialGridRemoveElementEffectArea"); // 0x27FFC60
+    if (!Attached || !Ended || !Update || !FuelCost || !AddArea || !RemoveArea)
+    {
+        Log::Error(L"Finder: the fire propagation manager's functions are not all found (NotifyFireAttached {}, NotifyBuildingEndedActorFireOverlap {}, UpdateFireNeighborData {}, "
+            L"GetFirePropagationFuelCost {}, AddElementEffectArea {}, RemoveElementEffectArea {}): fire doesn't spread", Attached != 0, Ended != 0, Update != 0, FuelCost != 0, AddArea != 0, RemoveArea != 0);
+        return false;
+    }
+    const uintptr_t AttachedEnd = FunctionEnd(Attached);
+    const uintptr_t UpdateEnd = FunctionEnd(Update);
+
+    // lea rdx, [rbx+0B0h] (the component's container handle); mov rcx, rdi; call (0x27F888E).
+    const uintptr_t DataSite = FindInstruction(Attached, AttachedEnd, { 0x48, 0x8D, 0x93, -1, -1, 0x00, 0x00, 0x48, 0x8B, 0xCF, 0xE8 });
+    // The last call before the component's entity type is compared: mov r8, r13; lea rdx, (the box); mov rcx, r14; call;
+    // mov rax, [rbx]; mov rcx, rbx; call qword ptr [rax+430h]; cmp al, 1 (0x27F8977).
+    const uintptr_t BoundsSite = DataSite ? FindInstruction(DataSite, AttachedEnd, { 0x4D, 0x8B, 0xC5, 0x48, 0x8D, 0x55, -1, 0x49, 0x8B, 0xCE, 0xE8, -1, -1, -1, -1,
+        0x48, 0x8B, 0x03, 0x48, 0x8B, 0xCB, 0xFF, 0x90, -1, -1, 0x00, 0x00, 0x3C, 0x01 }) : 0;
+    // What is left of NotifyBuildingBeganActorFireOverlap: test byte ptr [building+3C2h], 21h; ...; call IsCurieParticipant.
+    uintptr_t Participant = 0;
+    if (const uintptr_t Test = BoundsSite ? FindInstruction(BoundsSite, AttachedEnd, { 0xF6, -1, -1, -1, 0x00, 0x00, 0x21 }) : 0)
+    {
+        for (const auto& [Site, Target] : DecodedDirectCalls(Attached))
+        {
+            if (Site > Test && Site - Test < 0x40)
+            {
+                Participant = Target;
+                break;
+            }
+        }
+    }
+
+    // mov rcx, (manager); call UpdateFireNeighborData; cmp al, 3 (0x27F7E8D).
+    const std::vector<uintptr_t> UpdateCalls = CallsTo(Update, false);
+    const bool bUpdateChecked = UpdateCalls.size() == 1 && FunctionStart(UpdateCalls[0]) == Ended && Byte(UpdateCalls[0] + 5) == 0x3C && Byte(UpdateCalls[0] + 6) == 0x03;
+    // lea rcx, [rdi+0E0h]; call (0x27F807F).
+    const uintptr_t Ignited = bUpdateChecked ? FindInstruction(UpdateCalls[0], FunctionEnd(Ended), { 0x48, 0x8D, 0x8F, -1, -1, 0x00, 0x00, 0xE8 }) : 0;
+    // lea r14, [r13+90h]; jmp (0x280BC3F).
+    const uintptr_t NeighborData = FindInstruction(Update, UpdateEnd, { 0x4D, 0x8D, 0xB5, -1, -1, 0x00, 0x00, 0xEB });
+    // lea rax, (sets the magnitude); ...; call qword ptr [rax+458h] (0x280BEA5, 0x280BED5); ...; lea rcx, [r13+190h]; call
+    // (0x280BF48).
+    uintptr_t Initialize = 0;
+    uintptr_t Virtual = 0;
+    int32_t Found = 0;
+    for (const auto& [Lea, Target] : DecodedAddressesTaken(Update))
+    {
+        const uintptr_t Call = IsInText(Target) ? FindInstruction(Lea, (std::min)(Lea + 0x40, UpdateEnd), { 0xFF, 0x90, -1, -1, 0x00, 0x00 }) : 0;
+        if (Call)
+        {
+            Initialize = Target;
+            Virtual = Call;
+            ++Found;
+        }
+    }
+    const uintptr_t Pending = Found == 1 ? FindInstruction(Virtual, UpdateEnd, { 0x49, 0x8D, 0x8D, -1, -1, 0x00, 0x00, 0xE8 }) : 0;
+
+    const std::vector<uintptr_t> AddCalls = CallsTo(AddArea, false);
+    const std::vector<uintptr_t> RemoveCalls = CallsTo(RemoveArea, false);
+    const auto Offset = [](uintptr_t Lea) { return Lea ? static_cast<ptrdiff_t>(*reinterpret_cast<const int32_t*>(Lea + 3)) : 0; };
+    if (!DataSite || !BoundsSite || !IsInText(Participant) || !Pending || AddCalls.size() != 1 || RemoveCalls.size() != 2 || Offset(NeighborData) <= 0
+        || Offset(Ignited) != Offset(NeighborData) + static_cast<ptrdiff_t>(sizeof(TMap<int32_t, int32_t>)) || Offset(Pending) <= Offset(Ignited))
+    {
+        Log::Error(L"Finder: the fire propagation manager's parts are not all found (propagation data {}, fire bounds {}, IsCurieParticipant {}, {} new areas (1 expected), {} removed (2), {} interacts without "
+            L"magnitude (1), maps +0x{:X} and +0x{:X}, pending interacts +0x{:X}): fire doesn't spread", DataSite != 0, BoundsSite != 0, Participant != 0, AddCalls.size(), RemoveCalls.size(), Found,
+            Offset(NeighborData), Offset(Ignited), Offset(Pending));
+        return false;
+    }
+    Out.GetPropagationDataCall = reinterpret_cast<uint8_t*>(DataSite + 10);
+    Out.GetFireBoundsCall = reinterpret_cast<uint8_t*>(BoundsSite + 10);
+    Out.AddElementEffectAreaCall = reinterpret_cast<uint8_t*>(AddCalls[0]);
+    Out.RemoveElementEffectAreaCalls[0] = reinterpret_cast<uint8_t*>(RemoveCalls[0]);
+    Out.RemoveElementEffectAreaCalls[1] = reinterpret_cast<uint8_t*>(RemoveCalls[1]);
+    Out.UpdateFireNeighborData = reinterpret_cast<void*>(Update);
+    Out.GetFirePropagationFuelCost = reinterpret_cast<void*>(FuelCost);
+    Out.IsCurieParticipant = reinterpret_cast<void*>(Participant);
+    Out.CreateInteractParamsIndex = *reinterpret_cast<const int32_t*>(Virtual + 2) / 8;
+    Out.InitializeZeroMagnitudeInteractParams = reinterpret_cast<void*>(Initialize);
+    Out.NeighborDataOffset = Offset(NeighborData);
+    Out.IgnitedNeighborsOffset = Offset(Ignited);
+    Out.PendingInteractsOffset = Offset(Pending);
+    Log::Info(L"Finder: UFortCurieFirePropagationManager::NotifyFireAttached 0x{:X} looks its fire up at 0x{:X} and its bounds at 0x{:X}, UpdateFireNeighborData is 0x{:X} (interact slot 0x{:X}), IsCurieParticipant 0x{:X}, "
+        L"GetFirePropagationFuelCost 0x{:X}; burning grass starts at 0x{:X} and ends at 0x{:X} and 0x{:X}; members +0x{:X}, +0x{:X}, +0x{:X}", Attached - ImageBase(), DataSite + 10 - ImageBase(),
+        BoundsSite + 10 - ImageBase(), Update - ImageBase(), Out.CreateInteractParamsIndex, Participant - ImageBase(), FuelCost - ImageBase(), AddCalls[0] - ImageBase(), RemoveCalls[0] - ImageBase(),
+        RemoveCalls[1] - ImageBase(), Out.NeighborDataOffset, Out.IgnitedNeighborsOffset, Out.PendingInteractsOffset);
+    return true;
+}
+
 bool Finder::ResolveAthenaAIPerceptionLive()
 {
     // 6.x's UAthenaAISystem::StartPlay (6.20 CL-4497486 0xAABEA0) runs UAISystem's, then, when the world's game mode is

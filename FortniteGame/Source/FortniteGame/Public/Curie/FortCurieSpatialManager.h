@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Containers/Array.h"
+#include "Curie/FortCurieFirePropagationManager.h"
 #include "Math/Box.h"
 #include "Templates/SharedPointer.h"
 #include "UObject/Object.h"
@@ -36,17 +37,6 @@ struct FFortCurieGrassGrid
     UFortCurieSpatialManager* GetSpatialManager() const;
 };
 
-// 13.00+: the fire's own manager. The two members are 21.40's names for what burning grass does to the buildings on it;
-// 13.x runs them from FFortCurieGrassGrid::ProcessLocationToIgnite and where the area ends.
-class UFortCurieFirePropagationManager : public UObject
-{
-    DefineUnrealClass(UFortCurieFirePropagationManager, FortniteGame)
-
-public:
-    static void NotifyBuildingBeganLandscapeFireOverlap(AActor* Building, int32_t ElementSource, const FGameplayTag* FireTag, const TSharedPtr<FFortCurieFirePropagationData>& PropagationData);
-    static void NotifyBuildingEndedLandscapeFireOverlap(int32_t ElementSource);
-};
-
 // 13.00+ (CL-13649278): the fire system's (Epic's Curie) look-up of the actors around a burning one, which the game
 // state's UFortCurieManager holds (+0x1F8). The fire itself (UFortCurieFirePropagationManager's NotifyElementAttached and
 // Tick, the element behaviors, the damage) is intact; three of this class's members are compiled out to the shared
@@ -67,6 +57,9 @@ public:
     bool GetActorsInBounds(const FBox* Bounds, TArray<AActor*>* OutActors) const;
     // Whether what burns on Actor can reach OtherActor; false takes it out of the fire's candidates.
     bool CanPropagateBetweenActors(const AActor* Actor, const AActor* OtherActor) const;
+
+    // The manager whose ElementSpatialGrid this is.
+    static UFortCurieSpatialManager* FromElementSpatialGrid(uint8_t* ElementSpatialGrid);
 
     static void HookCalls();
     // The links between burning grass and burning buildings, both ways.

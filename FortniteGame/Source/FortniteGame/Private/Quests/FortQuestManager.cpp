@@ -2912,8 +2912,9 @@ static void CheckForTakedownXPEvents(UFortQuestManager* QuestManager, AFortPlaye
 
 // The player's pet reacts to the stat events its StimuliBanks name (#903), each through its stat row. The quest system
 // had this (FPetResponseFromQuestSystem), and it went with the stripped SendStatEventWithTags: 11.01 calls
-// ServerTriggerResponse only to pet the pet, 6.00 nowhere. Best guess of its place; its name (Core's) wasn't found.
-static void TriggerPetResponses(AFortPlayerController* PlayerController, uint8_t Type, UObject* TargetObject, const FGameplayTagContainer& TargetTags, const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& ContextTags)
+// ServerTriggerResponse only to pet the pet, 6.00 nowhere. 21.40's UFortQuestManagerComponent_Athena::UpdatePetResponses
+// (0x14AD22600), called from HandleSendStatEvent (0x14AD080A0); no build restored here has the component.
+static void UpdatePetResponses(AFortPlayerController* PlayerController, uint8_t Type, UObject* TargetObject, const FGameplayTagContainer& TargetTags, const FGameplayTagContainer& SourceTags, const FGameplayTagContainer& ContextTags)
 {
     if (!AFortPlayerPawn::HasPetState() || !AFortPlayerPetRepState::IsAvailable())
     {
@@ -5808,7 +5809,7 @@ static void SendStatEventWithTagsHK(UFortQuestManager* This, const void* CustomS
     // Core's choice: before the checks below, which are about quest progress. A pet's response moves none.
     if (Type != EFortQuestObjectiveStatEvent::GetCustom())
     {
-        TriggerPetResponses(PlayerControllerOf(PlayerInfo), Type, TargetObject, EventTargetTags, EventSourceTags, ContextTags);
+        UpdatePetResponses(PlayerControllerOf(PlayerInfo), Type, TargetObject, EventTargetTags, EventSourceTags, ContextTags);
     }
     // Playground (bIgnoreDefaultQuests): the match advances no challenge, so nothing reaches the profile (CoreV2 #344).
     // Creative (Playlist_PlaygroundV2) sets it too, yet has challenges of its own (#676): 7.10's

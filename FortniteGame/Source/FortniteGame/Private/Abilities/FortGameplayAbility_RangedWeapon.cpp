@@ -151,9 +151,11 @@ void UFortGameplayAbility_RangedWeapon::BindConfirmTargetData(UAbilitySystemComp
 #endif
 }
 
-// Nothing in the builds reads the two variables: the call was server code. Epic's is likely in OnTargetDataReadyCallback, on
-// the copy it makes of the client's target data (15.20 0x1D3DAD0). That copy moves out of what the RPC broadcasts, and the
-// delegate runs the last bound first, so a binding made after the ability's own changes the shot before the ability takes it.
+// Epic's from 6.31 (its patch notes: at least 3 pellets' worth of damage, the added ones never critical), on by default in
+// every image from 7.40 to 15.50. Nothing in them reads the two variables: the call was server code. Epic's is likely in
+// OnTargetDataReadyCallback, on the copy it makes of the client's target data (7.40 0xB1E740, 11.31 0x1246F7D, 15.20
+// 0x1D3DAD0). That copy moves out of what the RPC broadcasts, and the delegate runs the last bound first, so a binding made
+// after the ability's own changes the shot before the ability takes it.
 void UFortGameplayAbility_RangedWeapon::InstallShotgunFixup()
 {
 #if WITH_SERVER_CODE
@@ -162,7 +164,7 @@ void UFortGameplayAbility_RangedWeapon::InstallShotgunFixup()
     {
         return;
     }
-    if (!Finder::ResolveReplicatedTargetDataLive())
+    if (!Finder::ResolveReplicatedTargetDataLive() || Natives::FAbilityReplicatedDataCache_TargetSetDelegate < 0 || !DelegateInstance::IsLayoutResolved())
     {
         UE_LOG(LogFortAbility, Warning, TEXT("Shotguns: the replicated target data wasn't found, a shot that hits with fewer pellets than the minimum counts as it is"));
         return;

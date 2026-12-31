@@ -732,23 +732,20 @@ const FGameplayAbilityTargetDataHandle* UAbilitySystemComponent::FindReplicatedT
     // After TargetData come ApplicationTag (an FGameplayTag) and bTargetConfirmed, which consuming the data clears.
     const uint8_t* const Cache = FindReplicatedDataCache(Ability, [](const uint8_t* Cache)
     {
-        return Cache[Natives::FAbilityReplicatedDataCache_TargetData + sizeof(FGameplayAbilityTargetDataHandle) + sizeof(FGameplayTag)] != 0;
+        return Cache[Natives::FAbilityReplicatedDataCache_TargetData + FGameplayAbilityTargetDataHandle::BuildSize() + sizeof(FGameplayTag)] != 0;
     });
     return Cache ? reinterpret_cast<const FGameplayAbilityTargetDataHandle*>(Cache + Natives::FAbilityReplicatedDataCache_TargetData) : nullptr;
 }
 
 UAbilitySystemComponent::FAbilityTargetDataSetDelegate* UAbilitySystemComponent::AbilityTargetDataSetDelegate(const UGameplayAbility* Ability)
 {
-    if (!DelegateInstance::IsLayoutResolved())
+    if (!DelegateInstance::IsLayoutResolved() || !Finder::ResolveReplicatedTargetDataLive() || Natives::FAbilityReplicatedDataCache_TargetSetDelegate < 0)
     {
         return nullptr;
     }
-    // TargetSetDelegate comes after ApplicationTag, bTargetConfirmed and bTargetCancelled (15.20 0xA8D390: the cache's +0x8,
-    // +0x30, +0x38, +0x39 and +0x40).
     const auto DelegateOf = [](const uint8_t* Cache)
     {
-        const ptrdiff_t Offset = Natives::FAbilityReplicatedDataCache_TargetData + sizeof(FGameplayAbilityTargetDataHandle) + sizeof(FGameplayTag) + sizeof(void*);
-        return reinterpret_cast<FAbilityTargetDataSetDelegate*>(const_cast<uint8_t*>(Cache) + Offset);
+        return reinterpret_cast<FAbilityTargetDataSetDelegate*>(const_cast<uint8_t*>(Cache) + Natives::FAbilityReplicatedDataCache_TargetSetDelegate);
     };
     const uint8_t* const Cache = FindReplicatedDataCache(Ability, [&DelegateOf, Ability](const uint8_t* Cache) { return DelegateOf(Cache)->IsBoundToObject(Ability); });
     return Cache ? DelegateOf(Cache) : nullptr;

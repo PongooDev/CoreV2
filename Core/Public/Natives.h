@@ -2047,10 +2047,14 @@ namespace Natives
     // Unreflected, Finder::ResolveAbilityCommittedCallbacksLive: UAbilitySystemComponent::AbilityCommittedCallbacks, which its
     // virtual NotifyAbilityCommit broadcasts (6.21 +0x2B8, 8.30 +0x2A0, 11.11 +0x278). Finder::ResolveReplicatedTargetDataLive
     // (8.30 on): AbilityTargetDataMap (8.30 +0x560, 11.11
-    // +0x538); and FAbilityReplicatedDataCache's TargetData (+8, after its vtable).
+    // +0x538); and FAbilityReplicatedDataCache's TargetData (+8, after its vtable) and TargetSetDelegate (8.51 to 15.50 +0x40,
+    // 7.40 +0x38), -1 where ServerSetReplicatedTargetData doesn't broadcast it there.
     inline ptrdiff_t UAbilitySystemComponent_AbilityCommittedCallbacks = -1;
     inline ptrdiff_t UAbilitySystemComponent_AbilityTargetDataMap = -1;
     inline ptrdiff_t FAbilityReplicatedDataCache_TargetData = -1;
+    inline ptrdiff_t FAbilityReplicatedDataCache_TargetSetDelegate = -1;
+    // Where a FGameplayAbilityTargetDataHandle has its Data: behind UniqueId from 8.30, at the start before it (7.40).
+    inline ptrdiff_t FGameplayAbilityTargetDataHandle_Data = 8;
     inline void* (*FActiveGameplayEffectsContainer_RegisterGameplayAttributeEvent)(void* This, void* Attribute) = nullptr;
     // UWorld::AddOnActorSpawnedHandler: the world's unreflected OnActorSpawned, which UWorld::SpawnActor broadcasts last
     // (1.8.1 +0x390, 3.2, 4.4 and 5.0-5.40 +0x3E0).

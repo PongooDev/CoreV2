@@ -15872,8 +15872,27 @@ bool Finder::ResolveReplicatedTargetDataLive()
     if (bFound)
     {
         Natives::UAbilitySystemComponent_AbilityTargetDataMap = Map;
-        Natives::FAbilityReplicatedDataCache_TargetData = NumOffset - 0x20;
-        Log::Info(L"Finder: UAbilitySystemComponent::AbilityTargetDataMap +0x{:X}, its caches' TargetData +0x{:X}", Map, NumOffset - 0x20);
+        // The cache's TargetData is +8 in every build seen. Its Num is 0x18 into the handle's Data, which UniqueId moved from +0
+        // to +8 (7.40 CL-5046157 0x6AFA70: cmp dword ptr [rax+20h], 0; 8.51 0x8555E0: [rax+28h]).
+        Natives::FGameplayAbilityTargetDataHandle_Data = NumOffset >= 0x28 ? 8 : 0;
+        Natives::FAbilityReplicatedDataCache_TargetData = NumOffset - 0x18 - Natives::FGameplayAbilityTargetDataHandle_Data;
+
+        // TargetSetDelegate comes after ApplicationTag, bTargetConfirmed and bTargetCancelled, and the RPC ends with its
+        // broadcast: lea rcx, [cache+TargetSetDelegate]; the RPC's own handle; the tag (7.40 0x6AFC3D, 8.51 to 15.50 alike).
+        const ptrdiff_t Expected = Natives::FAbilityReplicatedDataCache_TargetData + Natives::FGameplayAbilityTargetDataHandle_Data + 0x20 + static_cast<ptrdiff_t>(sizeof(FGameplayTag)) + 8;
+        const uintptr_t Function = VTableEntry(AbilitySystemVTable, ImplementationIndex(FindObject<UFunction>(nullptr, L"/Script/GameplayAbilities.AbilitySystemComponent:ServerSetReplicatedTargetData")));
+        const uintptr_t End = Function ? Finder::FunctionEnd(Function) : 0;
+        for (uintptr_t Site = Function; Site + 4 <= End && Natives::FAbilityReplicatedDataCache_TargetSetDelegate < 0; ++Site)
+        {
+            const bool bLea = (Byte(Site) == 0x48 || Byte(Site) == 0x49) && Byte(Site + 1) == 0x8D && (Byte(Site + 2) & 0xF8) == 0x48 && (Byte(Site + 2) & 0x07) != 4
+                && !(Byte(Site) == 0x48 && (Byte(Site + 2) & 0x07) == 5);
+            if (bLea && Byte(Site + 3) == Expected)
+            {
+                Natives::FAbilityReplicatedDataCache_TargetSetDelegate = Expected;
+            }
+        }
+        Log::Info(L"Finder: UAbilitySystemComponent::AbilityTargetDataMap +0x{:X}, its caches' TargetData +0x{:X} (the handle's Data +0x{:X}), TargetSetDelegate {}", Map,
+            Natives::FAbilityReplicatedDataCache_TargetData, Natives::FGameplayAbilityTargetDataHandle_Data, Natives::FAbilityReplicatedDataCache_TargetSetDelegate > 0 ? L"found" : L"NOT where it was expected");
     }
     else
     {

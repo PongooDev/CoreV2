@@ -74,9 +74,9 @@ bool UFortAssetManager::HasSplitGameDataGetters()
         && HasGameDataGetters(Member_GameDataCommon.GetOffsetChecked(), Member_GameDataCosmetics.GetOffsetChecked(), Member_GameDataBR.GetOffsetChecked(), Member_GameDataSTW.GetOffsetChecked());
 }
 
-void UFortAssetManager::SetGameFeatureState(uint8_t Feature, uint8_t State, bool bBroadcast)
+void UFortAssetManager::ChangeGameFeatureState(uint8_t Feature, uint8_t TargetState, bool bUpdateFeature)
 {
-    Natives::UFortAssetManager_SetGameFeatureState(this, Feature, State, bBroadcast);
+    Natives::UFortAssetManager_ChangeGameFeatureState(this, Feature, TargetState, bUpdateFeature);
 }
 
 void UFortAssetManager::StartInitialLoading()
@@ -86,7 +86,7 @@ void UFortAssetManager::StartInitialLoading()
 #if WITH_SERVER_CODE
     const uint8_t DedicatedServer = EFortGameFeature::GetDedicatedServer();
     const uint8_t Loaded = EFortGameFeatureState::GetLoaded();
-    SetGameFeatureState(DedicatedServer, Loaded, true);
+    ChangeGameFeatureState(DedicatedServer, Loaded, true);
     UE_LOG(LogAssetManager, Log, TEXT("UFortAssetManager::StartInitialLoading: the DedicatedServer feature (%u) is %s (%u)"), DedicatedServer, *EFortGameFeatureState{ Loaded }.ToString(), Loaded);
 #endif
 }
@@ -115,7 +115,7 @@ void UFortAssetManager::StartInitialLoadingMissed()
     bStartedInitialLoading = true;
     const uint8_t DedicatedServer = EFortGameFeature::GetDedicatedServer();
     const uint8_t Loaded = EFortGameFeatureState::GetLoaded();
-    AssetManager->SetGameFeatureState(DedicatedServer, Loaded, true);
+    AssetManager->ChangeGameFeatureState(DedicatedServer, Loaded, true);
     UE_LOG(LogAssetManager, Log, TEXT("UFortAssetManager: StartInitialLoading ran before Core's swap; the DedicatedServer feature (%u) is %s (%u) before UEngine::Start"), DedicatedServer, *EFortGameFeatureState{ Loaded }.ToString(), Loaded);
 #endif
 }

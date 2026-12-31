@@ -45,9 +45,9 @@ public:
     // StartInitialLoading (0x11A4B30) readies only the Frontend (its server branch is compiled out), so the server
     // never browsed to its map: Core's StartInitialLoading readies DedicatedServer on the server.
     void StartInitialLoading();
-    // The build's setter of a feature's state in FeatureInfos (8.30 0x11871F0, Core's name; 21.40 names none), which
-    // broadcasts it.
-    void SetGameFeatureState(uint8_t Feature, uint8_t State, bool bBroadcast);
+    // The build's setter of a feature's state in FeatureInfos (8.30 0x11871F0, 21.40 0x149CC6320), which broadcasts it.
+    // bUpdateFeature: the features that wait for it are updated too.
+    void ChangeGameFeatureState(uint8_t Feature, uint8_t TargetState, bool bUpdateFeature);
     // The part of PreloadSubgameStartupAssets that 21.40 (0x149CEB900, from ChangeGameSubMode) has and 13.20 lacks: the item
     // to schematic and item to parent item maps filled again once the sub game's items are in.
     static void InitializeItemMaps();

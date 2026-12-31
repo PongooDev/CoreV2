@@ -621,7 +621,7 @@ namespace Natives
     inline void (*UGameEngine_Tick)(UGameEngine* This, float DeltaSeconds, bool bIdleMode) = nullptr;
     // UGameEngine::GameViewportWindow (TWeakPtr<SWindow>); GameViewportWidget is 0x20 after it. 0 when not found.
     inline ptrdiff_t UGameEngine_GameViewportWindow = 0;
-    inline void (*UFortAssetManager_SetGameFeatureState)(UFortAssetManager* This, uint8_t Feature, uint8_t State, bool bBroadcast) = nullptr;
+    inline void (*UFortAssetManager_ChangeGameFeatureState)(UFortAssetManager* This, uint8_t Feature, uint8_t TargetState, bool bUpdateFeature) = nullptr;
     inline int32_t UFortAssetManager_StartInitialLoadingIndex = -1;
     // 13.20 (Finder::ResolveFortAssetManagerItemMapsLive): 0x22D7F40 and 0x22D7AF0, and the unreflected maps each clears
     // first (item to schematic +0x570, item to the item it is converted from +0x660; 0 when not found).

@@ -22,7 +22,7 @@ struct FGunGameGunEntry
     DefineUStructProperty(FScalableFloat, Enabled)
     DefineUStructProperty(FScalableFloat, AwardAtElim)
 
-    // The build's own (14.60 0x21F7630, 15.21 0x2290A80, not in 21.40's names): Weapon, else WeaponAssetId's asset. 14.60's
+    // The build's own (14.60 0x21F7630, 15.21 0x2290A80, 21.40 0x149307990): Weapon, else WeaponAssetId's asset. 14.60's
     // Arsenal names She-Hulk's fists (tier 29) and Wolverine's claws (tier 25) so, as they're in the HighTower plugin (#1272).
     UFortWeaponItemDefinition* GetWeapon() const;
 };
@@ -79,9 +79,9 @@ public:
     void OnGamePhaseChanged(uint8_t Phase);
     DECLARE_FUNCTION(execOnGamePhaseChanged);
 
-    // A player's KillScore changed (AFortPlayerStateAthena::SetKillScore, server): their new tier's weapons. 21.40 has
-    // the handler's delegate type (TBaseUObjectMethodDelegateInstance<AFortAthenaMutator_GG, void(AFortPlayerStateAthena*,
-    // int)>), not its name; this and AwardWeapons are Core's names (21.40 names none).
+    // A player's KillScore changed (AFortPlayerStateAthena::SetKillScore, server): their new tier's weapons. 21.40's
+    // OnPlayerKillsUpdated (0x149311A80, bound by BindToAllPlayerStates) is the HUD's handler of the same event; this and
+    // AwardWeapons are Core's names for the server's.
     void OnKillScoreChanged(AFortPlayerStateAthena* PlayerState, int32_t NewKillScore);
 
     // An Epic player bot was configured again on a respawn (AFortAthenaAIBotController::SetStartupInventory clears its
@@ -94,6 +94,8 @@ public:
 private:
     // The player's tier weapons in place of the ones PlayerData says they hold.
     void AwardWeapons(AFortPlayerStateAthena* PlayerState);
+
+    bool FindWeaponsToAssignForKillCount(int32_t Count, TArray<UFortWeaponItemDefinition*>& OutWeapons) const;
 
     static inline bool bNativesRestored = false;
 };

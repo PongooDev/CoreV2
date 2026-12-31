@@ -134,15 +134,15 @@ static int32_t GetAwardElimForPlayer(const AFortAthenaMutator_GG* Mutator, AFort
     return -1;
 }
 
-// AwardEntriesAtElimMap[Elim]'s weapons.
-static void GetWeaponsAtElim(const AFortAthenaMutator_GG* Mutator, int32_t Elim, TArray<UFortWeaponItemDefinition*>& OutWeapons)
+// 21.40's (0x1492F2200) looks Count up in AwardEntriesAtElimMap, which BeginPlay makes of the same entries.
+bool AFortAthenaMutator_GG::FindWeaponsToAssignForKillCount(int32_t Count, TArray<UFortWeaponItemDefinition*>& OutWeapons) const
 {
     OutWeapons.Reset();
-    const TStructArray<FGunGameGunEntry>& Entries = Mutator->WeaponEntries;
+    const TStructArray<FGunGameGunEntry>& Entries = WeaponEntries;
     for (int32_t Index = 0; Index < Entries.Num(); ++Index)
     {
         const FGunGameGunEntry& Entry = Entries[Index];
-        if (Entry.Enabled.GetValueAtLevel(GunGameCurveLevel) <= 0.0f || static_cast<int32_t>(Entry.AwardAtElim.GetValueAtLevel(GunGameCurveLevel)) != Elim)
+        if (Entry.Enabled.GetValueAtLevel(GunGameCurveLevel) <= 0.0f || static_cast<int32_t>(Entry.AwardAtElim.GetValueAtLevel(GunGameCurveLevel)) != Count)
         {
             continue;
         }
@@ -151,6 +151,7 @@ static void GetWeaponsAtElim(const AFortAthenaMutator_GG* Mutator, int32_t Elim,
             OutWeapons.Add(Weapon);
         }
     }
+    return OutWeapons.Num() > 0;
 }
 
 // Epic's bot asks its skills, not the mode, for endless ammo (AFortAthenaAIBotController::HasInfiniteAmmo, 13.40
@@ -188,8 +189,7 @@ void AFortAthenaMutator_GG::AwardWeapons(AFortPlayerStateAthena* PlayerState)
     // elimination, would say more.
     const int32_t Elim = GetAwardElimForPlayer(this, PlayerState);
     TArray<UFortWeaponItemDefinition*> Weapons;
-    GetWeaponsAtElim(this, Elim, Weapons);
-    if (Weapons.Num() == 0)
+    if (!FindWeaponsToAssignForKillCount(Elim, Weapons))
     {
         return;
     }

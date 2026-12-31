@@ -28426,7 +28426,7 @@ bool Finder::ResolveVoiceEngineSubsystem()
 
 bool Finder::ResolveFortAssetManagerGameFeatures()
 {
-    if (Natives::UFortAssetManager_SetGameFeatureState)
+    if (Natives::UFortAssetManager_ChangeGameFeatureState)
     {
         return true;
     }
@@ -28475,7 +28475,7 @@ bool Finder::ResolveFortAssetManagerGameFeatures()
         if (IsInText(Setter))
         {
             Natives::UFortAssetManager_StartInitialLoadingIndex = Index;
-            Natives::UFortAssetManager_SetGameFeatureState = reinterpret_cast<decltype(Natives::UFortAssetManager_SetGameFeatureState)>(Setter);
+            Natives::UFortAssetManager_ChangeGameFeatureState = reinterpret_cast<decltype(Natives::UFortAssetManager_ChangeGameFeatureState)>(Setter);
             Log::Info(L"Finder: UFortAssetManager::StartInitialLoading is slot 0x{:X} (0x{:X}), its game feature state setter 0x{:X}", Index, Entry - Finder::ImageBase(), Setter - Finder::ImageBase());
             return true;
         }

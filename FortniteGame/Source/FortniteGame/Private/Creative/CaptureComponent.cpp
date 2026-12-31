@@ -277,7 +277,7 @@ void UCaptureComponent::HookNatives()
     for (const auto& [Function, Native] : Functions)
     {
         const uint8_t* const NativeCall = Finder::ImplementationCall(Function);
-        if (!NativeCall || !Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5)))
+        if (!Finder::ExecHasNoBody(Function) && (!NativeCall || !Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5))))
         {
             UE_LOG(LogFortCreative, Log, TEXT("Finder: UCaptureComponent's %s is native in this build"), Function ? *Function->GetName() : TEXT("missing function"));
             return;
@@ -312,6 +312,15 @@ void UCaptureComponent::HookNatives()
         const uintptr_t Function = reinterpret_cast<uintptr_t>(VTable[Index]);
         const uintptr_t End = VTable[Index] != SceneVTable[Index] && Function >= Finder::TextBegin() && Function < Finder::TextEnd() ? Finder::FunctionEnd(Function) : 0;
         TickIndex = End && Reads(Function, End, Member_CaptureProgress.GetOffsetChecked()) && Reads(Function, End, Member_SmoothedProgress.GetOffsetChecked()) ? Index : -1;
+        // 16.00 (CL-15685441, slot 0x6A, 0x459FD24) reads them in the function it jumps to after the Super call (0x459FC94).
+        for (const auto& [Site, Target] : End && TickIndex < 0 && Finder::HasColdPieces() ? Finder::DecodedDirectBranches(Function) : std::vector<std::pair<uintptr_t, uintptr_t>>{})
+        {
+            const uintptr_t TargetEnd = Target >= Finder::TextBegin() && Target < Finder::TextEnd() && Finder::FunctionStart(Target) == Target ? Finder::FunctionEnd(Target) : 0;
+            if (TargetEnd && Reads(Target, TargetEnd, Member_CaptureProgress.GetOffsetChecked()) && Reads(Target, TargetEnd, Member_SmoothedProgress.GetOffsetChecked()))
+            {
+                TickIndex = Index;
+            }
+        }
     }
     if (TickIndex < 0)
     {
@@ -328,7 +337,7 @@ void UCaptureComponent::HookNatives()
     if (UFunction* const Emoting = FindStaticFunction_SetCaptureSpeedBoostEmoting(); Emoting && Member_CaptureSpeedBoostEmoting.IsAvailable())
     {
         const uint8_t* const NativeCall = Finder::ImplementationCall(Emoting);
-        if (NativeCall && Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5)))
+        if (Finder::ExecHasNoBody(Emoting) || (NativeCall && Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5))))
         {
             Emoting->SetNativeFunc(&execSetCaptureSpeedBoostEmoting);
             UE_LOG(LogFortCreative, Log, TEXT("Finder: UCaptureComponent::SetCaptureSpeedBoostEmoting is stripped, restored (emoting count %s)"), static_cast<UCaptureComponent*>(Default)->GetNumOfEmotingPlayersSlot() ? L"kept" : L"not kept");

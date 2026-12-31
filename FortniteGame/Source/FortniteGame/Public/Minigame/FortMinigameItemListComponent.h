@@ -71,11 +71,16 @@ public:
     DECLARE_FUNCTION(execAddItem);
     DECLARE_FUNCTION(execRemoveItem);
     DECLARE_FUNCTION(execClearItems);
+    // 16.00's, where the empty bodies are inlined and there is no call to redirect.
+    DECLARE_FUNCTION(execAddItemsFromSpawnParams);
+    DECLARE_FUNCTION(execSetBaseInstigatorData);
 
     static void HookNatives();
     static bool IsRestored() { return bRestored; }
     // For UFortPickupInstigatorRegistryComponent::HookNatives: the list's side of the item tracking, all of it or none.
     static bool HookPickupInstigator();
+    // 16.00's: the virtual the loaded items run, for the registrations its empty calls stood for. False when it isn't found.
+    static bool HookItemsLoaded();
 
 private:
     // Core's names (21.40 names none).
@@ -88,6 +93,11 @@ private:
     static bool SetBaseInstigatorDataCall(UFortMinigameItemListComponent* This, const FPickupInstigatorData& InstigatorData);
     static bool GetInstigatorDataHK(IFortPickupInstigator* Interface, FPickupInstigatorData& InstigatorData, int32_t ItemIndex);
     static void SetTrackedIndexHK(IFortPickupInstigator* Interface, int32_t TrackedIndex, int32_t ItemIndex);
+
+    static void ItemsLoadedHK(UFortMinigameItemListComponent* This);
+    static inline void (*ItemsLoadedOG)(UFortMinigameItemListComponent* This) = nullptr;
+    // The unreflected byte that sends the loaded items back to load again.
+    static inline int32_t ReloadOffset = -1;
 
     static inline bool bRestored = false;
     static inline ptrdiff_t PickupInstigatorInterfaceOffset = 0;

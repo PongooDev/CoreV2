@@ -985,6 +985,15 @@ void AFortPlayerControllerAthena::HookCreativeIslandTools()
                 break;
             }
         }
+        // 16.00 (CL 15685441, 0x4321888) has the rift's empty function inlined: the function ends with the id made and
+        // destroyed, and has let go of the code. So the whole of it is Core's, which makes the same checks.
+        if (Finder::HasColdPieces() && MnemonicState == L"its stripped rift call not found" && Finder::FunctionStart(MnemonicImplementation) == MnemonicImplementation
+            && Finder::FunctionEnd(MnemonicImplementation) - MnemonicImplementation < 0xA0)
+        {
+            SwapInSubclasses(MnemonicIndex, VTable[MnemonicIndex], reinterpret_cast<void*>(&ServerLoadPlotForPortalFromMnemonic_ImplementationHK),
+                L"AFortPlayerControllerAthena::ServerLoadPlotForPortalFromMnemonic_Implementation");
+            MnemonicState = L"its rift call inlined: Core's";
+        }
     }
 
     // PublishMyCurrentCreativePlot: 7.10's body (0x3918A0) only destroys the options it takes by value, a few dozen bytes;

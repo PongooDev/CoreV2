@@ -783,8 +783,8 @@ static AActor* SpawnActorFromTemplate(UWorld* World, const FActorTemplateRecord&
     {
         if (Natives::bApplySavedSupportStatusTakesCapture)
         {
-            // 12.30: the lambda's body reads its captured actor at +8 (Finder::ResolveCreativeMoveToolLive).
-            void* Capture[2] = { nullptr, SpawnedBuilding };
+            // 12.30: the lambda's body reads its captured actor at +8, 16.00's Execute at +0x18 (Finder::ResolveCreativeMoveToolLive).
+            void* Capture[4] = { nullptr, SpawnedBuilding, nullptr, SpawnedBuilding };
             reinterpret_cast<void (*)(void*)>(Natives::ABuildingSMActor_ApplySavedSupportStatus)(Capture);
         }
         else
@@ -1547,8 +1547,8 @@ static bool FindMusicBlockNote(FActorTemplateRecord& Template, const FString& Pr
 // The record of a prop no level has (13.30's Primitive Shapes gallery: 178 classes, its level isn't in the paks). The class
 // is one the prop's playsets count in ActorClassCount. A prop without digits has nothing else in its record (110 of
 // 12.61's list components, all without data too); a variant's data is in the table, or a note's, and is only used where it
-// gives the prop's own digits. Null where neither fits.
-static TSharedPtr<const FActorTemplateRecord> MakePlaysetPropTemplate(UFortPlaysetPropItemDefinition* Prop)
+// gives the prop's own digits. Null where neither fits. With bPlain it is the class as it comes, whatever the digits say.
+static TSharedPtr<const FActorTemplateRecord> MakePlaysetPropTemplate(UFortPlaysetPropItemDefinition* Prop, bool bPlain)
 {
     const FString PropName = Prop->GetName();
     if (!UFortPlaysetItemDefinition::HasActorClassCount())
@@ -1557,7 +1557,7 @@ static TSharedPtr<const FActorTemplateRecord> MakePlaysetPropTemplate(UFortPlays
     }
     TSharedPtr<FActorTemplateRecord> Template = MakeShared<FActorTemplateRecord>();
     bool bMayBeNote = false;
-    if (!IsPlaysetPropVariant(PropName))
+    if (bPlain || !IsPlaysetPropVariant(PropName))
     {
         AddDataBytes(Template->ActorData, NoMoreProperties, sizeof(NoMoreProperties));
     }
@@ -1595,7 +1595,11 @@ static TSharedPtr<const FActorTemplateRecord> MakePlaysetPropTemplate(UFortPlays
             {
                 const FName Previous = Template->ActorClassPath;
                 Template->ActorClassPath = Path;
-                if (bMayBeNote ? FindMusicBlockNote(*Template, PropName) : IsPlaysetPropTemplate(*Template, PropName))
+                if (bPlain)
+                {
+                    bIsCopy = bCopy;
+                }
+                else if (bMayBeNote ? FindMusicBlockNote(*Template, PropName) : IsPlaysetPropTemplate(*Template, PropName))
                 {
                     // The digits fit one class only.
                     bIsCopy = bCopy && !IsPlaysetPropVariant(PropName);
@@ -1747,10 +1751,12 @@ static TSharedPtr<FCreativeUserContent> ReadPlaysetContent(AFortCreativeMoveTool
         static int32_t NumMade = 0;
         static int32_t NumFirst = 0;
         static int32_t NumRefused = 0;
-        const TSharedPtr<const FActorTemplateRecord> Made = PropTemplate ? nullptr : MakePlaysetPropTemplate(static_cast<UFortPlaysetPropItemDefinition*>(Item));
-        const TSharedPtr<const FActorTemplateRecord> Template = Made ? Made
+        const TSharedPtr<const FActorTemplateRecord> Made = PropTemplate ? nullptr : MakePlaysetPropTemplate(static_cast<UFortPlaysetPropItemDefinition*>(Item), false);
+        // 16.00's paks (CL-15685441) have no gallery's level to take another actor of the class from.
+        const TSharedPtr<const FActorTemplateRecord> Plain = PropTemplate || Made || FirstOfClass ? nullptr : MakePlaysetPropTemplate(static_cast<UFortPlaysetPropItemDefinition*>(Item), true);
+        const TSharedPtr<const FActorTemplateRecord> Template = Made ? Made : Plain ? Plain
             : TSharedPtr<const FActorTemplateRecord>(TSharedPtr<const FActorTemplateRecord>(), PropTemplate ? PropTemplate : FirstOfClass);
-        ++(PropTemplate ? NumFound : Made ? NumMade : FirstOfClass ? NumFirst : NumRefused);
+        ++(PropTemplate ? NumFound : Made ? NumMade : FirstOfClass || Plain ? NumFirst : NumRefused);
         if (Template.Get())
         {
             // A prop's own record has it at the origin, unturned (all of 12.61's).
@@ -1758,7 +1764,7 @@ static TSharedPtr<FCreativeUserContent> ReadPlaysetContent(AFortCreativeMoveTool
             Content->Bounds += FBox(FVector(-256.0f, -256.0f, 0.0f), FVector(256.0f, 256.0f, 384.0f));
         }
         UE_LOG(LogFortCreativeMoveTool, Log, TEXT("Creative phone: the prop %s is %s (so far %d right, %d made, %d first of their class, %d refused)"), *PropName,
-            PropTemplate ? TEXT("the one in its playset's level") : Made ? TEXT("made from its class and name, no level has it") : FirstOfClass ? TEXT("the first of its class, none fits its name") : TEXT("in no level and not known"),
+            PropTemplate ? TEXT("the one in its playset's level") : Made ? TEXT("made from its class and name, no level has it") : FirstOfClass ? TEXT("the first of its class, none fits its name") : Plain ? TEXT("its class without the variant's own data, which nothing here has") : TEXT("in no level and not known"),
             NumFound, NumMade, NumFirst, NumRefused);
     }
     // A playset's level is made on the building grid, from its origin.

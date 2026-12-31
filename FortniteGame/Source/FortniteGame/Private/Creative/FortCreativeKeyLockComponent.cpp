@@ -6,10 +6,13 @@
 #include "Hooks.h"
 #include "Log.h"
 #include "Logging/LogMacros.h"
+#include "Natives.h"
 #include "Packed.h"
 #include "Player/FortPlayerController.h"
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
+#include "UObject/Stack.h"
+#include "UObject/UnrealType.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortKeyLockComponent, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogFortKeyLockComponent)
@@ -84,6 +87,63 @@ bool UFortCreativeKeyLockComponent::UnlockCall(UFortCreativeKeyLockComponent* Th
     return This->Unlock(Pawn);
 }
 
+DEFINE_FUNCTION(UFortCreativeKeyLockComponent::execUnlock)
+{
+    P_GET_OBJECT(APawn, Z_Param_Pawn);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    *static_cast<bool*>(RESULT_PARAM) = static_cast<UFortCreativeKeyLockComponent*>(Context)->Unlock(Z_Param_Pawn);
+    P_NATIVE_END;
+}
+
+void UFortCreativeKeyLockComponent::HookInlinedNatives()
+{
+#if WITH_SERVER_CODE
+    // 16.00 (CL 15685441). BlueprintHasKeysToInteract's exec (0x4D22884): lea r9, [bOutUnlimited]; mov rcx, rsi; lea r8,
+    // [OutKeyItems]; call the count (0x45B2E70); the array's free comes after. SetShouldConsumeKey's (0x4D26918) ends in
+    // mov [rsi+150h], al.
+    UFunction* const UnlockFunction = FindStaticFunction_Unlock();
+    UFunction* const HasKeys = FindStaticFunction_BlueprintHasKeysToInteract();
+    UFunction* const SetConsume = FindStaticFunction_SetShouldConsumeKey();
+    uintptr_t HeldKeys = 0;
+    for (const auto& [Site, Target] : HasKeys ? Finder::DecodedDirectCalls(reinterpret_cast<uintptr_t>(HasKeys->GetNativeFunc())) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+    {
+        for (uintptr_t At = Site - 0x10; At + 3 <= Site; ++At)
+        {
+            const uint8_t* const Code = reinterpret_cast<const uint8_t*>(At);
+            HeldKeys = Code[0] == 0x4C && Code[1] == 0x8D && (Code[2] == 0x4D || Code[2] == 0x4C) ? Target : HeldKeys;
+        }
+    }
+    const uintptr_t ConsumeExec = SetConsume ? reinterpret_cast<uintptr_t>(SetConsume->GetNativeFunc()) : 0;
+    const uintptr_t ConsumeEnd = ConsumeExec ? Finder::FunctionEnd(ConsumeExec) : 0;
+    ptrdiff_t ConsumeOffset = -1;
+    for (uintptr_t At = ConsumeExec; At && At + 6 <= ConsumeEnd; ++At)
+    {
+        const uint8_t* const Code = reinterpret_cast<const uint8_t*>(At);
+        const int32_t Offset = Code[0] == 0x88 && (Code[1] & 0xF8) == 0x80 && (Code[1] & 7) != 4 ? *reinterpret_cast<const int32_t*>(Code + 2) : 0;
+        ConsumeOffset = Offset > 0 && Offset < StaticClass()->GetPropertiesSize() ? Offset : ConsumeOffset;
+    }
+    // A whole Unlock has to count the keys; the stripped one (0x4D27008) is the role check and CurrentState == UNLOCKED.
+    bool bUnlockCountsKeys = false;
+    for (const auto& [Site, Target] : UnlockFunction ? Finder::DecodedDirectCalls(reinterpret_cast<uintptr_t>(UnlockFunction->GetNativeFunc())) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+    {
+        bUnlockCountsKeys = bUnlockCountsKeys || Target == HeldKeys;
+    }
+    if (!UnlockFunction || !HeldKeys || ConsumeOffset < 0 || bUnlockCountsKeys || (!Natives::FFrame_Step && !Finder::ResolveScriptFrame()) || !Member_CurrentState.IsAvailable()
+        || !Member_RequiredKeysToUnlockAmount.IsAvailable() || !Member_RemainingKeysToUnlockAmount.IsAvailable() || !Member_bRequireAllKeysAtOnce.IsAvailable())
+    {
+        UE_LOG(LogFortKeyLockComponent, Error, TEXT("Finder: UFortCreativeKeyLockComponent isn't as expected (key count 0x%llX, bShouldConsumeKeys +0x%llX, Unlock counts the keys %s), the Conditional Button isn't restored"),
+            HeldKeys ? HeldKeys - Finder::ImageBase() : 0, ConsumeOffset, bUnlockCountsKeys ? TEXT("true") : TEXT("false"));
+        return;
+    }
+    GetKeyAmountOnPossessionOfThePlayerOG = reinterpret_cast<decltype(GetKeyAmountOnPossessionOfThePlayerOG)>(HeldKeys);
+    ShouldConsumeKeysOffset = ConsumeOffset;
+    UnlockFunction->SetNativeFunc(&execUnlock);
+    UE_LOG(LogFortKeyLockComponent, Log, TEXT("Finder: UFortCreativeKeyLockComponent::Unlock is stripped and inlined, its native restored (key count 0x%llX, bShouldConsumeKeys +0x%llX)"),
+        HeldKeys - Finder::ImageBase(), ShouldConsumeKeysOffset);
+#endif
+}
+
 void UFortCreativeKeyLockComponent::HookNatives()
 {
 #if WITH_SERVER_CODE
@@ -92,6 +152,11 @@ void UFortCreativeKeyLockComponent::HookNatives()
     // state): a different device, left as the build's. 10.30 on have 11.00's key list.
     if (!StaticClass() || !FindStaticFunction_BlueprintHasKeysToInteract())
     {
+        return;
+    }
+    if (Finder::HasColdPieces())
+    {
+        HookInlinedNatives();
         return;
     }
     // The native an exec calls last, and that call.

@@ -59,6 +59,38 @@ bool UPlayspaceLibrary::QueueUserToSpawn(const FPlayspaceUser& User)
     return false;
 }
 
+#if WITH_SERVER_CODE
+static bool (*GetPlayspaceUserOriginal)(void* Component, FPlayspaceUser& OutUser) = nullptr;
+
+static bool GetPlayspaceUserCall(void* Component, FPlayspaceUser& OutUser)
+{
+    const bool bFound = GetPlayspaceUserOriginal(Component, OutUser);
+    if (bFound)
+    {
+        UPlayspaceLibrary::QueueUserToSpawn(OutUser);
+    }
+    return bFound;
+}
+
+// 16.00 (CL-15685441) has what is left of QueueUserToSpawn inlined into the dead pawn's handler, behind "if the component
+// finds the player's user" (0x43334A3; the walk over the playspaces 0x43334B2, which leaves nothing behind). The user is
+// queued from that call.
+static void HookInlinedQueueUserToSpawn()
+{
+    static constexpr int32_t Walk[] = { 0x84, 0xC0, 0x74, -1, 0x48, 0x8B, 0x5D, -1, 0xEB, -1, 0xE8, -1, -1, -1, -1, 0x4C, 0x8B, 0x03, 0x48, 0x8B, 0xD0, 0x48, 0x8B, 0xCB, 0x41, 0xFF, 0x90, -1, -1, 0x00, 0x00,
+        0x48, 0x85, 0xC0, 0x75, -1, 0x48, 0x8B, 0x9B, -1, -1, 0x00, 0x00, 0x48, 0x85, 0xDB, 0x74, -1, 0xE8, -1, -1, -1, -1, 0x48, 0x8B, 0x4B, 0x10, 0x48, 0x8B, 0xD0, 0xE8 };
+    const uintptr_t Found = Finder::HasColdPieces() ? Finder::FindBytes(Finder::TextBegin(), Finder::TextEnd(), Walk, std::size(Walk)) : 0;
+    uint8_t* const Call = reinterpret_cast<uint8_t*>(Found - 5);
+    if (!Found || *Call != 0xE8 || Finder::FindBytes(Found + 1, Finder::TextEnd(), Walk, std::size(Walk)))
+    {
+        UE_LOG(LogPlayspaceLibrary, Log, TEXT("Finder: UPlayspaceLibrary::QueueUserToSpawn not found as a stripped function (14.10 has none)"));
+        return;
+    }
+    GetPlayspaceUserOriginal = reinterpret_cast<decltype(GetPlayspaceUserOriginal)>(Finder::RelativeTarget(Found - 5, 1, 5));
+    Hooks::RedirectCall(L"the dead pawn's handler -> UPlayspaceLibrary::QueueUserToSpawn", Call, reinterpret_cast<void*>(&GetPlayspaceUserCall));
+}
+#endif
+
 void UPlayspaceLibrary::HookNatives()
 {
 #if WITH_SERVER_CODE
@@ -72,7 +104,7 @@ void UPlayspaceLibrary::HookNatives()
     const uintptr_t Queue = Finder::FindBytes(Finder::TextBegin(), Finder::TextEnd(), Pattern, std::size(Pattern));
     if (!Queue || Finder::FindBytes(Queue + 1, Finder::TextEnd(), Pattern, std::size(Pattern)))
     {
-        UE_LOG(LogPlayspaceLibrary, Log, TEXT("Finder: UPlayspaceLibrary::QueueUserToSpawn not found as a stripped function (14.10 has none)"));
+        HookInlinedQueueUserToSpawn();
         return;
     }
     if (Hooks::Detour(L"UPlayspaceLibrary::QueueUserToSpawn", reinterpret_cast<void*>(Queue), reinterpret_cast<void*>(&QueueUserToSpawn), nullptr))

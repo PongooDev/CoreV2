@@ -10,6 +10,8 @@
 #include "Natives.h"
 #include "ReflectionParams.h"
 #include "UObject/Class.h"
+#include "UObject/UnrealType.h"
+#include "UObject/StructOnScope.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortBuilding, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogFortBuilding)
@@ -140,6 +142,20 @@ void ABuildingProp_CaptureItemSpawner::SendCaptureItemFeedbackEventCall(ABuildin
     This->SendCaptureItemFeedbackEvent(EventParams, ItemDefinition, Quantity);
 }
 
+// 16.00's, where the empty body is inlined and there is no call to redirect.
+DEFINE_FUNCTION(ABuildingProp_CaptureItemSpawner::execSendCaptureItemFeedbackEvent)
+{
+    FStructOnScope Z_Param_EventParams(FGameplayFeedbackEventParams::StaticStruct());
+    P_STACK.StepCompiledIn<UStructProperty>(Z_Param_EventParams.GetStructMemory());
+    P_GET_OBJECT(UFortItemDefinition, Z_Param_ItemDefinition);
+    P_GET_PROPERTY(UIntProperty, Z_Param_Quantity);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<ABuildingProp_CaptureItemSpawner*>(Context)->SendCaptureItemFeedbackEvent(*reinterpret_cast<const FGameplayFeedbackEventParams*>(Z_Param_EventParams.GetStructMemory()),
+        Z_Param_ItemDefinition, Z_Param_Quantity);
+    P_NATIVE_END;
+}
+
 void ABuildingProp_CaptureItemSpawner::HookNatives()
 {
 #if WITH_SERVER_CODE
@@ -163,6 +179,15 @@ void ABuildingProp_CaptureItemSpawner::HookNatives()
     {
         const auto Calls = Finder::DecodedDirectCalls(reinterpret_cast<uintptr_t>(Function->GetNativeFunc()));
         const uintptr_t Body = Calls.empty() ? 0 : Calls.back().second;
+        // 16.00 (CL-15685441 0x4C37690) has it inlined: P_FINISH, mov eax, [rcx+ItemRefCount]; mov [r8], eax; ret.
+        const uintptr_t Exec = reinterpret_cast<uintptr_t>(Function->GetNativeFunc());
+        for (uintptr_t Site = Exec; Finder::HasColdPieces() && Site < Exec + 0x18; ++Site)
+        {
+            if (Finder::BodyIs(Site, { 0x8B, 0x81 }) && *reinterpret_cast<const int32_t*>(Site + 2) == Member_ItemRefCount.GetOffsetChecked() && Finder::BodyIs(Site + 6, { 0x41, 0x89, 0x00, 0xC3 }))
+            {
+                return true;
+            }
+        }
         return Finder::BodyIs(Body, { 0x8B, 0x81 }) && *reinterpret_cast<const int32_t*>(Body + 2) == Member_ItemRefCount.GetOffsetChecked() && *reinterpret_cast<const uint8_t*>(Body + 6) == 0xC3;
     };
     UObject* const Default = StaticClass()->GetDefaultObject(false);
@@ -197,6 +222,13 @@ void ABuildingProp_CaptureItemSpawner::HookNatives()
         PickupEventHandlerInterfaceOffset, SpawnedIndex, DestroyedIndex, RemovedIndex);
 
     uint8_t* const SendFeedbackCall = Finder::StrippedBodyCall(SendFeedback, &Finder::IsStubFunction);
+    if (!SendFeedbackCall && Finder::HasColdPieces())
+    {
+        // Its exec (0x4C38EAC) only frees the parameters, a shared pointer in them inline.
+        SendFeedback->SetNativeFunc(&execSendCaptureItemFeedbackEvent);
+        UE_LOG(LogFortBuilding, Log, TEXT("Hook ABuildingProp_CaptureItemSpawner::SendCaptureItemFeedbackEvent: native"));
+        return;
+    }
     if (!SendFeedbackCall)
     {
         UE_LOG(LogFortBuilding, Error, TEXT("Finder: ABuildingProp_CaptureItemSpawner::SendCaptureItemFeedbackEvent's stripped call not found, a captured item isn't announced"));

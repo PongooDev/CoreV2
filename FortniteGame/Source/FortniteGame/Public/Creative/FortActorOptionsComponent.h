@@ -6,6 +6,7 @@
 #include "Containers/UnrealString.h"
 #include "Reflection.h"
 #include "UObject/ScriptDelegates.h"
+#include "UObject/Stack.h"
 
 class AFortPawn;
 class UPlaylistUserOptionBase;
@@ -20,6 +21,7 @@ class UFortActorOptionsComponent : public UActorComponent
     DefineUnrealClass(UFortActorOptionsComponent, FortniteGame)
     DefineUFunction(SetPropertyOverrides)
     DefineUFunction(SetPropertyOverrideValues)
+    DefineUFunction(RemovePropertyOverrides)
     DefineUFunction(CanEditOptionsComponent)
 
 public:
@@ -40,6 +42,8 @@ public:
     // Puts the values into PlayerOptionData, resaves the owner into its island's record, and broadcasts
     // OnAnyPropertyChanged.
     bool SetPropertyOverrideValues(const TMap<FString, FString>& NewOptions);
+    // The options back to their defaults and out of PlayerOptionData, by scoped key; then saved as SetPropertyOverrideValues does.
+    void RemovePropertyOverrides(const TArray<FString>& Options);
 
     // The build's own (14.20 0x251A2F0): whether the pawn's player may open this menu.
     bool CanEditOptionsComponent(AFortPawn* InteractingPawn);
@@ -64,6 +68,12 @@ private:
     static void PostFinishSpawning_ImplementationHK(void* LevelSaveSpawnable);
     static inline int32_t LevelSaveSpawnableOffset = -1;
 
+    // Core's name: what SetPropertyOverrideValues and RemovePropertyOverrides end with. The owner into its island's record, to the
+    // clients, and OnAnyPropertyChanged.
+    void SaveChangedOptions(AActor* Owner);
+
+    // 16.00 on (Finder::HasColdPieces): SetPropertyOverrideValues' exec has no call left to redirect.
+    DECLARE_FUNCTION(execSetPropertyOverrideValues);
     static bool SetPropertyOverridesCall(UFortActorOptionsComponent* This, const TMap<FString, FString>& NewOptions);
     static bool SetPropertyOverrideValuesCall(UFortActorOptionsComponent* This, const TMap<FString, FString>& NewOptions);
 };

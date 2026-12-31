@@ -228,6 +228,17 @@ bool UFortPropertyOverrideReplComponent::HookVTables()
         {
             continue;
         }
+        // 16.00 (CL-15685441) drops the unused GetOwnerRole: each is only the jump to UActorComponent's (0x1D789A8, 0x2404D10).
+        const auto OnlyJumpsTo = [](const void* Function, const void* Target)
+        {
+            return *static_cast<const uint8_t*>(Function) == 0xE9 && Finder::RelativeTarget(reinterpret_cast<uintptr_t>(Function), 1, 5) == reinterpret_cast<uintptr_t>(Target);
+        };
+        if (Finder::HasColdPieces() && OnlyJumpsTo(VTable[Index], ComponentVTable[Index]) && OnlyJumpsTo(VTable[Index + 1], ComponentVTable[Index + 1]))
+        {
+            BeginPlayIndex = Index;
+            bStripped = true;
+            break;
+        }
         const auto BeginBranches = Finder::DecodedDirectBranches(reinterpret_cast<uintptr_t>(VTable[Index]));
         const auto EndBranches = Finder::DecodedDirectBranches(reinterpret_cast<uintptr_t>(VTable[Index + 1]));
         if (!BeginBranches.empty() && BeginBranches.front().second == reinterpret_cast<uintptr_t>(ComponentVTable[Index])

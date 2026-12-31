@@ -110,7 +110,7 @@ void UFortGameFrameworkComponent_EventMode::HookVTables()
             bOnlySuper &= Target == Super;
         }
     }
-    bool bEmptyHandler = false;
+    bool bEmptyHandler = Finder::ExecHasNoBody(Handler);
     for (const auto& [Site, Target] : Finder::DecodedDirectBranches(reinterpret_cast<uintptr_t>(Handler->GetNativeFunc())))
     {
         bEmptyHandler |= Finder::IsStubFunction(Target);

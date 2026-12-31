@@ -29,6 +29,63 @@ UObject* UFortMutatorListComponent::GetMutatorByClass(UClass* MutatorClass) cons
     return Params.Take<UObject*>(L"ReturnValue");
 }
 
+bool UFortMutatorListComponent::RemovePropertyOverride(const FString& Property)
+{
+#if WITH_SERVER_CODE
+    FString PropertyScope;
+    FString PropertyName;
+    if (!Property.Split(L":", &PropertyScope, &PropertyName))
+    {
+        PropertyScope = FString();
+        PropertyName = Property;
+    }
+    return GetMember_PropertyOverrideArray().RemovePropertyOverride(PropertyName, PropertyScope);
+#else
+    return false;
+#endif
+}
+
+// The rest of SetPropertyOverrides is AddOrUpdatePropertyOverrides, whose exec 16.00 gives both UFunctions (0x4DFCB38).
+DEFINE_FUNCTION(UFortMutatorListComponent::execSetPropertyOverrides)
+{
+#if WITH_SERVER_CODE
+    static_cast<UFortMutatorListComponent*>(Context)->GetMember_PropertyOverrideArray().RevertToDefaults();
+#endif
+    execSetPropertyOverridesOG(Context, TheStack, RESULT_PARAM);
+}
+
+bool UFortMutatorListComponent::HookSetPropertyOverridesNative()
+{
+    UFunction* const Function = FindStaticFunction_SetPropertyOverrides();
+    if (!Function || !Function->GetNativeFunc() || execSetPropertyOverridesOG)
+    {
+        return false;
+    }
+    execSetPropertyOverridesOG = Function->GetNativeFunc();
+    Function->SetNativeFunc(&execSetPropertyOverrides);
+    return true;
+}
+
+DEFINE_FUNCTION(UFortMutatorListComponent::execRemovePropertyOverride)
+{
+    P_GET_PROPERTY(UStrProperty, Z_Param_Property);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    *static_cast<bool*>(RESULT_PARAM) = static_cast<UFortMutatorListComponent*>(Context)->RemovePropertyOverride(Z_Param_Property);
+    P_NATIVE_END;
+}
+
+bool UFortMutatorListComponent::HookRemovePropertyOverrideNative()
+{
+    UFunction* const Function = FindStaticFunction_RemovePropertyOverride();
+    if (!Function)
+    {
+        return false;
+    }
+    Function->SetNativeFunc(&execRemovePropertyOverride);
+    return true;
+}
+
 void UFortMutatorListComponent::SetPropertyOverrides(const TMap<FString, FString>& Properties)
 {
     // TMap can't be copied: the parameter's own map, made by the initialized buffer, takes the pairs.

@@ -2,6 +2,7 @@
 
 #include "Components/ActorComponent.h"
 #include "Containers/Array.h"
+#include "UObject/Stack.h"
 #include "Misc/Guid.h"
 
 class APawn;
@@ -42,6 +43,9 @@ private:
     bool ShouldConsumeKeys() const { return *(reinterpret_cast<const bool*>(this) + ShouldConsumeKeysOffset); }
 
     static bool UnlockCall(UFortCreativeKeyLockComponent* This, APawn* Pawn);
+    // 16.00 on (Finder::HasColdPieces), where the three bodies are inlined into their execs.
+    static void HookInlinedNatives();
+    DECLARE_FUNCTION(execUnlock);
 
     static inline int32_t (*GetKeyAmountOnPossessionOfThePlayerOG)(UFortCreativeKeyLockComponent* This, APawn* Pawn, TArray<FGuid>* OutKeyItems, bool* bOutUnlimited) = nullptr;
     static inline ptrdiff_t ShouldConsumeKeysOffset = -1;

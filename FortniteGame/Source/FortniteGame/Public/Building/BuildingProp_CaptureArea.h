@@ -89,6 +89,11 @@ public:
     DECLARE_FUNCTION(execUnbindToControllerInventoryChangedEvent);
     DECLARE_FUNCTION(execUnbindAllControllersToInventoryChangedEvent);
 
+    // 16.00's, where the empty bodies are inlined and there is no call to redirect.
+    DECLARE_FUNCTION(execCaptureItemsFromPickup);
+    DECLARE_FUNCTION(execCaptureItemsFromPlayer);
+    DECLARE_FUNCTION(execRemoveItemsFromPlayer);
+
     static void HookCallSites();
 
     static bool HasCaptureAreaTeamsInfo() { return Member_CaptureAreaTeamsInfo.IsAvailable(); }

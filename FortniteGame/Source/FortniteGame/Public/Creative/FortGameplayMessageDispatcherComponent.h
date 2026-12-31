@@ -74,6 +74,8 @@ public:
 
 private:
     static void CancelAllTriggersInFlightCall(UFortGameplayMessageDispatcherComponent* This);
+    static void HookInlinedCancelCalls();
+    static void CancelAllTriggersInFlightOfCast(UFortGameplayMessageDispatcherComponent* Found);
     static void HookCancelCalls();
     // Delivers the active message, then the queued ones, to at most CreativeMessageDispatcher.NumReceiversToProcessEachFrame
     // receivers; the rest go on the next tick.

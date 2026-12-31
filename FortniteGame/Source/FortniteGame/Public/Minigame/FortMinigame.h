@@ -432,6 +432,9 @@ public:
     DefineUFunction(SetStatForGroup)
     void SetLapTimeStat(AFortPlayerController* PlayerController, float LapTimeSeconds);
     DECLARE_FUNCTION(execSetLapTimeStat);
+    // 16.00's, where the empty body is inlined and there is no call to redirect.
+    DECLARE_FUNCTION(execSetClassSlotForPlayer);
+    DECLARE_FUNCTION(execNotifyStatEvent);
 
     // 11.20 (CL-10297577): the "Time Alive" stat (Scoreboard Win Condition / scoreboard column), MinigameStat_TimeAlive: a
     // MinigameStat_Time in milliseconds whose Compare ranks 0 (no time: never eliminated) above any time, then the longer.

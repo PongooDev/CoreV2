@@ -51,6 +51,7 @@ public:
     DECLARE_FUNCTION(execAddItemRef);
     DECLARE_FUNCTION(execRemoveItemRef);
     DECLARE_FUNCTION(execResetItemRefCount);
+    DECLARE_FUNCTION(execSendCaptureItemFeedbackEvent);
 
     static void HookNatives();
 

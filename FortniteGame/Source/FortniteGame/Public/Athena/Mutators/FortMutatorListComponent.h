@@ -7,6 +7,7 @@
 #include "Creative/PropertyOverrideData.h"
 #include "Reflection.h"
 #include "UObject/ScriptDelegates.h"
+#include "UObject/Stack.h"
 
 class UClass;
 class UPlaylistUserOptions;
@@ -48,4 +49,18 @@ public:
     // strip its RevertToDefaults and SetPropertyOverrides calls, which Core restores (FPropertyOverrideData::HookCallSites).
     DefineUFunction(SetPropertyOverrides)
     void SetPropertyOverrides(const TMap<FString, FString>& Properties);
+    // 11.20+: one setting taken out, by scoped key.
+    DefineUFunction(RemovePropertyOverride)
+    bool RemovePropertyOverride(const FString& Property);
+
+    // 16.00 on: the UFunction's revert to the defaults, which its exec has inlined into nothing (see
+    // FPropertyOverrideData::HookInlinedCallSites).
+    static bool HookSetPropertyOverridesNative();
+    DECLARE_FUNCTION(execSetPropertyOverrides);
+    // 16.00 on: the exec no longer passes the component to the native it calls (0x4DFDC47 leaves rcx unset).
+    static bool HookRemovePropertyOverrideNative();
+    DECLARE_FUNCTION(execRemovePropertyOverride);
+
+private:
+    static inline FNativeFuncPtr execSetPropertyOverridesOG = nullptr;
 };

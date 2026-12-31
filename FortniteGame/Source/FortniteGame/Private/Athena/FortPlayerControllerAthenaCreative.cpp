@@ -217,6 +217,7 @@ static uintptr_t StepCalling(uintptr_t Function)
 // From 7.00: what an island's load runs on and with (Natives::AFortVolume_GetTaskQueue and the rest), off the game's
 // own reset of an island (AFortVolumeManager::ResetVolumeAndLevelRecord, 0xDA0E70; 7.10 0xDC4320, the function that
 // logs "... Task Queue was not valid and empty") and the steps' own log lines.
+static uintptr_t ResolveInlinedTaskQueue(const std::vector<std::pair<uintptr_t, uintptr_t>>& ResetCalls, const TMap<uintptr_t, int32_t>& Counts, const TArray<uintptr_t>& NextTask);
 static void ResolveIslandLoad()
 {
     const uintptr_t Reset = FunctionReferencing(L"AFortVolumeManager::ResetVolumeAndLevelRecord Task Queue was not valid and empty");
@@ -330,6 +331,10 @@ static void ResolveIslandLoad()
             }
         }
     }
+    if (Finder::HasColdPieces() && !Natives::UAsyncTaskQueue_Start)
+    {
+        ExecuteNextTask = ResolveInlinedTaskQueue(ResetCalls, Counts, NextTask);
+    }
     // The steps of the island's own: the plot's playset loaded, and the stream component's level in and out.
     Natives::UFortLevelSaveComponent_LoadPlaysetAsync = reinterpret_cast<decltype(Natives::UFortLevelSaveComponent_LoadPlaysetAsync)>(
         FunctionReferencing(L"Start playset async load for user %s, cloudsave=%s."));
@@ -391,6 +396,12 @@ static void ResolveIslandLoad()
         for (const auto& [Site, Taken] : Finder::DecodedAddressesTaken(RestrictedLoad))
         {
             ApplyAsync = Applies.Contains(Taken) ? Taken : ApplyAsync;
+            // 16.00: ApplySaveToWorldAsync (0x4784518) calls ApplySaveToWorld (0x478446C), which has the log.
+            if (Finder::HasColdPieces() && Finder::FunctionStart(Taken) == Taken && Finder::FunctionEnd(Taken) - Taken < 0x80)
+            {
+                const std::vector<std::pair<uintptr_t, uintptr_t>> Inner = Finder::DecodedDirectCalls(Taken);
+                ApplyAsync = std::any_of(Inner.begin(), Inner.end(), [&Applies](const auto& Call) { return Applies.Contains(Call.second); }) ? Taken : ApplyAsync;
+            }
             bBindsPlotLoadComplete = bBindsPlotLoadComplete || (PlotLoadComplete && Taken == PlotLoadComplete);
         }
         uintptr_t StartWithCompletion = 0;
@@ -427,7 +438,7 @@ static void ResolveIslandLoad()
         Address(reinterpret_cast<const void*>(Natives::ULevelSaveBaseComponent_ApplySaveToWorldAsync)), Address(reinterpret_cast<const void*>(Natives::UFortLevelSaveComponent_OnPlotLoadComplete)),
         Address(reinterpret_cast<const void*>(Natives::UAsyncTaskQueue_StartWithCompletion)),
         Natives::UAsyncTaskQueue_StartWithCompletion ? L"" : L" (none: the record is applied as it is read)");
-    if (!Natives::AFortVolume_GetTaskQueue || !Natives::UAsyncTaskQueue_Add || !Natives::UAsyncTaskQueue_Start || !Natives::AFortVolume_ClearVolumeOnServer
+    if (!Natives::AFortVolume_GetTaskQueue || !UAsyncTaskQueue::IsAvailable() || !Natives::AFortVolume_ClearVolumeOnServer
         || !Natives::UFortLevelSaveComponent_LoadPlaysetAsync || !Natives::UPlaysetLevelStreamComponent_LoadPlaysetAsyncNoCallback
         || (!Natives::UPlaysetLevelStreamComponent_UnloadPlaysetAsyncNoCallback && !Natives::UPlaysetLevelStreamComponent_UnloadPlayset)
         || !Natives::UFortLevelSaveComponent_ResetLevelRecord || !Natives::ULevelSaveRecord_NotifyFinishedRead)
@@ -459,6 +470,78 @@ static void ResolveIslandLoad()
     Natives::AFortVolumeManager_LevelRecordQueueTail = bQueueAgrees ? QueueTail : -1;
     UE_LOG(LogFortCreative, Log, TEXT("Finder: AFortVolumeManager's record spawn queue: %s"), Natives::AFortVolumeManager_LevelRecordQueueTail >= 0
         ? *FString::Printf(L"Tail +0x%X", Natives::AFortVolumeManager_LevelRecordQueueTail) : L"not found (the island load logs no queue state)");
+}
+
+// 16.00 (CL 15685441): the queue's start and IsEmpty are inlined and Add (0x41D2E84) hands the node to TQueue::Enqueue
+// (0x41D7770), so the queue is read off the reset and BeginRestrictedPlotLoad. Returns ExecuteNextTask, or 0.
+static uintptr_t ResolveInlinedTaskQueue(const std::vector<std::pair<uintptr_t, uintptr_t>>& ResetCalls, const TMap<uintptr_t, int32_t>& Counts, const TArray<uintptr_t>& NextTask)
+{
+    // The reset is inlined into its exec (0x4EC2564), whose first calls step the parameters.
+    const int32_t TaskQueueOffset = AFortVolume::TaskQueueOffset();
+    for (const auto& [Site, Target] : TaskQueueOffset > 0 ? ResetCalls : std::vector<std::pair<uintptr_t, uintptr_t>>())
+    {
+        if (!Natives::AFortVolume_GetTaskQueue && Finder::ReadsMemberAt(Target, TaskQueueOffset))
+        {
+            Natives::AFortVolume_GetTaskQueue = reinterpret_cast<decltype(Natives::AFortVolume_GetTaskQueue)>(Target);
+        }
+    }
+    const int32_t SafeToExecute = DelegateInstance::Slot(EDelegateInstanceSlot::IsSafeToExecute) * static_cast<int32_t>(sizeof(void*));
+    for (const auto& Pair : Counts)
+    {
+        const uintptr_t Target = Pair.Key;
+        const uintptr_t End = !Natives::UAsyncTaskQueue_Add && Pair.Value >= 3 && Finder::FunctionStart(Target) == Target ? Finder::FunctionEnd(Target) : 0;
+        const std::vector<int32_t> Virtuals = End && End - Target < 0x100 ? Finder::DecodedVirtualCallDisplacements(Target) : std::vector<int32_t>();
+        if (Virtuals.empty() || Virtuals.front() != SafeToExecute)
+        {
+            continue;
+        }
+        for (const auto& [Site, Enqueue] : Finder::DecodedDirectCalls(Target))
+        {
+            const uintptr_t EnqueueEnd = Finder::FunctionStart(Enqueue) == Enqueue ? Finder::FunctionEnd(Enqueue) : 0;
+            for (uintptr_t At = Enqueue; At + 3 <= EnqueueEnd && EnqueueEnd - Enqueue < 0x100 && !Natives::UAsyncTaskQueue_Add; ++At)
+            {
+                // sfence
+                const auto* Bytes = reinterpret_cast<const uint8_t*>(At);
+                if (Bytes[0] == 0x0F && Bytes[1] == 0xAE && Bytes[2] == 0xF8)
+                {
+                    Natives::UAsyncTaskQueue_Add = reinterpret_cast<decltype(Natives::UAsyncTaskQueue_Add)>(Target);
+                    Natives::UAsyncTaskQueue_AddTakesOwner = false;
+                }
+            }
+        }
+    }
+    // The start, inlined in the start with a completion (0x41D7CE4): cmp byte ptr [rdi+28h], 0; jne; mov rcx, rdi;
+    // mov byte ptr [rdi+28h], 1; call ExecuteNextTask.
+    uintptr_t ExecuteNextTask = 0;
+    const uintptr_t RestrictedLoad = Natives::UAsyncTaskQueue_Add ? FunctionReferencing(L"Attempting to load playset plot for restricted plot") : 0;
+    for (const auto& [LoadSite, Start] : RestrictedLoad ? Finder::DecodedDirectCalls(RestrictedLoad) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+    {
+        for (const auto& [Site, Target] : Finder::DecodedDirectCalls(Start))
+        {
+            const auto* Set = reinterpret_cast<const uint8_t*>(Site - 4);
+            if (!ExecuteNextTask && NextTask.Contains(Target) && Finder::IsReadable(Set, 4) && Set[0] == 0xC6 && (Set[1] & 0xF8) == 0x40 && (Set[1] & 7) != 4 && Set[2] < 0x80 && Set[3] == 1)
+            {
+                ExecuteNextTask = Target;
+                Natives::UAsyncTaskQueue_ExecutingOffset = Set[2];
+            }
+        }
+    }
+    // The queue's tail, which ExecuteNextTask reads first: mov rax, [rcx+38h]; ...; mov rdx, [rax].
+    for (uintptr_t At = ExecuteNextTask; ExecuteNextTask && At < ExecuteNextTask + 0x30 && Natives::UAsyncTaskQueue_TailOffset < 0; ++At)
+    {
+        const auto* Bytes = reinterpret_cast<const uint8_t*>(At);
+        for (int32_t Next = 4; Bytes[0] == 0x48 && Bytes[1] == 0x8B && Bytes[2] == 0x41 && Bytes[3] < 0x80 && Next < 0x10; ++Next)
+        {
+            if (Bytes[Next] == 0x48 && Bytes[Next + 1] == 0x8B && (Bytes[Next + 2] & 0xC7) == 0)
+            {
+                Natives::UAsyncTaskQueue_TailOffset = Bytes[3];
+                break;
+            }
+        }
+    }
+    Natives::UAsyncTaskQueue_ExecuteNextTask = reinterpret_cast<decltype(Natives::UAsyncTaskQueue_ExecuteNextTask)>(ExecuteNextTask);
+    UE_LOG(LogFortCreative, Log, TEXT("Finder: UAsyncTaskQueue's start and IsEmpty are inlined: bIsExecuting +0x%X, the tail +0x%X"), Natives::UAsyncTaskQueue_ExecutingOffset, Natives::UAsyncTaskQueue_TailOffset);
+    return ExecuteNextTask;
 }
 
 bool AFortPlayerControllerAthena::IsCreativeMatch(const UObject* WorldContextObject)
@@ -1302,6 +1385,16 @@ bool AFortPlayerControllerAthena::HasItemsCall(AFortPlayerControllerAthena* This
     return This->HasItems(ExcludedItemTypes);
 }
 
+DEFINE_FUNCTION(AFortPlayerControllerAthena::execHasItems)
+{
+    TArray<EFortItemType> Z_Param_ExcludedItemTypes;
+    P_STACK.StepCompiledIn<UArrayProperty>(&Z_Param_ExcludedItemTypes);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    *static_cast<bool*>(RESULT_PARAM) = static_cast<AFortPlayerControllerAthena*>(Context)->HasItems(Z_Param_ExcludedItemTypes);
+    P_NATIVE_END;
+}
+
 DEFINE_FUNCTION(AFortPlayerControllerAthena::execClearDroppableItems)
 {
     // 15.50 gave it bAllowShouldDropItemOverride, which has to be stepped; its body is gone, and so what it changed.
@@ -1362,6 +1455,11 @@ void AFortPlayerControllerAthena::HookDroppableItemNatives()
         Hooks::RedirectCall(L"AFortPlayerControllerAthena::HasItems", Call, reinterpret_cast<void*>(&HasItemsCall));
         UE_LOG(LogFortCreative, Log, TEXT("Finder: AFortPlayerControllerAthena::HasItems's body (call at 0x%llX) is stripped, restored"), reinterpret_cast<uintptr_t>(Call) - Finder::ImageBase());
     }
+    else if (Finder::ExecHasNoBody(Has) && (Natives::FFrame_Step || Finder::ResolveScriptFrame()))
+    {
+        Has->SetNativeFunc(&execHasItems);
+        UE_LOG(LogFortCreative, Log, TEXT("Hook AFortPlayerControllerAthena::HasItems: native"));
+    }
     else
     {
         UE_LOG(LogFortCreative, Log, TEXT("Finder: AFortPlayerControllerAthena::HasItems has no stripped body in this build, left alone"));
@@ -1383,7 +1481,7 @@ void AFortPlayerControllerAthena::HookDroppableItemNatives()
         {
             return;
         }
-        if (Finder::StrippedBodyCall(Function, &Finder::IsStubFunction))
+        if (Finder::HasStrippedBody(Function))
         {
             Function->SetNativeFunc(Native);
             UE_LOG(LogFortCreative, Log, TEXT("Hook %s: native"), Name);
@@ -2489,8 +2587,8 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
     {
         const uintptr_t Exec = reinterpret_cast<uintptr_t>(Grant->GetNativeFunc());
         // The exec's first call or tail jump (9.00 0xA1E075: jmp to the shared empty function).
-        bool bStripped = false;
-        for (uintptr_t Site = Exec; Exec && Site < Exec + 0x40; ++Site)
+        bool bStripped = Finder::ExecHasNoBody(Grant);
+        for (uintptr_t Site = Exec; Exec && !bStripped && Site < Exec + 0x40; ++Site)
         {
             const uint8_t Opcode = *reinterpret_cast<const uint8_t*>(Site);
             if (Opcode == 0xE8 || Opcode == 0xE9)
@@ -2647,6 +2745,9 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
             {
                 bClearsPopulation = Code[At] == 0xC6 && (Code[At + 1] & 0xF8) == 0x80 && (Code[At + 1] & 0x07) != 0x04
                     && *reinterpret_cast<const int32_t*>(Code + At + 2) == PopulationOffset && Code[At + 6] == 0x00;
+                // 16.00 (0x4260539 in 0x42600F0) from a zeroed register: mov byte ptr [rdi+0A30h], r15b.
+                bClearsPopulation = bClearsPopulation || (Finder::HasColdPieces() && Code[At] == 0x44 && Code[At + 1] == 0x88 && (Code[At + 2] & 0xC0) == 0x80
+                    && (Code[At + 2] & 0x07) != 0x04 && *reinterpret_cast<const int32_t*>(Code + At + 3) == PopulationOffset);
             }
             if (bClearsPopulation)
             {
@@ -2842,7 +2943,15 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
             InnerCounts.KeySort([](uintptr_t A, uintptr_t B) { return A < B; });
             for (const auto& InnerPair : InnerCounts)
             {
-                if (InnerPair.Value >= 4 && KeyFormatters.Contains(InnerPair.Key) && !Natives::USidecarSys_SetMeta)
+                // 16.00 (CL 15685441): the setter (0x3552864, four times in 0x46BA50C) has the key made by a function of its own
+                // (0x354EEA4). It no longer reads AppName: every caller's is the same static ("creative").
+                bool bFormatsKey = KeyFormatters.Contains(InnerPair.Key);
+                if (InnerPair.Value >= 4 && !bFormatsKey && Finder::HasColdPieces())
+                {
+                    const std::vector<std::pair<uintptr_t, uintptr_t>> SetterCalls = Finder::DecodedDirectCalls(InnerPair.Key);
+                    bFormatsKey = std::any_of(SetterCalls.begin(), SetterCalls.end(), [&KeyFormatters](const auto& Call) { return KeyFormatters.Contains(Call.second); });
+                }
+                if (InnerPair.Value >= 4 && bFormatsKey && !Natives::USidecarSys_SetMeta)
                 {
                     Natives::USidecarSys_SetMeta = reinterpret_cast<decltype(Natives::USidecarSys_SetMeta)>(InnerPair.Key);
                 }
@@ -2873,7 +2982,8 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
         int32_t CallsAfter = 0;
         for (const auto& [Site, Target] : Function ? Finder::DecodedDirectCalls(Function) : std::vector<std::pair<uintptr_t, uintptr_t>>())
         {
-            if (Site <= Ref || ++CallsAfter < 2)
+            // 16.00 copies the name inline (movups), so GetStat (0x1470DF4) is the first call after it.
+            if (Site <= Ref || ++CallsAfter < (Finder::HasColdPieces() ? 1 : 2))
             {
                 continue;
             }
@@ -3029,11 +3139,48 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
                         }
                     }
                 }
+                // 16.00 (CL 15685441, 0x19D20BC) has that end in a cold piece: "lea rcx, [rdi+110h]; ...; jmp" (0x322F9B6).
+                for (const auto& [ChunkBegin, ChunkEnd] : End && Inner < 0 && Finder::HasColdPieces() ? Finder::FunctionChunks(Target) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+                {
+                    for (uintptr_t At = ChunkBegin; At + 12 <= ChunkEnd && Inner < 0; ++At)
+                    {
+                        const uint8_t* Code = reinterpret_cast<const uint8_t*>(At);
+                        if (Code[0] != 0x48 || Code[1] != 0x8D || (Code[2] & 0xF8) != 0x88 || (Code[2] & 7) == 4)
+                        {
+                            continue;
+                        }
+                        for (uintptr_t Jump = At + 7; Jump < At + 0x30 && Jump + 5 <= ChunkEnd; ++Jump)
+                        {
+                            const uintptr_t To = *reinterpret_cast<const uint8_t*>(Jump) == 0xE9 ? Finder::RelativeTarget(Jump, 1, 5) : 0;
+                            if (To && Finder::FunctionStart(To) == To && To != Target)
+                            {
+                                Inner = *reinterpret_cast<const int32_t*>(Code + 3);
+                                break;
+                            }
+                        }
+                    }
+                }
                 if (Holder >= 0x28 && Holder + 8 <= ProfileSize && Inner > 0 && Inner < 0x1000)
                 {
                     Natives::UMcpProfile_ItemsUpdatedDelegateHolder = Holder;
                     Natives::UMcpProfile_ItemsUpdatedDelegate = Inner;
                     break;
+                }
+            }
+            // 16.00 (0x16763A8) calls the changed items' broadcast: "lea rcx, [rdi+0E8h]; call 0xD89D50", which takes the lock
+            // (inc dword ptr [rcx+14h]).
+            for (const auto& [Site, Target] : Natives::UMcpProfile_ItemsChangedDelegate <= 0 && Finder::HasColdPieces() ? Finder::DecodedDirectCalls(Helper) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+            {
+                const uint8_t* Lea = reinterpret_cast<const uint8_t*>(Site - 7);
+                const ptrdiff_t Offset = Finder::IsReadable(Lea, 7) && Lea[0] == 0x48 && Lea[1] == 0x8D && (Lea[2] & 0xF8) == 0x88 && (Lea[2] & 7) != 4 ? *reinterpret_cast<const int32_t*>(Lea + 3) : 0;
+                for (uintptr_t At = Target; Offset >= 0x28 && Offset + 0x10 <= ProfileSize && At < Target + 0x30 && Finder::IsReadable(reinterpret_cast<const void*>(At), 3); ++At)
+                {
+                    const uint8_t* Inc = reinterpret_cast<const uint8_t*>(At);
+                    if (Inc[0] == 0xFF && Inc[1] == 0x41 && Inc[2] == 0x14)
+                    {
+                        Natives::UMcpProfile_ItemsChangedDelegate = Offset;
+                        break;
+                    }
                 }
             }
             for (uintptr_t At = Helper; Natives::UMcpProfile_ItemsChangedDelegate <= 0 && At + 7 + 0x20 <= HelperEnd; ++At)

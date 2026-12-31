@@ -5,6 +5,7 @@
 #include "Natives.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
+#include "UObject/UnrealType.h"
 
 #include "Logging/LogMacros.h"
 
@@ -25,12 +26,20 @@ void AFortMatchmakingActor::FillContextInfoHK(void* Interface, const FInteractio
 }
 
 // Whether the function calls UFortGameInstance::GetPersistentParty: a function that asks IsDedicatedServerInstance (what is
-// left of GetSocialManager's check) for its caller.
+// left of GetSocialManager's check) for its caller. 16.00 (CL-15685441, 0xFB0668, called at 0x46C9BA7) no longer asks: it opens
+// with mov rcx, [rcx+SocialManager]; cmp byte ptr [rcx+48h], 0, still without a check.
 static bool AsksForPersistentParty(const std::vector<std::pair<uintptr_t, uintptr_t>>& Calls)
 {
     const uintptr_t IsDedicatedServerInstance = reinterpret_cast<uintptr_t>(Natives::UGameInstance_IsDedicatedServerInstance);
+    UClass* const GameInstanceClass = Finder::HasColdPieces() ? FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortGameInstance") : nullptr;
+    UProperty* const SocialManager = GameInstanceClass ? GameInstanceClass->FindPropertyByName(FName(L"SocialManager", FNAME_Find)) : nullptr;
     for (const auto& [Site, Target] : Calls)
     {
+        const uint8_t* const Load = SocialManager && Target >= Finder::TextBegin() && Target + 0x20 < Finder::TextEnd() ? reinterpret_cast<const uint8_t*>(Target) + 6 : nullptr;
+        if (Load && Load[0] == 0x48 && Load[1] == 0x8B && Load[2] == 0x89 && *reinterpret_cast<const int32_t*>(Load + 3) == SocialManager->GetOffset_ForInternal() && Load[7] == 0x80 && Load[8] == 0x79)
+        {
+            return true;
+        }
         for (const auto& [InnerSite, InnerTarget] : Finder::DecodedDirectCalls(Target))
         {
             if (IsDedicatedServerInstance && InnerTarget == IsDedicatedServerInstance)

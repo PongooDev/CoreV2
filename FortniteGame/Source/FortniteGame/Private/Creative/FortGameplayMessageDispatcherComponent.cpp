@@ -284,6 +284,54 @@ void UFortGameplayMessageDispatcherComponent::CancelAllTriggersInFlightCall(UFor
     This->CancelAllTriggersInFlight();
 }
 
+// 16.00 (CL 15685441) inlined the empty function away. Left of both places (0x47BFC85 and 0x47A860B) is the cast of what the
+// volume's FindComponentByClass gave: test rax, rax; je over; call StaticClass, whose result nothing uses. The test and the
+// jump become mov rcx, rax and a nop, and the call takes the component.
+void UFortGameplayMessageDispatcherComponent::HookInlinedCancelCalls()
+{
+#if WITH_SERVER_CODE
+    static constexpr uint8_t CastTest[] = { 0x48, 0x85, 0xC0, 0x74, 0x05 };
+    static constexpr uint8_t PassComponent[] = { 0x48, 0x8B, 0xC8, 0x66, 0x90 };
+    TArray<uintptr_t> Sites;
+    for (const uintptr_t Reference : Finder::StringRefs(L"FortGameplayMessageDispatcherComponent"))
+    {
+        const uintptr_t StaticClassGetter = Finder::FunctionStart(Reference);
+        for (const uintptr_t Call : StaticClassGetter ? Finder::CallsTo(StaticClassGetter, false) : std::vector<uintptr_t>())
+        {
+            // call qword ptr [r8+disp32] before the test.
+            const uint8_t* const Code = reinterpret_cast<const uint8_t*>(Call);
+            if (memcmp(Code - 5, CastTest, sizeof(CastTest)) == 0 && Code[-12] == 0x41 && Code[-11] == 0xFF && Code[-10] == 0x90)
+            {
+                Sites.AddUnique(Call);
+            }
+        }
+    }
+    if (Sites.Num() != 2)
+    {
+        UE_LOG(LogFort, Warning, TEXT("Finder: UFortGameplayMessageDispatcherComponent::CancelAllTriggersInFlight: %d inlined calls found, not restored"), Sites.Num());
+        return;
+    }
+    for (const uintptr_t Site : Sites)
+    {
+        if (Hooks::RedirectCall(L"AFortMinigame -> UFortGameplayMessageDispatcherComponent::CancelAllTriggersInFlight", reinterpret_cast<uint8_t*>(Site), reinterpret_cast<void*>(&CancelAllTriggersInFlightOfCast)))
+        {
+            Hooks::WriteBytes(L"AFortMinigame's dispatcher", reinterpret_cast<void*>(Site - sizeof(PassComponent)), PassComponent);
+        }
+    }
+    UE_LOG(LogFort, Log, TEXT("Finder: UFortGameplayMessageDispatcherComponent::CancelAllTriggersInFlight is stripped and inlined, restored at the minigame's casts 0x%llX and 0x%llX"),
+        Sites[0] - Finder::ImageBase(), Sites[1] - Finder::ImageBase());
+#endif
+}
+
+void UFortGameplayMessageDispatcherComponent::CancelAllTriggersInFlightOfCast(UFortGameplayMessageDispatcherComponent* Found)
+{
+    // Between the redirect and the bytes before it Found would be whatever rcx held; both are written before the game runs.
+    if (Found)
+    {
+        Found->CancelAllTriggersInFlight();
+    }
+}
+
 // The minigame's two calls of the shared empty function on the dispatcher it finds on its volume: each follows the cast's
 // call of the dispatcher's StaticClass. Exactly two on 9.41 to 15.10.
 void UFortGameplayMessageDispatcherComponent::HookCancelCalls()
@@ -309,6 +357,11 @@ void UFortGameplayMessageDispatcherComponent::HookCancelCalls()
             }
         }
     }
+    if (Sites.Num() == 0 && Finder::HasColdPieces())
+    {
+        HookInlinedCancelCalls();
+        return;
+    }
     if (Sites.Num() != 2)
     {
         UE_LOG(LogFort, Warning, TEXT("Finder: UFortGameplayMessageDispatcherComponent::CancelAllTriggersInFlight: %d calls found, not restored"), Sites.Num());
@@ -322,6 +375,35 @@ void UFortGameplayMessageDispatcherComponent::HookCancelCalls()
     UE_LOG(LogFort, Log, TEXT("Finder: UFortGameplayMessageDispatcherComponent::CancelAllTriggersInFlight is stripped, restored at the minigame's calls 0x%llX and 0x%llX"),
         Sites[0] - Finder::ImageBase(), Sites[1] - Finder::ImageBase());
 #endif
+}
+
+// 16.00's ServerUpdateMessageComponents: the request runs its resaves in the same call, so each owner's components get their
+// channels right before their owner is saved, behind the build's own check of the player's right to edit.
+static void (*ServerUpdateMessageComponentsOG)(AFortPlayerController* This, const TArray<UFortGameplayMessageComponentBase*>& ModifiedComponents, const TArray<FGameplayTagContainer>& NewChannelIds) = nullptr;
+static void (*ResaveActorOG)(void* VolumeManager, AActor* Actor) = nullptr;
+static const TArray<UFortGameplayMessageComponentBase*>* RequestedComponents = nullptr;
+static const TArray<FGameplayTagContainer>* RequestedChannelIds = nullptr;
+
+static void ServerUpdateMessageComponentsHK(AFortPlayerController* This, const TArray<UFortGameplayMessageComponentBase*>& ModifiedComponents, const TArray<FGameplayTagContainer>& NewChannelIds)
+{
+    RequestedComponents = &ModifiedComponents;
+    RequestedChannelIds = &NewChannelIds;
+    ServerUpdateMessageComponentsOG(This, ModifiedComponents, NewChannelIds);
+    RequestedComponents = nullptr;
+    RequestedChannelIds = nullptr;
+}
+
+static void ResaveActorCall(void* VolumeManager, AActor* Actor)
+{
+    for (int32_t Index = 0; RequestedComponents && Index < RequestedComponents->Num() && Index < RequestedChannelIds->Num(); ++Index)
+    {
+        UFortGameplayMessageComponentBase* const Component = (*RequestedComponents)[Index];
+        if (Component && Component->GetOwner() == Actor)
+        {
+            Component->SetChannelId((*RequestedChannelIds)[Index]);
+        }
+    }
+    ResaveActorOG(VolumeManager, Actor);
 }
 
 // 9.20 and 9.21 (CL-6822798, CL-6922310) strip the Creative channels' server code:
@@ -347,7 +429,7 @@ void UFortGameplayMessageDispatcherComponent::HookMessageComponents()
         return;
     }
     uint8_t* const NativeCall = Finder::ImplementationCall(SendTriggerMessage);
-    if (!NativeCall || !Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5)))
+    if ((!NativeCall || !Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5))) && !Finder::ExecHasNoBody(SendTriggerMessage))
     {
         UE_LOG(LogFort, Log, TEXT("Finder: UFortGameplayTriggerMessageComponent::SendTriggerMessage is native in this build"));
         return;
@@ -403,6 +485,22 @@ void UFortGameplayMessageDispatcherComponent::HookMessageComponents()
         }
     }
 
+    // 16.00 (CL-15685441 0x49BD2C0) has the empty SetChannelId inlined in its loop over the components. What is left is the resave of
+    // each component's owner, once the player's right to edit is checked (mov rdx, [rbx]; test rdx, rdx; je; mov rcx, r14; call).
+    uintptr_t ResaveCall = 0;
+    if (EmptyCalls == 0 && Finder::HasColdPieces() && UpdateImplementation && UFortGameplayMessageComponentBase::FindStaticFunction_SetChannelId()
+        && Finder::ExecHasNoBody(UFortGameplayMessageComponentBase::FindStaticFunction_SetChannelId()))
+    {
+        for (const auto& [Site, Target] : Finder::DecodedDirectCalls(UpdateImplementation))
+        {
+            if (Finder::BodyIs(Site - 11, { 0x48, 0x8B, 0x13, 0x48, 0x85, 0xD2, 0x74, 0x08, 0x49, 0x8B, 0xCE }))
+            {
+                ResaveCall = Site;
+                ++EmptyCalls;
+            }
+        }
+    }
+
     if (!bSlotsFound || EmptyCalls != 1)
     {
         UE_LOG(LogFort, Error, TEXT("Finder: UFortGameplayTriggerMessageComponent::SendTriggerMessage is stripped, but its restoration is missing a part (OnRegister/EndPlay slots: trigger %d, receiver %d; ")
@@ -445,12 +543,31 @@ void UFortGameplayMessageDispatcherComponent::HookMessageComponents()
             ++Swapped;
         }
     }
-    Hooks::RedirectCall(L"AFortPlayerController::ServerUpdateMessageComponents_Implementation -> UFortGameplayMessageComponentBase::SetChannelId",
-        reinterpret_cast<uint8_t*>(SetChannelIdCall), reinterpret_cast<void*>(&UFortGameplayMessageComponentBase::SetChannelIdCall));
+    if (ResaveCall)
+    {
+        ServerUpdateMessageComponentsOG = reinterpret_cast<decltype(ServerUpdateMessageComponentsOG)>(UpdateImplementation);
+        ResaveActorOG = reinterpret_cast<decltype(ResaveActorOG)>(Finder::RelativeTarget(ResaveCall, 1, 5));
+        Hooks::RedirectCall(L"AFortPlayerController::ServerUpdateMessageComponents_Implementation's resave (stripped SetChannelId)", reinterpret_cast<uint8_t*>(ResaveCall),
+            reinterpret_cast<void*>(&ResaveActorCall));
+        for (TObjectIterator<UClass> It; It; ++It)
+        {
+            UObject* const ClassDefault = It->IsChildOf(AFortPlayerController::StaticClass()) ? It->GetDefaultObject(false) : nullptr;
+            void** const ClassVTable = ClassDefault ? *reinterpret_cast<void***>(ClassDefault) : nullptr;
+            if (ClassVTable && ClassVTable[UpdateIndex] == reinterpret_cast<void*>(UpdateImplementation))
+            {
+                Hooks::SwapVTable(L"AFortPlayerController::ServerUpdateMessageComponents_Implementation", ClassVTable, UpdateIndex, reinterpret_cast<void*>(&ServerUpdateMessageComponentsHK));
+            }
+        }
+    }
+    else
+    {
+        Hooks::RedirectCall(L"AFortPlayerController::ServerUpdateMessageComponents_Implementation -> UFortGameplayMessageComponentBase::SetChannelId",
+            reinterpret_cast<uint8_t*>(SetChannelIdCall), reinterpret_cast<void*>(&UFortGameplayMessageComponentBase::SetChannelIdCall));
+    }
     // 10.40 (0x1CC4700) and later also have SetChannelId as a UFunction, whose exec calls the shared empty function.
     UFunction* const SetChannelId = UFortGameplayMessageComponentBase::FindStaticFunction_SetChannelId();
     uint8_t* const SetChannelIdNative = SetChannelId ? Finder::ImplementationCall(SetChannelId) : nullptr;
-    const bool bSetChannelIdStripped = SetChannelIdNative && Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(SetChannelIdNative), 1, 5));
+    const bool bSetChannelIdStripped = (SetChannelIdNative && Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(SetChannelIdNative), 1, 5))) || Finder::ExecHasNoBody(SetChannelId);
     if (bSetChannelIdStripped)
     {
         SetChannelId->SetNativeFunc(&UFortGameplayMessageComponentBase::execSetChannelId);
@@ -459,8 +576,8 @@ void UFortGameplayMessageDispatcherComponent::HookMessageComponents()
         : bSetChannelIdStripped ? TEXT("is stripped, restored") : TEXT("is native in this build"));
     const uintptr_t Base = Finder::ImageBase();
     UE_LOG(LogFort, Log, TEXT("Finder: Creative's channels are stripped (SendTriggerMessage's exec +0x%llX), restored: the message components register on their island's ")
-        TEXT("dispatcher (OnRegister slot 0x%X, EndPlay 0x%X, %d classes), ServerUpdateMessageComponents_Implementation's SetChannelId call +0x%llX"),
-        GameExec - Base, OnRegisterIndex, EndPlayIndex, Swapped, SetChannelIdCall - Base);
+        TEXT("dispatcher (OnRegister slot 0x%X, EndPlay 0x%X, %d classes), ServerUpdateMessageComponents_Implementation's SetChannelId call (16.00: the resave after it) +0x%llX"),
+        GameExec - Base, OnRegisterIndex, EndPlayIndex, Swapped, (ResaveCall ? ResaveCall : SetChannelIdCall) - Base);
     HookCancelCalls();
 #endif
 }

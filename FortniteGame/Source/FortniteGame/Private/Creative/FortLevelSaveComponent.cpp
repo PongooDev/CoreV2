@@ -1017,7 +1017,8 @@ static FString DescribeLoadedIsland(const UFortLevelSaveComponent* Component)
 
 void UFortLevelSaveComponent::LoadPlotFromMnemonicHK(UFortLevelSaveComponent* This, const FUniqueNetIdRepl& UserId, const FString& Mnemonic)
 {
-    This->LoadPlotFromMnemonic(UserId, Mnemonic);
+    // 16.00's function doesn't read UserId, so its call (0x46A491D in BeginPlay) leaves rdx as it was.
+    This->LoadPlotFromMnemonic(Finder::HasColdPieces() ? static_cast<const FUniqueNetIdRepl&>(This->AccountIdOfOwner) : UserId, Mnemonic);
 }
 
 // 12.10 (CL-11883027) inlines the stripped LoadPlotFromMnemonic into UFortLevelSaveComponent::BeginPlay (0x1D67A80, the
@@ -1163,6 +1164,26 @@ void UFortLevelSaveComponent::HookLoadPlotFromMnemonic()
             }
         }
     }
+    // 16.00 (CL 15685441): the step (0x44E9940) checks the role and calls the function that writes it (0x44E98F8).
+    for (const auto& [Site, Taken] : Finder::HasColdPieces() && !Natives::AFortVolume_SetVolumeStateAsync && RestrictedLoad && StateOffset > 0
+        ? Finder::DecodedAddressesTaken(RestrictedLoad) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+    {
+        if (Finder::FunctionStart(Taken) != Taken || Finder::FunctionEnd(Taken) - Taken > 0x40)
+        {
+            continue;
+        }
+        for (const auto& [CallSite, SetState] : Finder::DecodedDirectCalls(Taken))
+        {
+            for (uintptr_t At = SetState; At < SetState + 0x20 && Finder::IsReadable(reinterpret_cast<const void*>(At), 6); ++At)
+            {
+                const uint8_t* const Bytes = reinterpret_cast<const uint8_t*>(At);
+                if (Bytes[0] == 0x88 && Bytes[1] == 0x91 && *reinterpret_cast<const int32_t*>(Bytes + 2) == StateOffset)
+                {
+                    Natives::AFortVolume_SetVolumeStateAsync = reinterpret_cast<decltype(Natives::AFortVolume_SetVolumeStateAsync)>(Taken);
+                }
+            }
+        }
+    }
     // UAsyncTaskQueue::IsEmpty: CloudLoadFinished's call of mov rax, [rcx+Tail]; mov rcx, [rax]; test rcx, rcx; sete al; ret.
     const uintptr_t LoadFinished = FunctionReferencing(L"CloudLoad finished loading with result: %s");
     for (const auto& [Site, Target] : LoadFinished ? Finder::DecodedDirectCalls(LoadFinished) : std::vector<std::pair<uintptr_t, uintptr_t>>())
@@ -1174,7 +1195,7 @@ void UFortLevelSaveComponent::HookLoadPlotFromMnemonic()
             Natives::UAsyncTaskQueue_IsEmpty = reinterpret_cast<decltype(Natives::UAsyncTaskQueue_IsEmpty)>(Target);
         }
     }
-    const bool bRestored = AppliesSaveAsQueueStep() && Clear && Natives::AFortVolume_SetVolumeStateAsync && Natives::UAsyncTaskQueue_IsEmpty && Natives::ULevelSaveRecord_ReadFromBuffer;
+    const bool bRestored = AppliesSaveAsQueueStep() && Clear && Natives::AFortVolume_SetVolumeStateAsync && UAsyncTaskQueue::HasIsEmpty() && Natives::ULevelSaveRecord_ReadFromBuffer;
     int32_t Calls = 0;
     for (const uintptr_t Site : bRestored ? Finder::CallsTo(Load, false) : std::vector<uintptr_t>())
     {
@@ -1193,9 +1214,9 @@ void UFortLevelSaveComponent::HookLoadPlotFromMnemonic()
             reinterpret_cast<uintptr_t>(Natives::UFortLevelSaveComponent_OnPlotLoadComplete), reinterpret_cast<uintptr_t>(Decrement->GetNativeFunc()));
     }
     const auto Address = [](uintptr_t Function) { return Function ? Function - Finder::ImageBase() : 0; };
-    const FString Parts = FString::Printf(TEXT("ClearLevelRecordAsync 0x%llX, AFortVolume::SetVolumeStateAsync 0x%llX, UAsyncTaskQueue::IsEmpty 0x%llX, island loading flag %s"),
+    const FString Parts = FString::Printf(TEXT("ClearLevelRecordAsync 0x%llX, AFortVolume::SetVolumeStateAsync 0x%llX, UAsyncTaskQueue::IsEmpty 0x%llX%s, island loading flag %s"),
         static_cast<uint64_t>(Address(Clear)), static_cast<uint64_t>(Address(reinterpret_cast<uintptr_t>(Natives::AFortVolume_SetVolumeStateAsync))),
-        static_cast<uint64_t>(Address(reinterpret_cast<uintptr_t>(Natives::UAsyncTaskQueue_IsEmpty))), Natives::UFortLevelSaveComponent_UserIslandLoadingOffset > 0
+        static_cast<uint64_t>(Address(reinterpret_cast<uintptr_t>(Natives::UAsyncTaskQueue_IsEmpty))), !Natives::UAsyncTaskQueue_IsEmpty && UAsyncTaskQueue::HasIsEmpty() ? TEXT(" (inlined, Core's)") : TEXT(""), Natives::UFortLevelSaveComponent_UserIslandLoadingOffset > 0
             ? *FString::Printf(TEXT("+0x%X"), static_cast<uint32_t>(Natives::UFortLevelSaveComponent_UserIslandLoadingOffset)) : TEXT("not found"));
     if (!Calls)
     {

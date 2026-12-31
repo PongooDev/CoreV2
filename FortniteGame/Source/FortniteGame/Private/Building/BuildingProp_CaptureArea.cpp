@@ -384,13 +384,54 @@ static void RemoveItemsFromPlayerCall(ABuildingProp_CaptureArea* This, const TAr
     This->RemoveItemsFromPlayer(ItemsToCapture, PlayerController);
 }
 
+DEFINE_FUNCTION(ABuildingProp_CaptureArea::execCaptureItemsFromPickup)
+{
+    TArray<UFortWorldItemDefinition*> Z_Param_ItemsToCapture;
+    P_STACK.StepCompiledIn<UArrayProperty>(&Z_Param_ItemsToCapture);
+    P_GET_OBJECT(AFortPickup, Z_Param_Pickup);
+    int32_t Z_Param_AddedScoreTemp = 0;
+    int32_t& Z_Param_Out_AddedScore = P_STACK.StepCompiledInRef<UIntProperty, int32_t>(&Z_Param_AddedScoreTemp);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    *static_cast<int32_t*>(RESULT_PARAM) = static_cast<ABuildingProp_CaptureArea*>(Context)->CaptureItemsFromPickup(Z_Param_ItemsToCapture, Z_Param_Pickup, Z_Param_Out_AddedScore);
+    P_NATIVE_END;
+}
+
+// With AmountToRemove, as every build from 11.20 on.
+DEFINE_FUNCTION(ABuildingProp_CaptureArea::execCaptureItemsFromPlayer)
+{
+    P_GET_UBOOL(Z_Param_bRemoveOnFound);
+    TArray<UFortWorldItemDefinition*> Z_Param_ItemsToCapture;
+    P_STACK.StepCompiledIn<UArrayProperty>(&Z_Param_ItemsToCapture);
+    P_GET_OBJECT(AFortPlayerController, Z_Param_PlayerController);
+    P_GET_PROPERTY(UIntProperty, Z_Param_AmountToRemove);
+    int32_t Z_Param_AddedScoreTemp = 0;
+    int32_t& Z_Param_Out_AddedScore = P_STACK.StepCompiledInRef<UIntProperty, int32_t>(&Z_Param_AddedScoreTemp);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    *static_cast<int32_t*>(RESULT_PARAM) = static_cast<ABuildingProp_CaptureArea*>(Context)->CaptureItemsFromPlayer(Z_Param_bRemoveOnFound, Z_Param_ItemsToCapture, Z_Param_PlayerController,
+        Z_Param_AmountToRemove, Z_Param_Out_AddedScore);
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(ABuildingProp_CaptureArea::execRemoveItemsFromPlayer)
+{
+    TArray<UFortWorldItemDefinition*> Z_Param_ItemsToCapture;
+    P_STACK.StepCompiledIn<UArrayProperty>(&Z_Param_ItemsToCapture);
+    P_GET_OBJECT(AFortPlayerController, Z_Param_PlayerController);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<ABuildingProp_CaptureArea*>(Context)->RemoveItemsFromPlayer(Z_Param_ItemsToCapture, Z_Param_PlayerController);
+    P_NATIVE_END;
+}
+
 #if WITH_SERVER_CODE
 static bool BodyIs(uintptr_t Function, std::initializer_list<uint8_t> Bytes)
 {
     return Function && FMemory::Memcmp(reinterpret_cast<const void*>(Function), Bytes.begin(), Bytes.size()) == 0;
 }
 
-static void RedirectStrippedBody(UFunction* Function, bool (*Stripped)(uintptr_t), void* Body, const wchar_t* Name)
+static void RedirectStrippedBody(UFunction* Function, bool (*Stripped)(uintptr_t), void* Body, FNativeFuncPtr Native, const wchar_t* Name)
 {
     if (!Function)
     {
@@ -398,6 +439,12 @@ static void RedirectStrippedBody(UFunction* Function, bool (*Stripped)(uintptr_t
         return;
     }
     uint8_t* const Call = Finder::StrippedBodyCall(Function, Stripped);
+    if (!Call && Finder::ExecHasNoBody(Function) && (Natives::FFrame_Step || Finder::ResolveScriptFrame()))
+    {
+        Function->SetNativeFunc(Native);
+        UE_LOG(LogFortBuilding, Log, TEXT("Hook %s: native"), Name);
+        return;
+    }
     if (!Call)
     {
         UE_LOG(LogFortBuilding, Log, TEXT("Finder: %s is native in this build"), Name);
@@ -685,14 +732,14 @@ void ABuildingProp_CaptureArea::HookCallSites()
         return;
     }
     RedirectStrippedBody(FromPickup, [](uintptr_t Target) { return BodyIs(Target, { 0x41, 0xC7, 0x01, 0x00, 0x00, 0x00, 0x00, 0x33, 0xC0, 0xC3 }); },
-        reinterpret_cast<void*>(&CaptureItemsFromPickupCall), L"ABuildingProp_CaptureArea::CaptureItemsFromPickup");
+        reinterpret_cast<void*>(&CaptureItemsFromPickupCall), &execCaptureItemsFromPickup, L"ABuildingProp_CaptureArea::CaptureItemsFromPickup");
     // 11.20 (CL-10297577 0x15BA8E0): AmountToRemove comes before AddedScore, so the stub writes through [rsp+30h].
     const bool bHasAmount = FromPlayer && FromPlayer->FindPropertyByName(FName(L"AmountToRemove", FNAME_Find));
     RedirectStrippedBody(FromPlayer, [](uintptr_t Target) { return BodyIs(Target, { 0x48, 0x8B, 0x44, 0x24, 0x28, 0xC7, 0x00, 0x00, 0x00, 0x00, 0x00, 0x33, 0xC0, 0xC3 })
             || BodyIs(Target, { 0x48, 0x8B, 0x44, 0x24, 0x30, 0xC7, 0x00, 0x00, 0x00, 0x00, 0x00, 0x33, 0xC0, 0xC3 }); },
-        bHasAmount ? reinterpret_cast<void*>(&CaptureItemsFromPlayerAmountCall) : reinterpret_cast<void*>(&CaptureItemsFromPlayerCall), L"ABuildingProp_CaptureArea::CaptureItemsFromPlayer");
+        bHasAmount ? reinterpret_cast<void*>(&CaptureItemsFromPlayerAmountCall) : reinterpret_cast<void*>(&CaptureItemsFromPlayerCall), &execCaptureItemsFromPlayer, L"ABuildingProp_CaptureArea::CaptureItemsFromPlayer");
     RedirectStrippedBody(FindStaticFunction_RemoveItemsFromPlayer(), [](uintptr_t Target) { return Finder::IsStubFunction(Target); },
-        reinterpret_cast<void*>(&RemoveItemsFromPlayerCall), L"ABuildingProp_CaptureArea::RemoveItemsFromPlayer");
+        reinterpret_cast<void*>(&RemoveItemsFromPlayerCall), &execRemoveItemsFromPlayer, L"ABuildingProp_CaptureArea::RemoveItemsFromPlayer");
     HookInventoryChangedNatives();
     HookTeamsInfoNatives();
 #endif

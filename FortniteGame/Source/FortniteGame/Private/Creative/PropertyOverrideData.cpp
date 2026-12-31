@@ -13,10 +13,13 @@
 #include "Logging/LogMacros.h"
 #include "Misc/Crc.h"
 #include "Natives.h"
+#include "Player/FortPlayerController.h"
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UnrealType.h"
+
+#include <intrin.h>
 
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
@@ -471,12 +474,20 @@ bool FPropertyOverrideData::ApplyPropertyOverridesToTarget()
 
 bool FPropertyOverrideData::SetBaseTarget(UObject* Target, uint8_t InOverrideMode)
 {
-    return Natives::FPropertyOverrideData_SetBaseTarget && Natives::FPropertyOverrideData_SetBaseTarget(this, Target, InOverrideMode);
+    if (Natives::FPropertyOverrideData_SetBaseTarget)
+    {
+        return Natives::FPropertyOverrideData_SetBaseTarget(this, Target, InOverrideMode);
+    }
+    // 16.00 (CL-15685441) has it only inline in the two BeginPlays (0x4634AC3, 0x2F10F5F).
+    OverrideMode = InOverrideMode;
+    BaseObject = InOverrideMode != 0 ? Target : nullptr;
+    MutableObject = nullptr;
+    return ApplyPropertyOverridesToTarget();
 }
 
 bool FPropertyOverrideData::HasSetBaseTarget()
 {
-    return Natives::FPropertyOverrideData_SetBaseTarget != nullptr;
+    return Natives::FPropertyOverrideData_SetBaseTarget || Natives::FPropertyOverrideData_ApplyPropertyOverridesToTarget;
 }
 
 bool FPropertyOverrideData::SetPropertyOverridesCall(void* This, const void* NewOptions, bool bClobberExisting)
@@ -876,6 +887,11 @@ void FPropertyOverrideData::HookPropertyOverrideProvider(UClass* ProviderClass, 
     const int32_t InterfaceOffset = Address ? MemberOffset - static_cast<int32_t>(Address - reinterpret_cast<uint8_t*>(Default)) : 0;
     const auto IsStrippedBody = [InterfaceOffset](uintptr_t Function)
     {
+        // 16.00 (CL-15685441 0x11183D0) keeps only mov al, 1; ret.
+        if (Finder::HasColdPieces() && Function >= Finder::TextBegin() && Function < Finder::TextEnd() && Finder::BodyIs(Function, { 0xB0, 0x01, 0xC3 }))
+        {
+            return true;
+        }
         if (Function < Finder::TextBegin() || Function >= Finder::TextEnd() || !Finder::BodyIs(Function, { 0x48, 0x83, 0xEC, 0x28, 0x49, 0x8B, 0xC0, 0x45, 0x33, 0xC9, 0x4C, 0x8D }))
         {
             return false;
@@ -1077,6 +1093,252 @@ bool FPropertyOverrideData::SetPropertyOverridesForAbilitySetCall(FPropertyOverr
     return UserOptions && SetPropertyOverridesFromOptionsCall(This, UserOptions, bClobberExisting);
 }
 
+// The defaults first, as BeginPlay's stripped SetPropertyOverrides(UserOptions, false) came before SetBaseTarget: while the
+// mode is unset nothing goes into the target (GetMutableTarget).
+bool FPropertyOverrideData::SetDefaultsAndApplyToTarget(const UPlaylistUserOptions* UserOptions)
+{
+    const uint8_t Mode = OverrideMode;
+    OverrideMode = 0;
+    SetPropertyOverrides(UserOptions, false);
+    OverrideMode = Mode;
+    return ApplyPropertyOverridesToTarget();
+}
+
+bool FPropertyOverrideData::ActorOptionsBeginPlayApplyCall(FPropertyOverrideData* This)
+{
+    const auto* const Component = reinterpret_cast<const UFortActorOptionsComponent*>(reinterpret_cast<const uint8_t*>(This) - UFortActorOptionsComponent::PlayerOptionDataOffset());
+    return This->SetDefaultsAndApplyToTarget(Component->PlayerOptions);
+}
+
+bool FPropertyOverrideData::MutatorListBeginPlayApplyCall(FPropertyOverrideData* This)
+{
+    const auto* const List = reinterpret_cast<const UFortMutatorListComponent*>(reinterpret_cast<const uint8_t*>(This) - UFortMutatorListComponent::PropertyOverrideArrayOffset());
+    const UPlaylistUserOptions* const Options = List->UserOptions;
+    return Options ? This->SetDefaultsAndApplyToTarget(Options) : This->ApplyPropertyOverridesToTarget();
+}
+
+// Core's name for UFortMutatorListComponent::AddOrUpdatePropertyOverrides' first call (16.00 0x42EA658, 15.50 0x2379CD0): the
+// Properties whose key is one of UserOptions' scoped keys. The two stripped calls came right after it.
+void* FPropertyOverrideData::GetKnownPropertyOverridesCall(UFortMutatorListComponent* This, TMap<FString, FString>* OutProperties, const TMap<FString, FString>& Properties)
+{
+    void* const Result = GetKnownPropertyOverridesOG(This, OutProperties, Properties);
+    FPropertyOverrideData& Island = This->GetMember_PropertyOverrideArray();
+    SetIslandPropertyOverridesFromMapCall(&Island, *OutProperties, true);
+    const UPlaylistUserOptions* const Options = This->UserOptions;
+    if (Options && !(UPlaylistUserOptions::HasSupportNoOverride() && Options->bSupportNoOverride))
+    {
+        Island.SetPropertyOverrides(Options, false);
+    }
+    return Result;
+}
+
+// UFortMutatorListComponent::SetPropertyOverrides, which 16.00 folds into AddOrUpdatePropertyOverrides.
+void FPropertyOverrideData::SetIslandPropertyOverridesCall(UFortMutatorListComponent* This, const TMap<FString, FString>& Properties)
+{
+    This->GetMember_PropertyOverrideArray().RevertToDefaults();
+    AddOrUpdatePropertyOverridesOG(This, Properties);
+}
+
+static void RemoveActorPropertyOverridesCall(UFortActorOptionsComponent* This, const TArray<FString>& Options)
+{
+    if (This)
+    {
+        This->RemovePropertyOverrides(Options);
+    }
+}
+
+// A class's BeginPlay with SetBaseTarget inlined: mov byte ptr [rcx+OverrideMode], <mode> between the member's lea rcx and the
+// call of ApplyPropertyOverridesToTarget. The call, or 0.
+static uintptr_t FindInlinedSetBaseTargetCall(UClass* Class, int32_t MemberOffset, int32_t OverrideModeOffset)
+{
+    UObject* const Default = Class ? Class->GetDefaultObject(false) : nullptr;
+    void** const VTable = Default ? *reinterpret_cast<void***>(Default) : nullptr;
+    for (int32_t Slot = 0; VTable && Slot < 0x100 && Finder::IsReadable(&VTable[Slot], sizeof(void*)); ++Slot)
+    {
+        const uintptr_t Function = reinterpret_cast<uintptr_t>(VTable[Slot]);
+        if (Function < Finder::TextBegin() || Function >= Finder::TextEnd())
+        {
+            break;
+        }
+        for (const auto& [Site, Target] : Finder::DecodedDirectCalls(Function))
+        {
+            if (!PassesMember(Site, MemberOffset, 0x20))
+            {
+                continue;
+            }
+            const uint8_t* const Code = reinterpret_cast<const uint8_t*>(Site);
+            for (int32_t Back = 3; Back <= 0x18; ++Back)
+            {
+                // C6 41 disp8 imm8 (the options' 1), 44 88 /r disp8 (the mutator list's r13b, 0).
+                if ((Code[-Back - 1] == 0xC6 || Code[-Back - 1] == 0x88) && (Code[-Back] & 0xC7) == 0x41 && Code[-Back + 1] == static_cast<uint8_t>(OverrideModeOffset))
+                {
+                    return Site;
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+// 16.00 (CL-15685441): the writers' bodies are as empty as before, but inlined, so none of the calls below is left. Restored at
+// what stands around them:
+// - UFortMutatorListComponent's SetPropertyOverrides and AddOrUpdatePropertyOverrides are one function now (0x42E5B24): its first
+//   call (0x42E5B4E), whose result went into SetPropertyOverrides(TMap, true) and then (UserOptions, false); the revert at
+//   AFortPlayerController::ServerUpdateGameplayOptions_Implementation's call (0x49BCF42) and in the UFunction's own native;
+// - RemovePropertyOverride and UFortActorOptionsComponent::RemovePropertyOverrides, which only split the keys (0x42F0F9C,
+//   0x46434E8): the first in the UFunction's own native, as its exec no longer passes the component; the second at its
+//   exec's call, the only one;
+// - both BeginPlays: SetBaseTarget, inlined, right after the stripped call: its call of ApplyPropertyOverridesToTarget
+//   (0x4634AD6, 0x2F10F72).
+void FPropertyOverrideData::HookInlinedCallSites(UClass* OptionsClass, UClass* MutatorListClass, int32_t GetOptionValueFromNameOffset)
+{
+#if WITH_SERVER_CODE
+    const int32_t OverrideModeOffset = static_cast<int32_t>(Member_OverrideMode.GetOffsetChecked());
+    const int32_t PlayerOptionDataOffset = UFortActorOptionsComponent::PlayerOptionDataOffset();
+    const int32_t PropertyOverrideArrayOffset = UFortMutatorListComponent::PropertyOverrideArrayOffset();
+    const auto ExecCall = [](const wchar_t* FunctionPath)
+    {
+        return reinterpret_cast<uintptr_t>(Finder::ImplementationCall(FindObject<UFunction>(nullptr, FunctionPath)));
+    };
+    const auto TargetOf = [](uintptr_t Call)
+    {
+        return Call ? Finder::RelativeTarget(Call, 1, 5) : 0;
+    };
+
+    const uintptr_t IslandWriter = TargetOf(ExecCall(L"/Script/FortniteGame.FortMutatorListComponent:SetPropertyOverrides"));
+    const bool bOneWriter = IslandWriter && IslandWriter == TargetOf(ExecCall(L"/Script/FortniteGame.FortMutatorListComponent:AddOrUpdatePropertyOverrides"));
+    // (this, OutProperties, Properties): lea rdx, [rbp+disp8] right before the writer's first call.
+    const auto WriterCalls = bOneWriter ? Finder::DecodedDirectCalls(IslandWriter) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+    const uintptr_t KnownCall = !WriterCalls.empty() && SetsUpWith(WriterCalls.front().first, { 0x48, 0x8D, 0x55 }, 4) ? WriterCalls.front().first : 0;
+
+    UFunction* const UpdateGameplayOptions = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortPlayerController:ServerUpdateGameplayOptions");
+    const int32_t UpdateIndex = UpdateGameplayOptions ? Finder::ImplementationIndex(UpdateGameplayOptions) : -1;
+    UObject* const ControllerDefault = UpdateIndex >= 0 && AFortPlayerController::StaticClass() ? AFortPlayerController::StaticClass()->GetDefaultObject(false) : nullptr;
+    const uintptr_t UpdateImplementation = ControllerDefault ? reinterpret_cast<uintptr_t>((*reinterpret_cast<void***>(ControllerDefault))[UpdateIndex]) : 0;
+    uintptr_t UpdateCall = 0;
+    for (const auto& [Site, Target] : UpdateImplementation ? Finder::DecodedDirectCalls(UpdateImplementation) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+    {
+        UpdateCall = Target == IslandWriter && !UpdateCall ? Site : UpdateCall;
+    }
+
+    const uintptr_t OptionsRemoveCall = ExecCall(L"/Script/FortniteGame.FortActorOptionsComponent:RemovePropertyOverrides");
+    const uintptr_t OptionsApplyCall = FindInlinedSetBaseTargetCall(OptionsClass, PlayerOptionDataOffset, OverrideModeOffset);
+    const uintptr_t ListApplyCall = FindInlinedSetBaseTargetCall(MutatorListClass, PropertyOverrideArrayOffset, OverrideModeOffset);
+    const uintptr_t ApplyToTarget = TargetOf(OptionsApplyCall) == TargetOf(ListApplyCall) ? TargetOf(OptionsApplyCall) : 0;
+    const uintptr_t ApplyToObject = LastCallTarget(ApplyToTarget);
+    const uintptr_t ImportPropertyData = LastCallTarget(LastCallTarget(ApplyToObject));
+
+    const uintptr_t Base = Finder::ImageBase();
+    const auto At = [Base](uintptr_t Address)
+    {
+        return Address ? Address - Base : 0;
+    };
+    if (!KnownCall || !UpdateCall || !OptionsRemoveCall || !ApplyToTarget || !ApplyToObject || !ImportPropertyData || GetOptionValueFromNameOffset < 0)
+    {
+        UE_LOG(LogFort, Error, TEXT("Finder: FPropertyOverrideData's writers are inlined into nothing, but their restoration is missing a part (island writer +0x%llX, its first call +0x%llX, ")
+            TEXT("ServerUpdateGameplayOptions' call +0x%llX, remove +0x%llX, BeginPlays' applies +0x%llX/+0x%llX, ApplyPropertyOverrideToObject +0x%llX, ImportPropertyData +0x%llX, ")
+            TEXT("GetOptionValueFromName_Internal vtable +0x%X), so device and island settings don't save"),
+            At(IslandWriter), At(KnownCall), At(UpdateCall), At(OptionsRemoveCall), At(OptionsApplyCall), At(ListApplyCall), At(ApplyToObject), At(ImportPropertyData),
+            GetOptionValueFromNameOffset);
+        return;
+    }
+    if (!UFortMutatorListComponent::HookSetPropertyOverridesNative() || !UFortMutatorListComponent::HookRemovePropertyOverrideNative())
+    {
+        UE_LOG(LogFort, Error, TEXT("Finder: UFortMutatorListComponent::SetPropertyOverrides or RemovePropertyOverride couldn't get its native, so device and island settings don't save"));
+        return;
+    }
+    Natives::FPropertyOverrideData_ApplyPropertyOverridesToTarget = reinterpret_cast<decltype(Natives::FPropertyOverrideData_ApplyPropertyOverridesToTarget)>(ApplyToTarget);
+    Natives::FPropertyOverrideData_ApplyPropertyOverrideToObject = reinterpret_cast<decltype(Natives::FPropertyOverrideData_ApplyPropertyOverrideToObject)>(ApplyToObject);
+    Natives::FPropertyOverrideMk2_ImportPropertyData = reinterpret_cast<decltype(Natives::FPropertyOverrideMk2_ImportPropertyData)>(ImportPropertyData);
+    Natives::UPlaylistUserOptionBase_GetDefaultOptionValueOffset = GetOptionValueFromNameOffset + 2 * static_cast<int32_t>(sizeof(void*));
+    GetKnownPropertyOverridesOG = reinterpret_cast<decltype(GetKnownPropertyOverridesOG)>(TargetOf(KnownCall));
+    AddOrUpdatePropertyOverridesOG = reinterpret_cast<decltype(AddOrUpdatePropertyOverridesOG)>(IslandWriter);
+
+    Hooks::RedirectCall(L"UFortMutatorListComponent::AddOrUpdatePropertyOverrides -> FPropertyOverrideData::SetPropertyOverrides", reinterpret_cast<uint8_t*>(KnownCall),
+        reinterpret_cast<void*>(&GetKnownPropertyOverridesCall));
+    Hooks::RedirectCall(L"AFortPlayerController::ServerUpdateGameplayOptions_Implementation -> UFortMutatorListComponent::SetPropertyOverrides", reinterpret_cast<uint8_t*>(UpdateCall),
+        reinterpret_cast<void*>(&SetIslandPropertyOverridesCall));
+    Hooks::RedirectCall(L"UFortActorOptionsComponent::execRemovePropertyOverrides -> RemovePropertyOverrides", reinterpret_cast<uint8_t*>(OptionsRemoveCall),
+        reinterpret_cast<void*>(&RemoveActorPropertyOverridesCall));
+    Hooks::RedirectCall(L"UFortActorOptionsComponent::BeginPlay -> FPropertyOverrideData::SetPropertyOverrides", reinterpret_cast<uint8_t*>(OptionsApplyCall),
+        reinterpret_cast<void*>(&ActorOptionsBeginPlayApplyCall));
+    Hooks::RedirectCall(L"UFortMutatorListComponent::BeginPlay -> FPropertyOverrideData::SetPropertyOverrides", reinterpret_cast<uint8_t*>(ListApplyCall),
+        reinterpret_cast<void*>(&MutatorListBeginPlayApplyCall));
+    bRestored = true;
+    HookReplProviders(OptionsClass, MutatorListClass);
+    const bool bAbilitySetOptions = HookInlinedAbilitySetOptionCalls();
+    HookPropertyOverrideProvider(OptionsClass, PlayerOptionDataOffset, L"UFortActorOptionsComponent", reinterpret_cast<void*>(&ActorOptionsGetPropertyOverrideDataHK),
+        ActorOptionsInterfaceOffset, bAbilitySetOptions ? reinterpret_cast<void*>(&ActorOptionsGetPropertyOverrideDataForUserOptionsHK) : nullptr);
+    HookPropertyOverrideProvider(MutatorListClass, PropertyOverrideArrayOffset, L"UFortMutatorListComponent", reinterpret_cast<void*>(&MutatorListGetPropertyOverrideDataHK),
+        MutatorListInterfaceOffset, bAbilitySetOptions ? reinterpret_cast<void*>(&MutatorListGetPropertyOverrideDataForUserOptionsHK) : nullptr);
+    UE_LOG(LogFort, Log, TEXT("Finder: FPropertyOverrideData's writers are inlined into nothing, restored around them (island writer +0x%llX at +0x%llX, ServerUpdateGameplayOptions +0x%llX, remove ")
+        TEXT("+0x%llX, BeginPlays +0x%llX and +0x%llX); ApplyPropertyOverridesToTarget +0x%llX, ApplyPropertyOverrideToObject +0x%llX, ImportPropertyData +0x%llX, ")
+        TEXT("GetDefaultOptionValue_Internal vtable +0x%X"),
+        At(IslandWriter), At(KnownCall), At(UpdateCall), At(OptionsRemoveCall), At(ListApplyCall), At(OptionsApplyCall), At(ApplyToTarget), At(ApplyToObject),
+        At(ImportPropertyData), Natives::UPlaylistUserOptionBase_GetDefaultOptionValueOffset);
+#endif
+}
+
+// In place of the collecting function's call of the one that gives a settings component its values (16.00 0x43CAC4C: the scope's
+// ones put in, AbilitySetOptionData emptied, InventoryItems). Both stripped calls stood around it, on the collecting function's
+// local that the devices filled (IFortPropertyOverrideProvider slot 2).
+bool FPropertyOverrideData::ApplyScopeSettingsCall(uint8_t* SettingsComponent, FPropertyOverrideData* ScopeData, void* Unused, const void* InventoryItems)
+{
+    CONTEXT Registers;
+    const bool bRead = Hooks::CallerRegisters(_ReturnAddress(), Registers);
+    const bool bResult = ApplyScopeSettingsOG(SettingsComponent, ScopeData, Unused, InventoryItems);
+    static UClass* const SettingsClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortPlayerSettingsComponentBase");
+    static UProperty* const OptionData = SettingsClass ? SettingsClass->FindPropertyByName(FName(L"AbilitySetOptionData", FNAME_Find)) : nullptr;
+    if (!bRead || !OptionData)
+    {
+        UE_LOG(LogFortCreative, Error, TEXT("PLAYER OPTIONS: the class or team's ability set options can't be read"));
+        return bResult;
+    }
+    FPropertyOverrideData* const Collected = reinterpret_cast<FPropertyOverrideData*>(Registers.Rbp + CollectedOptionDataFrameOffset);
+    SetPropertyOverridesForAbilitySetCall(Collected, *reinterpret_cast<const UPlaylistUserOptions**>(Registers.Rbp + AbilitySetOptionsFrameOffset), false);
+    SetAbilitySetOptionDataCall(reinterpret_cast<FPropertyOverrideData*>(SettingsComponent + OptionData->GetOffset_ForInternal()), *Collected, true);
+    return bResult;
+}
+
+// 16.00's HookAbilitySetOptionCalls (CL-15685441): 0x43CA7F4 collects, 0x43CAC0E calls 0x43CAC4C, the one that names
+// InventoryItems.
+bool FPropertyOverrideData::HookInlinedAbilitySetOptionCalls()
+{
+#if WITH_SERVER_CODE
+    UClass* const SettingsClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortPlayerSettingsComponentBase");
+    if (!SettingsClass || !SettingsClass->FindPropertyByName(FName(L"AbilitySetOptionData", FNAME_Find)))
+    {
+        return false;
+    }
+    for (const uintptr_t Ref : Finder::StringRefs(L"InventoryItems"))
+    {
+        const uintptr_t SetFunction = Finder::FunctionStart(Ref);
+        for (const uintptr_t Call : SetFunction ? Finder::CallsTo(SetFunction, false) : std::vector<uintptr_t>())
+        {
+            // The device asked for the options: mov rdx, [rbp+<AbilitySetOptions>]; lea r8, [rbp+<collected>]; call [rax+10h].
+            const uintptr_t Collector = Finder::FunctionStart(Call);
+            for (uintptr_t Address = Collector; Collector && Address + 11 <= Call; ++Address)
+            {
+                const uint8_t* const Code = reinterpret_cast<const uint8_t*>(Address);
+                if (Code[0] != 0x48 || Code[1] != 0x8B || Code[2] != 0x55 || Code[4] != 0x4C || Code[5] != 0x8D || Code[6] != 0x45 || Code[8] != 0xFF || Code[9] != 0x50 || Code[10] != 0x10)
+                {
+                    continue;
+                }
+                AbilitySetOptionsFrameOffset = static_cast<int8_t>(Code[3]);
+                CollectedOptionDataFrameOffset = static_cast<int8_t>(Code[7]);
+                ApplyScopeSettingsOG = reinterpret_cast<decltype(ApplyScopeSettingsOG)>(SetFunction);
+                Hooks::RedirectCall(L"class and team settings -> AbilitySetOptionData.SetPropertyOverrides", reinterpret_cast<uint8_t*>(Call), reinterpret_cast<void*>(&ApplyScopeSettingsCall));
+                UE_LOG(LogFort, Log, TEXT("Finder: the class and team settings' ability set options are inlined into nothing, restored at +0x%llX (options at rbp%+d, collected at rbp%+d)"),
+                    Call - Finder::ImageBase(), AbilitySetOptionsFrameOffset, CollectedOptionDataFrameOffset);
+                return true;
+            }
+        }
+    }
+    UE_LOG(LogFort, Error, TEXT("Finder: the class and team settings' ability set options: the function that collects them wasn't found, so the Movement Multiplier does nothing"));
+#endif
+    return false;
+}
+
 // 9.30 (CL-7095426) turns FPropertyOverrideData into a plain array whose values replicate through the world's shared list
 // (SharedPropertyIds, FPropertyOverrideDataRepl) and strips every server writer of it: the calls go into the shared
 // return-false function (0x3655E0) or the shared empty one (0x363610). Its options and island settings then never set,
@@ -1106,6 +1368,11 @@ void FPropertyOverrideData::HookCallSites(int32_t GetOptionValueFromNameOffset)
         || !Member_OverrideMode.IsAvailable() || !Member_MutableObject.IsAvailable() || Member_PendingPropertyIds.GetOffsetChecked() + 0x10 + 0x8 != Member_OverrideMode.GetOffsetChecked())
     {
         UE_LOG(LogFort, Error, TEXT("Finder: FPropertyOverrideData has 9.30's shared values but not its layout (0x50, FPropertyOverrideMk2 0x48, FPropertyOverrideRepl 0x88), so device and island settings aren't restored"));
+        return;
+    }
+    if (Finder::HasColdPieces())
+    {
+        HookInlinedCallSites(OptionsClass, MutatorListClass, GetOptionValueFromNameOffset);
         return;
     }
     const int32_t OverrideModeOffset = static_cast<int32_t>(Member_OverrideMode.GetOffsetChecked());

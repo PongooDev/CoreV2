@@ -74,7 +74,7 @@ void AFortMinigameScoreRegistry::HookNatives()
         return;
     }
     uint8_t* NativeCall = Finder::ImplementationCall(Function);
-    if (!NativeCall || !Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5)))
+    if (!Finder::ExecHasNoBody(Function) && (!NativeCall || !Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5))))
     {
         UE_LOG(LogMinigame, Log, TEXT("Finder: AFortMinigameScoreRegistry::RecordScore is native in this build"));
         return;

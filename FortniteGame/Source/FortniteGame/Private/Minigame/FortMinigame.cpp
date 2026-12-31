@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Minigame/FortMinigame.h"
+#include "Minigame/FortMinigameManager.h"
 #include "Minigame/FortMinigameStatFilter.h"
 #include "Containers/Map.h"
 #include "Containers/UnrealString.h"
@@ -52,6 +53,7 @@
 #include "Algo/Find.h"
 
 // Finder's results stay std::vector by rule; Algo::Find scans them.
+#include <algorithm>
 #include <vector>
 
 DEFINE_LOG_CATEGORY_STATIC(LogMinigame, Log, All);
@@ -2316,11 +2318,16 @@ static TArray<int32_t> LoadMinusJoinImmediatelyDisplacements(uintptr_t Function,
             {
                 continue;
             }
+            // 16.00's SetMinigameState (0x47BF710) loads its 1 in between: mov ecx, [rdi+0A00h]; mov esi, 1; lea eax, [rcx-2].
+            if (Finder::HasColdPieces() && (Code[6] & 0xF8) == 0xB8 && (Code[6] & 0x07) != Register && At + 14 <= End)
+            {
+                Code += 5;
+            }
             const bool bLea = Code[6] == 0x8D && (Code[7] & 0xC0) == 0x40 && (Code[7] & 0x07) == Register && static_cast<int8_t>(Code[8]) == -Value;
             const bool bSub = bSubtract && Code[6] == 0x83 && Code[7] == (0xE8 | Register) && static_cast<int8_t>(Code[8]) == Value;
             if (bLea || bSub)
             {
-                Displacements.Add(*reinterpret_cast<const int32_t*>(Code + 2));
+                Displacements.Add(*reinterpret_cast<const int32_t*>(At + 2));
             }
         }
     }
@@ -2520,6 +2527,38 @@ static void AssignPlayerToDefaultClassCall(AFortMinigame* This, AFortPlayerState
     This->AssignPlayerToDefaultClass(PlayerState, false);
 }
 
+DEFINE_FUNCTION(AFortMinigame::execSetClassSlotForPlayer)
+{
+    P_GET_OBJECT(AFortPlayerState, Z_Param_PlayerState);
+    P_GET_PROPERTY(UByteProperty, Z_Param_NewClassSlot);
+    FScriptDelegate Z_Param_OnComplete;
+    P_STACK.StepCompiledIn<UDelegateProperty>(&Z_Param_OnComplete);
+    P_GET_UBOOL(Z_Param_bRespawnPlayer);
+    P_GET_UBOOL(Z_Param_bResetCurrentVitals);
+    P_GET_UBOOL(Z_Param_bClearAllItems);
+    P_GET_PROPERTY(UFloatProperty, Z_Param_ClassSwitchDelay);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    *static_cast<bool*>(RESULT_PARAM) = static_cast<AFortMinigame*>(Context)->SetClassSlotForPlayer(Z_Param_PlayerState, Z_Param_NewClassSlot, Z_Param_OnComplete, Z_Param_bRespawnPlayer,
+        Z_Param_bResetCurrentVitals, Z_Param_bClearAllItems, Z_Param_ClassSwitchDelay);
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(AFortMinigame::execNotifyStatEvent)
+{
+    P_GET_PROPERTY(UByteProperty, Z_Param_Type);
+    P_GET_OBJECT(UObject, Z_Param_TargetObject);
+    P_GET_OBJECT(AFortPlayerController, Z_Param_PlayerController);
+    P_GET_STRUCT(FGameplayTagContainer, Z_Param_TargetTags);
+    P_GET_STRUCT(FGameplayTagContainer, Z_Param_SourceTags);
+    P_GET_STRUCT(FGameplayTagContainer, Z_Param_ContextTags);
+    P_GET_PROPERTY(UIntProperty, Z_Param_Count);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<AFortMinigame*>(Context)->NotifyStatEvent(Z_Param_Type, Z_Param_TargetObject, Z_Param_PlayerController, Z_Param_TargetTags, Z_Param_SourceTags, Z_Param_ContextTags, Z_Param_Count);
+    P_NATIVE_END;
+}
+
 DEFINE_FUNCTION(AFortMinigame::execCancelPendingClassSlotChange)
 {
     P_GET_OBJECT(AFortPlayerState, Z_Param_PlayerState);
@@ -2598,7 +2637,7 @@ void AFortMinigame::HookLapTimeNative()
     {
         return;
     }
-    if (!Finder::StrippedBodyCall(LapTime, &Finder::IsStubFunction))
+    if (!Finder::HasStrippedBody(LapTime))
     {
         UE_LOG(LogMinigame, Log, TEXT("Finder: AFortMinigame::SetLapTimeStat isn't stripped in this build, left alone"));
         return;
@@ -2619,7 +2658,7 @@ void AFortMinigame::HookLapTimeNative()
     {
         return;
     }
-    if (!Finder::StrippedBodyCall(TimeAlive, &Finder::IsStubFunction))
+    if (!Finder::HasStrippedBody(TimeAlive))
     {
         UE_LOG(LogMinigame, Log, TEXT("Finder: AFortMinigame::SetTimeAliveStat isn't stripped in this build, left alone"));
         return;
@@ -2866,7 +2905,9 @@ void AFortMinigame::HookClassSlotNatives()
     const int32_t ClassSlotOffset = FMinigamePlayer::GetClassSlotIndexOffset();
     const bool bReflected = ClassSlotOffset >= 0 && Member_PlayerArray.IsAvailable() && FMinigamePlayer::HasTeleportingOrRespawning() && Member_PreviousState.IsAvailable()
         && Member_ClassResetType.IsAvailable() && Member_OnPlayerClassApplied.IsAvailable() && Member_OnPlayerClassRemoved.IsAvailable() && FindStaticFunction_GetDefaultClassSlot();
-    if (!SetCall || !Finder::ExecRunsStub(CancelPending))
+    const bool bClearItemsParameter = SetClassSlot->FindPropertyByName(FName(L"bClearAllItems", FNAME_Find)) != nullptr;
+    const bool bSetHasNoBody = bClearItemsParameter && Finder::ExecHasNoBody(SetClassSlot) && (Natives::FFrame_Step || Finder::ResolveScriptFrame());
+    if ((!SetCall && !bSetHasNoBody) || !Finder::ExecRunsStub(CancelPending))
     {
         UE_LOG(LogMinigame, Log, TEXT("Finder: AFortMinigame::SetClassSlotForPlayer and CancelPendingClassSlotChange aren't both stripped in this build, left alone"));
         return;
@@ -2876,10 +2917,16 @@ void AFortMinigame::HookClassSlotNatives()
         UE_LOG(LogMinigame, Error, TEXT("Finder: AFortMinigame's class members aren't as expected (ClassSlotIndex %d), so Creative classes aren't restored"), ClassSlotOffset);
         return;
     }
-    const bool bClearItemsParameter = SetClassSlot->FindPropertyByName(FName(L"bClearAllItems", FNAME_Find)) != nullptr;
     const bool bResetVitalsParameter = SetClassSlot->FindPropertyByName(FName(L"bResetCurrentVitals", FNAME_Find)) != nullptr;
-    Hooks::RedirectCall(L"AFortMinigame::SetClassSlotForPlayer", SetCall, bClearItemsParameter ? reinterpret_cast<void*>(&SetClassSlotForPlayerClearItemsCall)
-        : bResetVitalsParameter ? reinterpret_cast<void*>(&SetClassSlotForPlayerCall) : reinterpret_cast<void*>(&SetClassSlotForPlayerDelayCall));
+    if (SetCall)
+    {
+        Hooks::RedirectCall(L"AFortMinigame::SetClassSlotForPlayer", SetCall, bClearItemsParameter ? reinterpret_cast<void*>(&SetClassSlotForPlayerClearItemsCall)
+            : bResetVitalsParameter ? reinterpret_cast<void*>(&SetClassSlotForPlayerCall) : reinterpret_cast<void*>(&SetClassSlotForPlayerDelayCall));
+    }
+    else
+    {
+        SetClassSlot->SetNativeFunc(&execSetClassSlotForPlayer);
+    }
     CancelPending->SetNativeFunc(&execCancelPendingClassSlotChange);
     bClassSlotsRestored = true;
 
@@ -2896,7 +2943,13 @@ void AFortMinigame::HookClassSlotNatives()
             SetDefault = Target;
         }
     }
-    const auto DefaultCalls = SetDefault ? Finder::CallsTo(SetDefault, false) : decltype(Finder::CallsTo(0, false))();
+    auto DefaultCalls = SetDefault ? Finder::CallsTo(SetDefault, false) : decltype(Finder::CallsTo(0, false))();
+    // 16.00 (CL-15685441) folds GetDefaultClassSlot into it (0x47AC134): that exec (0x4DCEFE4) calls it for the slot and keeps the build's.
+    if (Finder::HasColdPieces())
+    {
+        const uintptr_t GetDefaultExec = reinterpret_cast<uintptr_t>(FindStaticFunction_GetDefaultClassSlot()->GetNativeFunc());
+        DefaultCalls.erase(std::remove_if(DefaultCalls.begin(), DefaultCalls.end(), [GetDefaultExec](uintptr_t Call) { return Finder::FunctionStart(Call) == GetDefaultExec; }), DefaultCalls.end());
+    }
     int32_t Redirected = 0;
     if (DefaultCalls.size() == 2)
     {
@@ -2905,8 +2958,8 @@ void AFortMinigame::HookClassSlotNatives()
             Redirected += Hooks::RedirectCall(L"AFortMinigame's default class (stripped SetClassSlotForPlayer)", reinterpret_cast<uint8_t*>(Call), reinterpret_cast<void*>(&AssignPlayerToDefaultClassCall)) ? 1 : 0;
         }
     }
-    UE_LOG(LogMinigame, Log, TEXT("Finder: AFortMinigame::SetClassSlotForPlayer (call at 0x%llX) and CancelPendingClassSlotChange are stripped, restored; the default class 0x%llX at %d of %llu calls"),
-        reinterpret_cast<uintptr_t>(SetCall) - Finder::ImageBase(), SetDefault ? SetDefault - Finder::ImageBase() : 0, Redirected, DefaultCalls.size());
+    UE_LOG(LogMinigame, Log, TEXT("Finder: AFortMinigame::SetClassSlotForPlayer (call at 0x%llX, 0: native) and CancelPendingClassSlotChange are stripped, restored; the default class 0x%llX at %d of %llu calls"),
+        SetCall ? reinterpret_cast<uintptr_t>(SetCall) - Finder::ImageBase() : 0, SetDefault ? SetDefault - Finder::ImageBase() : 0, Redirected, DefaultCalls.size());
     if (Redirected != 2)
     {
         UE_LOG(LogMinigame, Error, TEXT("Finder: AFortMinigame's default class isn't restored for players who join or respawn"));
@@ -3188,7 +3241,7 @@ void AFortMinigame::HookNatives()
         for (const auto& [StatAdd, Exec] : StatAdds)
         {
             uint8_t* Call = StatAdd ? Finder::ImplementationCall(StatAdd) : nullptr;
-            if (Call && Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(Call), 1, 5)))
+            if ((Call && Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(Call), 1, 5))) || Finder::ExecHasNoBody(StatAdd))
             {
                 StatAdd->SetNativeFunc(Exec);
                 ++Restored;
@@ -3201,10 +3254,24 @@ void AFortMinigame::HookNatives()
         UFunction* const Notify = Restored == 3 ? FindStaticFunction_NotifyStatEvent() : nullptr;
         uint8_t* const ExecCall = Notify && Member_TrackedStats.IsAvailable() && FindStaticFunction_GetBucketForPlayerState() && UFortMinigameStatFilter::StaticClass()
             && UFortMinigameStatFilter::FindStaticFunction_Matches() ? Finder::ImplementationCall(Notify) : nullptr;
-        const uintptr_t Body = ExecCall ? Finder::RelativeTarget(reinterpret_cast<uintptr_t>(ExecCall), 1, 5) : 0;
-        const auto Callers = Body ? Finder::CallsTo(Body, false) : decltype(Finder::CallsTo(0, false))();
-        if (Body && Callers.size() <= 2 && Algo::Find(Callers, reinterpret_cast<uintptr_t>(ExecCall)))
+        uintptr_t Body = ExecCall ? Finder::RelativeTarget(reinterpret_cast<uintptr_t>(ExecCall), 1, 5) : 0;
+        // 16.00 (CL-15685441) has the body inlined in its exec (0x4DD3468): the copy left (0x47B4448) is the last call of
+        // SendStatEventWithTags' body (0x47E1608), and the UFunction gets Core's native.
+        const bool bExecHasBody = ExecCall && Finder::HasColdPieces() && (Natives::FFrame_Step || Finder::ResolveScriptFrame());
+        if (bExecHasBody)
         {
+            UFunction* const Send = UFortMinigameManager::StaticClass() ? UFortMinigameManager::FindStaticFunction_SendStatEventWithTags() : nullptr;
+            uint8_t* const SendCall = Send ? Finder::ImplementationCall(Send) : nullptr;
+            const auto SendCalls = SendCall ? Finder::DecodedDirectCalls(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(SendCall), 1, 5)) : decltype(Finder::DecodedDirectCalls(0))();
+            Body = !SendCalls.empty() && Finder::ReadsMemberAt(SendCalls.back().second, static_cast<int32_t>(Member_CurrentState.GetOffsetChecked())) ? SendCalls.back().second : 0;
+        }
+        const auto Callers = Body ? Finder::CallsTo(Body, false) : decltype(Finder::CallsTo(0, false))();
+        if (Body && Callers.size() <= 2 && (bExecHasBody || Algo::Find(Callers, reinterpret_cast<uintptr_t>(ExecCall))))
+        {
+            if (bExecHasBody)
+            {
+                Notify->SetNativeFunc(&execNotifyStatEvent);
+            }
             NotifyStatEventOG = reinterpret_cast<decltype(NotifyStatEventOG)>(Body);
             int32_t Redirected = 0;
             for (const uintptr_t Call : Callers)

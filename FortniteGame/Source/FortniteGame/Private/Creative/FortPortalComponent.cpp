@@ -341,8 +341,8 @@ void UFortPortalComponent::HookNatives()
     {
         return;
     }
-    const bool bStripped = Finder::StrippedBodyCall(SetLinkCode, &Finder::IsStubFunction) != nullptr;
-    const bool bCompleteStripped = Finder::StrippedBodyCall(SetLinkCodeComplete, &Finder::IsStubFunction) != nullptr;
+    const bool bStripped = Finder::HasStrippedBody(SetLinkCode);
+    const bool bCompleteStripped = Finder::HasStrippedBody(SetLinkCodeComplete);
     if (bStripped && bCompleteStripped)
     {
         SetLinkCode->SetNativeFunc(&execServerSetLinkCode);

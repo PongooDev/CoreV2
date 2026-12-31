@@ -21,6 +21,10 @@ static TWeakObjectPtr<UWorld> PlayingByDefaultWorld;
 // A parameterless exec ("Code += !!Code", then "jmp Body") whose body is the shared empty function.
 static bool ExecJumpsToStub(UFunction* Function)
 {
+    if (Finder::ExecHasNoBody(Function))
+    {
+        return true;
+    }
     const uintptr_t Exec = Function ? reinterpret_cast<uintptr_t>(Function->GetNativeFunc()) : 0;
     if (!Exec)
     {

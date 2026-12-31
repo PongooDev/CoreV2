@@ -699,12 +699,13 @@ void AFortAthenaCreativePortal::HookNatives()
     const auto Restore = [](UFunction* Function, FNativeFuncPtr Native, const wchar_t* Name)
     {
         uint8_t* Call = Function ? Finder::ImplementationCall(Function) : nullptr;
-        if (!Call)
+        const bool bNoBody = Finder::ExecHasNoBody(Function);
+        if (!Call && !bNoBody)
         {
             UE_LOG(LogFortCreative, Error, TEXT("Finder: AFortAthenaCreativePortal::%s's native call not found"), Name);
             return;
         }
-        if (!Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(Call), 1, 5)))
+        if (!bNoBody && !Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(Call), 1, 5)))
         {
             UE_LOG(LogFortCreative, Log, TEXT("Finder: AFortAthenaCreativePortal::%s is native in this build"), Name);
             return;

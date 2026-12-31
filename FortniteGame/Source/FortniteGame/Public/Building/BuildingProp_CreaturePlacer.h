@@ -35,6 +35,8 @@ private:
     static void MinigameStateChangedHK(ABuildingProp_CreaturePlacer* This, uint8_t NewMinigameState);
     static void MinigameStateChangedOfMinigameHK(ABuildingProp_CreaturePlacer* This, AFortMinigame* Minigame, uint8_t NewMinigameState);
     // NotifyAIPawnKilled's lost CreatureKilledTransmitComponent->SendTriggerMessage(Killer).
+    static void NotifyAIPawnKilledHK(ABuildingProp_CreaturePlacer* This, void* Pawn, AController* Killer);
+    static inline void (*NotifyAIPawnKilledOG)(ABuildingProp_CreaturePlacer* This, void* Pawn, AController* Killer) = nullptr;
     static void SendCreatureKilledMessageCall(UFortGameplayTriggerMessageComponent* TransmitComponent, AController* Killer);
     // The state the build's body spawns the rift on (10.40: EFortMinigameState::Setup); false where the body has no
     // stripped spawn (10.10-10.31 only switch a rift on there, and who spawned it isn't known).

@@ -79,12 +79,16 @@ bool ABuildingProp_CreaturePlacer::IsSwitchOnOnly(uintptr_t Function)
 {
     // 11.01 0x14FD8E0: "cmp byte ptr [rcx+bEnabledOnGameState], 0; jz; cmp dl, [rcx+GameStateEnable]; jnz". 11.20 (CL-10297577
     // 0x15C84C0) has the state in r8b, after the minigame. 13.30 (0x20FE340) stores it between the first compare and its
-    // jump: "mov [rcx+CurrentMinigameState], r8b".
+    // jump: "mov [rcx+CurrentMinigameState], r8b". 16.00 (0x44AFAE4) starts with "sub rsp, 28h", its switch being a call.
     if (!Function || !Member_bEnabledOnGameState.IsAvailable() || !Member_GameStateEnable.IsAvailable())
     {
         return false;
     }
     const uint8_t* Code = reinterpret_cast<const uint8_t*>(Function);
+    if (Finder::HasColdPieces() && Code[0] == 0x48 && Code[1] == 0x83 && Code[2] == 0xEC)
+    {
+        Code += 4;
+    }
     if (Code[0] != 0x80 || Code[1] != 0xB9 || *reinterpret_cast<const int32_t*>(Code + 2) != Member_bEnabledOnGameState.GetOffsetChecked() || Code[6] != 0x00)
     {
         return false;
@@ -154,6 +158,16 @@ void ABuildingProp_CreaturePlacer::SendCreatureKilledMessageCall(UFortGameplayTr
 #endif
 }
 
+void ABuildingProp_CreaturePlacer::NotifyAIPawnKilledHK(ABuildingProp_CreaturePlacer* This, void* Pawn, AController* Killer)
+{
+    UFortGameplayTriggerMessageComponent* const TransmitComponent = This->CreatureKilledTransmitComponent;
+    if (TransmitComponent && Killer)
+    {
+        SendCreatureKilledMessageCall(TransmitComponent, Killer);
+    }
+    NotifyAIPawnKilledOG(This, Pawn, Killer);
+}
+
 void ABuildingProp_CreaturePlacer::HookCallSites()
 {
 #if WITH_SERVER_CODE
@@ -195,6 +209,20 @@ void ABuildingProp_CreaturePlacer::HookCallSites()
                 UE_LOG(LogFort, Log, TEXT("Finder: ABuildingProp_CreaturePlacer::NotifyAIPawnKilled (slot 0x%X) lost its SendTriggerMessage call (+0x%llX), restored"),
                     Index, reinterpret_cast<uintptr_t>(Code + 20) - Finder::ImageBase());
             }
+            return;
+        }
+    }
+    // 16.00 (CL 15685441, slot 0x1DB, 0x44B0488) inlined the empty function away and the checks with it; left is the last line
+    // of 15.50's (0x260A1B0): mov byte ptr [rcx+0CC8h], 0; ret.
+    for (int32_t Index = DestroyRiftSlot + 1; Finder::HasColdPieces() && VTable && DestroyRiftSlot >= 0 && Index <= DestroyRiftSlot + 6; ++Index)
+    {
+        const uint8_t* const Code = static_cast<const uint8_t*>(VTable[Index]);
+        const int32_t Written = Code[0] == 0xC6 && Code[1] == 0x81 && Code[6] == 0x00 && Code[7] == 0xC3 ? *reinterpret_cast<const int32_t*>(Code + 2) : 0;
+        if (Written > Member_CreatureKilledTransmitComponent.GetOffsetChecked() && Written < Class->GetPropertiesSize())
+        {
+            Hooks::SwapVTable(L"ABuildingProp_CreaturePlacer::NotifyAIPawnKilled", VTable, Index, reinterpret_cast<void*>(&NotifyAIPawnKilledHK), reinterpret_cast<void**>(&NotifyAIPawnKilledOG));
+            UE_LOG(LogFort, Log, TEXT("Finder: ABuildingProp_CreaturePlacer::NotifyAIPawnKilled (slot 0x%X, 0x%llX) lost its SendTriggerMessage call, restored"),
+                Index, reinterpret_cast<uintptr_t>(Code) - Finder::ImageBase());
             return;
         }
     }

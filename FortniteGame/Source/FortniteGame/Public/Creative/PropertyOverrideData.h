@@ -13,6 +13,7 @@
 #include <cstring>
 #include <new>
 
+class UFortMutatorListComponent;
 class UObject;
 class UPlaylistUserOptionBase;
 class UPlaylistUserOptions;
@@ -188,6 +189,23 @@ private:
     // The class and team settings' ability set options (UFortPlayerSettingsComponentBase::AbilitySetOptionData). False where
     // the build has no stripped calls for them.
     static bool HookAbilitySetOptionCalls();
+    // 16.00 on (Finder::HasColdPieces), where the build inlines the writers' empty bodies and has none of the calls left: the
+    // same restoration from the calls around them. See the .cpp.
+    static void HookInlinedCallSites(UClass* OptionsClass, UClass* MutatorListClass, int32_t GetOptionValueFromNameOffset);
+    static bool HookInlinedAbilitySetOptionCalls();
+    // Both BeginPlays' inlined SetBaseTarget: its call of ApplyPropertyOverridesToTarget.
+    static bool ActorOptionsBeginPlayApplyCall(FPropertyOverrideData* This);
+    static bool MutatorListBeginPlayApplyCall(FPropertyOverrideData* This);
+    bool SetDefaultsAndApplyToTarget(const UPlaylistUserOptions* UserOptions);
+    static void* GetKnownPropertyOverridesCall(UFortMutatorListComponent* This, TMap<FString, FString>* OutProperties, const TMap<FString, FString>& Properties);
+    static inline void* (*GetKnownPropertyOverridesOG)(UFortMutatorListComponent* This, TMap<FString, FString>* OutProperties, const TMap<FString, FString>& Properties) = nullptr;
+    static void SetIslandPropertyOverridesCall(UFortMutatorListComponent* This, const TMap<FString, FString>& Properties);
+    static inline void (*AddOrUpdatePropertyOverridesOG)(UFortMutatorListComponent* This, const TMap<FString, FString>& Properties) = nullptr;
+    static bool ApplyScopeSettingsCall(uint8_t* SettingsComponent, FPropertyOverrideData* ScopeData, void* Unused, const void* InventoryItems);
+    static inline bool (*ApplyScopeSettingsOG)(uint8_t* SettingsComponent, FPropertyOverrideData* ScopeData, void* Unused, const void* InventoryItems) = nullptr;
+    // From the collecting function's rbp: what it collected for AbilitySetOptionData, and its AbilitySetOptions parameter.
+    static inline int32_t CollectedOptionDataFrameOffset = 0;
+    static inline int32_t AbilitySetOptionsFrameOffset = 0;
     static bool SetPropertyOverridesForAbilitySetCall(FPropertyOverrideData* This, const UPlaylistUserOptions* UserOptions, bool bClobberExisting);
     static bool SetAbilitySetOptionDataCall(FPropertyOverrideData* This, const FPropertyOverrideData& Other, bool bClobberExisting);
     // UFortActorOptionsComponent's and UFortMutatorListComponent's IFortPropertyOverrideProvider::GetPropertyOverrideData(

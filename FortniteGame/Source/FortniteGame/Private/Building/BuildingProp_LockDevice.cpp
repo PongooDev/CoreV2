@@ -277,6 +277,10 @@ DEFINE_FUNCTION(ABuildingProp_LockDevice::execHandleLockableObjectDestruction)
 // parameter, then "call nullsub").
 static bool ExecCallsStub(UFunction* Function)
 {
+    if (Finder::ExecHasNoBody(Function))
+    {
+        return true;
+    }
     const uintptr_t Exec = Function ? reinterpret_cast<uintptr_t>(Function->GetNativeFunc()) : 0;
     const uintptr_t End = Exec ? Finder::FunctionEnd(Exec) : 0;
     if (!Exec || !End || End - Exec > 0x200)

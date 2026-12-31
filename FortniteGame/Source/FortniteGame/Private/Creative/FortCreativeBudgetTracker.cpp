@@ -103,6 +103,36 @@ static bool IsSameAsset(const FSoftObjectPtr& A, const FSoftObjectPtr& B)
     return A.ObjectID.AssetPathName == B.ObjectID.AssetPathName && A.ObjectID.SubPathString == B.ObjectID.SubPathString;
 }
 
+// A dependency in the cost table's entry (16.00 0x464DDB8 copies them out, 0x40 bytes each; CostUsedByAssets 0x464C3BC reads
+// the asset at +0x10 and the cost at +0x38).
+struct FCreativeAssetDependencyCost
+{
+    FString Name;
+    FSoftObjectPtr Asset;
+    int32_t Cost = 0;
+};
+
+// What CostUsedByActors gave out as OutDependencies before 16.00: each dependency of the actor's class, counted, unless the
+// class is on the island already.
+static void FindNewDependencies(FFortCreativeBudgetTracker& Tracker, const FSoftObjectPtr& Asset, FFortCreativeAssetCountMap& OutDependencies)
+{
+    static_assert(sizeof(FCreativeAssetDependencyCost) == 0x40);
+    if (FindAssetId(Tracker.AssetToInstances(), Asset) != -1)
+    {
+        return;
+    }
+    using FFindAssetCost = bool (*)(const FSoftObjectPtr*, int32_t*, TArray<FCreativeAssetDependencyCost>*, uint8_t);
+    int32_t Cost = 0;
+    TArray<FCreativeAssetDependencyCost> Dependencies;
+    if (reinterpret_cast<FFindAssetCost>(Natives::FFortCreativeBudgetTracker_FindAssetCost)(&Asset, &Cost, &Dependencies, 0))
+    {
+        for (const FCreativeAssetDependencyCost& Dependency : Dependencies)
+        {
+            AddAssetCount(OutDependencies, Dependency.Asset, 1);
+        }
+    }
+}
+
 // TSoftClassPtr<AActor>(Actor->GetClass()), as CostUsedByActors makes it.
 static FSoftObjectPtr ActorAsset(const AActor* Actor)
 {
@@ -150,6 +180,10 @@ bool FFortCreativeBudgetTracker::AddActorInternal(AActor* Actor)
         FFortCreativeAssetCountMap Dependencies;
         const uint8_t Category = Budget.Category;
         Budget.UsedBudget = Budget.UsedBudget + CostUsedByActors(this, Actor, Category, false, &Dependencies);
+        if (Category == 0 && Natives::FFortCreativeBudgetTracker_FindAssetCost)
+        {
+            FindNewDependencies(*this, ActorAsset(Actor), Dependencies);
+        }
         if (Category == 0)
         {
             for (const auto& Dependency : Dependencies)
@@ -236,6 +270,24 @@ void FFortCreativeBudgetTracker::RemoveActorInternal(AActor* Actor)
         FFortCreativeBudget& Budget = BudgetList[Index];
         FFortCreativeAssetCountMap Dependencies;
         const uint8_t Category = Budget.Category;
+        if (Natives::FFortCreativeBudgetTracker_FindAssetCost)
+        {
+            // 16.00's CostUsedByActors can't be told of a removal, which leaves out the dependencies other assets still use:
+            // with this actor's taken out of UsedAssetDependencies first, adding it again costs the same.
+            if (Category == 0)
+            {
+                FindNewDependencies(*this, Asset, Dependencies);
+                for (const auto& Dependency : Dependencies)
+                {
+                    if (int32_t* Used = FindAssetCount(UsedAssetDependencies(), Dependency.Key))
+                    {
+                        *Used -= Dependency.Value;
+                    }
+                }
+            }
+            Budget.UsedBudget = Budget.UsedBudget - CostUsedByActors(this, Actor, Category, false, nullptr);
+            continue;
+        }
         Budget.UsedBudget = Budget.UsedBudget - CostUsedByActors(this, Actor, Category, true, &Dependencies);
         if (Category == 0)
         {

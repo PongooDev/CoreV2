@@ -135,8 +135,16 @@ void UPlayspaceComponent_PlayerSpawning::HookNatives()
     // missing. A build that kept the call has another end and isn't matched.
     static constexpr int32_t Pattern[] = { 0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0xD9, 0xE8, -1, -1, -1, -1, 0x83, 0xF8, 0x03, 0x75, -1, 0x80, 0xBB, -1, -1, -1, -1, 0x00, 0x74, -1,
         0x48, 0x83, 0xBB, -1, -1, -1, -1, 0x00, 0x74, -1, 0x48, 0x83, 0xC4, 0x20, 0x5B, 0xE9, -1, -1, -1, -1, 0x48, 0x83, 0xC4, 0x20, 0x5B, 0xC3 };
-    const uintptr_t UserAdded = Finder::FindBytes(Finder::TextBegin(), Finder::TextEnd(), Pattern, std::size(Pattern));
-    const bool bUnique = UserAdded && !Finder::FindBytes(UserAdded + 1, Finder::TextEnd(), Pattern, std::size(Pattern));
+    // 16.00 (CL-15685441, 0x3C145B0, bound at 0x3C1374D) reads the owner's role itself and only then the flag.
+    static constexpr int32_t Pattern1600[] = { 0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x81, -1, -1, -1, -1, 0x48, 0x85, 0xC0, 0x74, -1, 0x0F, 0xB6, 0x90, -1, -1, -1, -1, 0xEB, -1, 0x33, 0xD2, 0x83, 0xFA, 0x03,
+        0x75, -1, 0x80, 0xB9, -1, -1, -1, -1, 0x00, 0x74, -1, 0x48, 0x85, 0xC0, 0x74, -1, 0xE8, -1, -1, -1, -1, 0x48, 0x83, 0xC4, 0x28, 0xC3 };
+    uintptr_t UserAdded = Finder::FindBytes(Finder::TextBegin(), Finder::TextEnd(), Pattern, std::size(Pattern));
+    bool bUnique = UserAdded && !Finder::FindBytes(UserAdded + 1, Finder::TextEnd(), Pattern, std::size(Pattern));
+    if (!UserAdded && Finder::HasColdPieces())
+    {
+        UserAdded = Finder::FindBytes(Finder::TextBegin(), Finder::TextEnd(), Pattern1600, std::size(Pattern1600));
+        bUnique = UserAdded && !Finder::FindBytes(UserAdded + 1, Finder::TextEnd(), Pattern1600, std::size(Pattern1600));
+    }
     GetSpawnInfoIndex = FindGetSpawnInfoIndex();
     if (!bUnique || GetSpawnInfoIndex < 0 || !FPlayspaceSpawningInfo::StaticStruct() || !UPlayspaceGameStateComponent_PlayerSpawningManager::StaticClass())
     {

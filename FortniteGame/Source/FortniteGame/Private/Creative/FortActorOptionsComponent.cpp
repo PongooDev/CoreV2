@@ -25,6 +25,11 @@ DEFINE_LOG_CATEGORY_STATIC(LogFortCreative, Log, All);
 // (mov [reg+20h], r8). The call's address, or 0.
 static uintptr_t ExecImplementationCall(UFunction* Function)
 {
+    // 16.00 on sets the arguments up between the store and the call.
+    if (Finder::HasColdPieces())
+    {
+        return reinterpret_cast<uintptr_t>(Finder::ImplementationCall(Function));
+    }
     const uintptr_t Exec = Function ? reinterpret_cast<uintptr_t>(Function->GetNativeFunc()) : 0;
     if (!Exec || !Finder::IsReadable(reinterpret_cast<const void*>(Exec), 0x100))
     {
@@ -118,16 +123,7 @@ bool UFortActorOptionsComponent::SetPropertyOverrideValues(const TMap<FString, F
     {
         return false;
     }
-    if (AFortVolumeManager* VolumeManager = AFortVolumeManager::Get(this))
-    {
-        AFortVolume* Volume = VolumeManager->GetVolumeForActor(Owner);
-        if (Volume && Volume->VolumeState != EVolumeState::ReadOnly && !Volume->bNeverAllowSaving)
-        {
-            VolumeManager->ResaveActorWithVolume(Owner, Volume);
-        }
-    }
-    Owner->ForceNetUpdate();
-    OnAnyPropertyChanged.ProcessMulticastDelegate(nullptr);
+    SaveChangedOptions(Owner);
     UE_LOG(LogFortCreative, Log, TEXT("SetPropertyOverrideValues: %s takes %d option value(s)"), *Owner->GetName(), NewOptions.Num());
     if (FPropertyOverrideData::IsRestored())
     {
@@ -144,6 +140,47 @@ bool UFortActorOptionsComponent::SetPropertyOverrideValues(const TMap<FString, F
         }
     }
     return true;
+}
+
+void UFortActorOptionsComponent::SaveChangedOptions(AActor* Owner)
+{
+    if (AFortVolumeManager* VolumeManager = AFortVolumeManager::Get(this))
+    {
+        AFortVolume* Volume = VolumeManager->GetVolumeForActor(Owner);
+        if (Volume && Volume->VolumeState != EVolumeState::ReadOnly && !Volume->bNeverAllowSaving)
+        {
+            VolumeManager->ResaveActorWithVolume(Owner, Volume);
+        }
+    }
+    Owner->ForceNetUpdate();
+    OnAnyPropertyChanged.ProcessMulticastDelegate(nullptr);
+}
+
+// 15.50's (CL-15526472 0x28893A0 on, less its stripped RemovePropertyOverride): the save only when an option was removed.
+void UFortActorOptionsComponent::RemovePropertyOverrides(const TArray<FString>& Options)
+{
+    AActor* const Owner = GetOwner();
+    if (!Owner || Owner->Role != ROLE_Authority)
+    {
+        return;
+    }
+    int32_t Removed = 0;
+    for (const FString& Option : Options)
+    {
+        FString PropertyScope;
+        FString PropertyName;
+        if (!Option.Split(L":", &PropertyScope, &PropertyName))
+        {
+            PropertyScope = FString();
+            PropertyName = Option;
+        }
+        Removed += GetMember_PlayerOptionData().RemovePropertyOverride(PropertyName, PropertyScope) ? 1 : 0;
+    }
+    if (Removed > 0)
+    {
+        SaveChangedOptions(Owner);
+        UE_LOG(LogFortCreative, Log, TEXT("RemovePropertyOverrides: %s resets %d of %d option(s)"), *Owner->GetName(), Removed, Options.Num());
+    }
 }
 
 // 9.21's (CL-6922310 0x13CBAC0). The level save's ApplyTemplate (9.30 0x1695480) reads a component's saved properties
@@ -273,6 +310,16 @@ bool UFortActorOptionsComponent::SetPropertyOverrideValuesCall(UFortActorOptions
     return This && This->SetPropertyOverrideValues(NewOptions);
 }
 
+DEFINE_FUNCTION(UFortActorOptionsComponent::execSetPropertyOverrideValues)
+{
+    TMap<FString, FString> NewOptionsTemp;
+    const TMap<FString, FString>& Z_Param_Out_NewOptions = P_STACK.StepCompiledInRef<UMapProperty, TMap<FString, FString>>(&NewOptionsTemp);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    *static_cast<bool*>(RESULT_PARAM) = static_cast<UFortActorOptionsComponent*>(Context)->SetPropertyOverrideValues(Z_Param_Out_NewOptions);
+    P_NATIVE_END;
+}
+
 bool UFortActorOptionsComponent::CanEditOptionsComponent(AFortPawn* InteractingPawn)
 {
     Reflection::FParams Params(FindStaticFunction_CanEditOptionsComponent(), true);
@@ -295,7 +342,9 @@ void UFortActorOptionsComponent::HookCallSites()
         return;
     }
     const uintptr_t ValuesCall = ExecImplementationCall(Values);
-    if (!ValuesCall || !Finder::IsStubFunction(Finder::RelativeTarget(ValuesCall, 1, 5)))
+    // 16.00 (CL-15685441) inlines the empty body into the exec (0x4C6395C) and into the end of SetPropertyOverrides (0x46445B0).
+    const bool bInlinedAway = Finder::ExecHasNoBody(Values) && (Natives::FFrame_Step || Finder::ResolveScriptFrame());
+    if (!bInlinedAway && (!ValuesCall || !Finder::IsStubFunction(Finder::RelativeTarget(ValuesCall, 1, 5))))
     {
         UE_LOG(LogFort, Log, TEXT("Finder: UFortActorOptionsComponent::SetPropertyOverrideValues is native in this build"));
         return;
@@ -339,11 +388,15 @@ void UFortActorOptionsComponent::HookCallSites()
         // 11.20 (CL-10297577 0x186ED00) adds bAllowNoOverride, tested first: test r9b, r9b; jz.
         const std::initializer_list<int32_t> BodyAllowNoOverride = { 0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0xDA, 0x45, 0x84, 0xC9, 0x74, -1, 0x80, 0xB9, CanHaveNoOverride & 0xFF,
             (CanHaveNoOverride >> 8) & 0xFF, 0x00, 0x00, 0x00, 0x74, -1, 0x41, 0x83, 0x78, 0x08, 0x01, 0x7F };
+        // 16.00 (CL-15685441 0x46D0F64): xor eax, eax; mov rbx, rdx; test r9b, r9b; jz; cmp [rcx+bCanHaveNoOverride], al; jz.
+        const std::initializer_list<int32_t> BodyCompareToAl = { 0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x33, 0xC0, 0x48, 0x8B, 0xDA, 0x45, 0x84, 0xC9, 0x74, -1, 0x38, 0x81, CanHaveNoOverride & 0xFF,
+            (CanHaveNoOverride >> 8) & 0xFF, 0x00, 0x00, 0x74, -1, 0x41, 0x83, 0x78, 0x08, 0x01, 0x7F };
         UFunction* NameFromValue = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.PlaylistUserOptionBase:GetOptionValueNameFromValue");
         const uintptr_t Exec = NameFromValue ? reinterpret_cast<uintptr_t>(NameFromValue->GetNativeFunc()) : 0;
         for (const auto& [Site, Target] : Exec ? Finder::DecodedDirectCalls(Exec) : std::vector<std::pair<uintptr_t, uintptr_t>>())
         {
-            const bool bNameFromValue = FindCode(Target, Target + Body.size(), Body) == Target || FindCode(Target, Target + BodyAllowNoOverride.size(), BodyAllowNoOverride) == Target;
+            const bool bNameFromValue = FindCode(Target, Target + Body.size(), Body) == Target || FindCode(Target, Target + BodyAllowNoOverride.size(), BodyAllowNoOverride) == Target
+                || FindCode(Target, Target + BodyCompareToAl.size(), BodyCompareToAl) == Target;
             const std::vector<int32_t> Slots = bNameFromValue ? Finder::DecodedVirtualCallDisplacements(Target) : std::vector<int32_t>();
             if (Slots.size() == 1 && Slots[0] > static_cast<int32_t>(sizeof(void*)))
             {
@@ -409,8 +462,15 @@ void UFortActorOptionsComponent::HookCallSites()
         reinterpret_cast<uint8_t*>(UpdateCall), reinterpret_cast<void*>(&SetPropertyOverridesCall));
     Hooks::RedirectCall(L"UFortActorOptionsComponent::execSetPropertyOverrides -> SetPropertyOverrides", reinterpret_cast<uint8_t*>(OverridesCall),
         reinterpret_cast<void*>(&SetPropertyOverridesCall));
-    Hooks::RedirectCall(L"UFortActorOptionsComponent::execSetPropertyOverrideValues -> SetPropertyOverrideValues", reinterpret_cast<uint8_t*>(ValuesCall),
-        reinterpret_cast<void*>(&SetPropertyOverrideValuesCall));
+    if (bInlinedAway)
+    {
+        Values->SetNativeFunc(&execSetPropertyOverrideValues);
+    }
+    else
+    {
+        Hooks::RedirectCall(L"UFortActorOptionsComponent::execSetPropertyOverrideValues -> SetPropertyOverrideValues", reinterpret_cast<uint8_t*>(ValuesCall),
+            reinterpret_cast<void*>(&SetPropertyOverrideValuesCall));
+    }
     const uintptr_t Base = Finder::ImageBase();
     UE_LOG(LogFort, Log, TEXT("Finder: UFortActorOptionsComponent::SetPropertyOverrideValues is stripped, restored with SetPropertyOverrides (game's +0x%llX; ")
         TEXT("ServerUpdateActorOptions_Implementation call +0x%llX, GetOptionValueFromName +0x%llX (0: Core's, calling its _Internal at vtable +0x%X), ")

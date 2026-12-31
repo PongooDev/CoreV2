@@ -95,7 +95,7 @@ public:
     bool TryReloadAmmoFromAbility();
     DECLARE_FUNCTION(execTryReloadAmmoFromAbility);
     static void HookNatives();
-    // Takes back what OnEquip gave the owner's ability system (14.10+, see HookAbilityRemoval; Epic's name isn't known).
+    // Takes back what OnEquip gave the owner's ability system (14.10+, see HookAbilityRemoval; 21.40 0x14B333790).
     void RemoveGrantedAbilities(EFortWeaponAbilityRemovalReason Reason);
     // Gives the owner's ability system what the weapon's perks do (empty from 13.40 to 21.40, see
     // HookInitAlterationAbilities).
@@ -121,7 +121,7 @@ private:
     static bool OnEquipInitAlterationAbilities(AFortWeapon* This);
     static void* InitWeaponInitAlterationAbilities(AFortWeapon* This);
     bool ShouldRemoveGrantedAbilities(EFortWeaponAbilityRemovalReason Reason) const;
-    // AFortWeapon::ClearMobileProjectileTrajectory (Core's name for it), and what its calls in OnUnEquip and EndPlay run instead.
+    // AFortWeapon::ClearMobileProjectileTrajectory (21.40 0x14B2FDDA0), and what its calls in OnUnEquip and EndPlay run instead.
     static inline void (*ClearMobileProjectileTrajectory)(AFortWeapon* This) = nullptr;
     static void OnUnEquipRemoveAbilities(AFortWeapon* This);
     static void EndPlayRemoveAbilities(AFortWeapon* This);

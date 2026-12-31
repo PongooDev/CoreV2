@@ -21706,7 +21706,7 @@ int32_t Finder::HandleDeathIndex(ptrdiff_t IsDBNOOffset, ptrdiff_t SpecContextOf
     bOutTakesSpec = false;
     bOutTakesSpecAndHandle = false;
 
-    // 21.40's AFortPawn::HandleDeath by its arguments and its place by the DBNO virtuals (the name is a best guess). 4.1's
+    // AFortPawn::HandleDeath (21.40 0x14A964A20), which AFortPlayerPawn's (0x14A9F50D0) calls. 4.1's
     // UFortCheatManager::DBNO calls it ("call [rax+930h]"). AFortPlayerPawn's is the only function of its vtable that calls
     // StartDBNO's slot: 4.2 slot 0x126 (0xEF4A10), 6.20 0x135 (0x1226C40), 8.30 0x13B (0x15E8FB0), 11.01 0x141 (0x1ABE010).
     const int32_t StartDBNO = SpecContextOffset > 0 ? StartDBNOIndex(IsDBNOOffset) : -1;

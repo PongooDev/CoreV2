@@ -520,16 +520,16 @@ void AFortGameStateZone::HookNatives()
 #endif
 }
 
-// Best guess: no build Core supports has a body. AFortMission::ApplyTieredModifierSet (7.40 0x1200720, 11.10 0x18D8D30) and
+// Best guess: no build has a body, 21.40 neither (0x149E73760, whose name and parameters these are). AFortMission::ApplyTieredModifierSet (7.40 0x1200720, 11.10 0x18D8D30) and
 // UFortDeployableBaseLibrary's (5.0 0xDB01A0, 7.40 0x1006340, 11.10 0x1C5B7F0) end in a call of the shared empty function
-// with these parameters; the name is theirs.
+// with these parameters.
 // - The loot groups (MTG.*, HMTG.*) are in MutatorTierData and MutatorPackages, two of the game data's own loot tables.
 // - Nothing native reads a modifier's Expiration, so the modifiers whose waves are over end here, at the next wave's call.
 // - bDeferTemporaryModifiers is true on the waves with a Mini-Boss (TieredWaveSets), except in Frostnite's Cold Chaos and Big
 //   Fort, whose ApplyWaveModifiers passes false. So it is taken as: those waves have no modifiers that last a number of
 //   waves. Epic kept them in DeferredGameplayModifiers for a later wave, but no shipped mission has such modifiers past such
 //   a wave (it is the last one of a Horde tier), so here they end.
-void AFortGameStateZone::ApplyTieredModifierSet(const TStructArray<FTieredModifierSetData>& ModifierSetData, int32_t Tier, int32_t WaveNum, bool bDeferTemporaryModifiers,
+void AFortGameStateZone::ApplyWaveBasedModifiers(const TStructArray<FTieredModifierSetData>& ModifierSetData, int32_t Tier, int32_t WaveNum, bool bDeferTemporaryModifiers,
     FFortBuildingRandomList* ModifiersRRV, TArray<FActiveGameplayModifierHandle>& OutAppliedModifiers)
 {
 #if WITH_SERVER_CODE
@@ -594,7 +594,7 @@ void AFortGameStateZone::ApplyTieredModifierSet(const TStructArray<FTieredModifi
         }
         if (LootDrops.Num() == 0)
         {
-            UE_LOG(LogFort, Warning, TEXT("ApplyTieredModifierSet: wave %d: nothing rolled from %s (%d tier row(s))"), WaveNum, *TierGroup.ToString(), TierRows.Num());
+            UE_LOG(LogFort, Warning, TEXT("ApplyWaveBasedModifiers: wave %d: nothing rolled from %s (%d tier row(s))"), WaveNum, *TierGroup.ToString(), TierRows.Num());
         }
         for (int32_t Drop = 0; Drop < LootDrops.Num(); ++Drop)
         {
@@ -624,22 +624,22 @@ void AFortGameStateZone::ApplyTieredModifierSet(const TStructArray<FTieredModifi
     }
     if (Ended.Num() > 0 || Applied.Num() > 0)
     {
-        UE_LOG(LogFort, Log, TEXT("ApplyTieredModifierSet: tier %d wave %d%s: started [%s], given to %d ready actor(s), ended [%s], %d active"), Tier, WaveNum, bDeferTemporaryModifiers ? L" (temporary ones deferred)" : L"",
+        UE_LOG(LogFort, Log, TEXT("ApplyWaveBasedModifiers: tier %d wave %d%s: started [%s], given to %d ready actor(s), ended [%s], %d active"), Tier, WaveNum, bDeferTemporaryModifiers ? L" (temporary ones deferred)" : L"",
             *AppliedNames, Targets, *EndedNames, Items.Num());
     }
 #endif
 }
 
-static void ApplyTieredModifierSetCall(AFortGameStateZone* This, const TStructArray<FTieredModifierSetData>* ModifierSetData, int32_t Tier, int32_t WaveNum, bool bDeferTemporaryModifiers,
+static void ApplyWaveBasedModifiersCall(AFortGameStateZone* This, const TStructArray<FTieredModifierSetData>* ModifierSetData, int32_t Tier, int32_t WaveNum, bool bDeferTemporaryModifiers,
     FFortBuildingRandomList* ModifiersRRV, TArray<FActiveGameplayModifierHandle>* OutAppliedModifiers)
 {
     if (This && ModifierSetData && OutAppliedModifiers)
     {
-        This->ApplyTieredModifierSet(*ModifierSetData, Tier, WaveNum, bDeferTemporaryModifiers, ModifiersRRV, *OutAppliedModifiers);
+        This->ApplyWaveBasedModifiers(*ModifierSetData, Tier, WaveNum, bDeferTemporaryModifiers, ModifiersRRV, *OutAppliedModifiers);
     }
 }
 
-void AFortGameStateZone::HookApplyTieredModifierSet()
+void AFortGameStateZone::HookApplyWaveBasedModifiers()
 {
 #if WITH_SERVER_CODE
     // 3.0 to 4.5 have the library's without bDeferTemporaryModifiers, for a Horde that wasn't out yet.
@@ -654,10 +654,10 @@ void AFortGameStateZone::HookApplyTieredModifierSet()
         if (!Call || !FTieredModifierSetData::IsAvailable() || !FActiveGameplayModifier::IsAvailable() || !FActiveGameplayModifierArray::IsAvailable() || !Member_ActiveGameplayModifiers.IsAvailable()
             || !Member_GlobalEnvironmentAbilityActor.IsAvailable() || !FindStaticFunction_RegisterGameplayModifier() || !FindStaticFunction_UnregisterGameplayModifier())
         {
-            UE_LOG(LogFort, Error, TEXT("Finder: AFortGameStateZone::ApplyTieredModifierSet: %s's stripped call %s, its waves have no modifiers"), Name, Call ? L"found, but a member is missing" : L"not found");
+            UE_LOG(LogFort, Error, TEXT("Finder: AFortGameStateZone::ApplyWaveBasedModifiers: %s's stripped call %s, its waves have no modifiers"), Name, Call ? L"found, but a member is missing" : L"not found");
             continue;
         }
-        Hooks::RedirectCall(Name, Call, reinterpret_cast<void*>(&ApplyTieredModifierSetCall));
+        Hooks::RedirectCall(Name, Call, reinterpret_cast<void*>(&ApplyWaveBasedModifiersCall));
     }
 #endif
 }

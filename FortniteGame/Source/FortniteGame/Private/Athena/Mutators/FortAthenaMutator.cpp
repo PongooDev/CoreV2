@@ -755,18 +755,24 @@ int32_t AFortAthenaMutator_InventoryOverride::GetRandomEnabledLoadout(AFortAthen
             Randomization = Player.Key == Controller ? &Player.Value : Randomization;
         }
     }
-    if (!Randomization)
-    {
-        return Picked;
-    }
-    // Best guess at the stripped rest, from the struct's members: every enabled loadout once, in a random order, then again.
-    TArray<int32_t>& Indices = Randomization->LoadoutIndices;
-    if (Randomization->Index >= Indices.Num())
+    return Randomization ? This->GetNextNoRepeatLoadoutIndex(*Randomization) : Picked;
+#else
+    return Picked;
+#endif
+}
+
+// Stripped in every build (21.40 0x149305640), so GetRandomEnabledLoadout (0x149306500) ends in -1 with bNoRepeat. Best guess
+// from the struct's members: every enabled loadout once, in a random order, then again.
+int32_t AFortAthenaMutator_InventoryOverride::GetNextNoRepeatLoadoutIndex(FInventoryOverrideLoadoutRandomization& Randomization)
+{
+#if WITH_SERVER_CODE
+    TArray<int32_t>& Indices = Randomization.LoadoutIndices;
+    if (Randomization.Index >= Indices.Num())
     {
         const int32_t Last = Indices.Num() > 0 ? Indices[Indices.Num() - 1] : -1;
         Indices.Empty();
-        Randomization->Index = 0;
-        const TStructArray<FItemLoadoutContainer>& Loadouts = This->InventoryLoadouts;
+        Randomization.Index = 0;
+        const TStructArray<FItemLoadoutContainer>& Loadouts = InventoryLoadouts;
         for (int32_t Index = 0; Index < Loadouts.Num(); ++Index)
         {
             if (static_cast<const FScalableFloat&>(Loadouts[Index].bEnabled).GetValueAtLevel(0.0f) != 0.0f)
@@ -789,9 +795,9 @@ int32_t AFortAthenaMutator_InventoryOverride::GetRandomEnabledLoadout(AFortAthen
             Swap(0, Indices.Num() - 1);
         }
     }
-    return Indices.Num() > 0 ? Indices[Randomization->Index++] : -1;
+    return Indices.Num() > 0 ? Indices[Randomization.Index++] : -1;
 #else
-    return Picked;
+    return -1;
 #endif
 }
 

@@ -48,7 +48,7 @@ class AFortMission : public AActor
     DefineUFunction(InitializeActorsForMission)
     DefineUFunction(SpawnAtPlacementActorsAsArray)
     DefineUFunction(AddOrRemoveTimerTime)
-    // Frostnite's wave modifiers: AFortGameStateZone::HookApplyTieredModifierSet.
+    // Frostnite's wave modifiers: AFortGameStateZone::HookApplyWaveBasedModifiers.
     DefineUFunction(ApplyTieredModifierSet)
 
 public:

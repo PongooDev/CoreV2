@@ -350,6 +350,7 @@ private:
     // GetRandomEnabledLoadout for its two intact callers.
     static int32_t GetRandomEnabledLoadout(AFortAthenaMutator_InventoryOverride* This, const AController* Controller);
     static inline int32_t (*GetRandomEnabledLoadoutOG)(AFortAthenaMutator_InventoryOverride* This, const AController* Controller) = nullptr;
+    int32_t GetNextNoRepeatLoadoutIndex(FInventoryOverrideLoadoutRandomization& Randomization);
 };
 
 // One of the items AFortAthenaMutator_ItemDropOnDeath leaves where a player died.

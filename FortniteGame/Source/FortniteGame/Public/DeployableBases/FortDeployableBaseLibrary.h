@@ -22,7 +22,7 @@ class UFortDeployableBaseLibrary : public UObject
     DefineUFunction(ForceDeployableBaseHordePlayersToResetAndRespawn)
     DefineUFunction(ForceClearAllDefenders)
     DefineUFunction(SetDeployableBaseMatchJoinability)
-    // The tier's wave modifiers: AFortGameStateZone::HookApplyTieredModifierSet.
+    // The tier's wave modifiers: AFortGameStateZone::HookApplyWaveBasedModifiers.
     DefineUFunction(ApplyTieredModifierSet)
 
 public:

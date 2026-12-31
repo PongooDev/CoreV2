@@ -394,6 +394,8 @@ public:
     // game's teams and classes (TeamArray, ClassSlotArray: the names and items the devices show) are there before it starts.
     void RefreshGameRulesPreview();
     uint8_t GetDefaultClassSlot(const AFortPlayerState* PlayerState);
+    // bResetCurrentVitals is Core's: full health and shield at the game's start.
+    void AssignPlayerToDefaultClass(AFortPlayerState* PlayerState, bool bResetCurrentVitals);
     DECLARE_FUNCTION(execCancelPendingClassSlotChange);
     DECLARE_FUNCTION(execApplyMutatorsToPlayer);
     DECLARE_FUNCTION(execRefreshGameRulesPreview);

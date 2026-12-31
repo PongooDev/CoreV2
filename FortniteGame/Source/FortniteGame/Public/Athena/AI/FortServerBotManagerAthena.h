@@ -342,7 +342,7 @@ public:
     // in UAthenaAIServiceLoot, with RemoveInvalidChestFromOctreeProbability, a property 11.00's manager has and nothing
     // reads). Core's best guess at Epic's moments: a pickup as it is destroyed (PopulateLootOctree binds AActor::
     // OnDestroyed as it adds one) and a container once searched, killed or gone (ABuildingContainer::OnCeaseRelevant
-    // where the build has the slot, likely Epic's UnregisterChestLoot caller; else ABuildingContainer::SpawnLoot). Without it each bot
+    // where the build has the slot, 21.40's UnregisterChestLoot, 0x1536CA8D0, has no caller left; else ABuildingContainer::SpawnLoot). Without it each bot
     // walked to every taken pickup and opened chest once before its evaluator's own blacklist dropped it.
     // Checked on 11.20 (CL-10297577): Add (0x1302060) and Remove (0x131B320) are still only called by
     // UpdateSupplyDropStatus (0x1491DE0). The evaluator's gather (0x12DF080) takes every element in range, filtered only
@@ -393,8 +393,8 @@ private:
     // gave no such playlist bots in 11.00, so where its later builds choose isn't known: Core sets the manager's last team
     // (Finder::ResolveBotTeamLive) to the team with the fewest players and bots before each bot, and the build places it.
     void PickNextBotTeam();
-    // SupportedItemTags from BotItemDataTable (21.40's UAthenaAIServicePlayerBots::BuildSupportedItemList, the class
-    // that holds both there; Core's best guess at the body and site: nothing in 11.00 or 12.41 reads the table,
+    // SupportedItemTags from BotItemDataTable, as 21.40's UAthenaAIServicePlayerBots::BuildSupportedItemList (0x1536A32A0,
+    // called by its OnPlaylistLoaded; the class that holds both there). The site here is Core's: nothing in 11.00 or 12.41 reads the table,
     // FFortBotItemDataTableRow's struct has no native user, and SupportedItemTags is written only by the constructor
     // and BeginDestroy's reset, 0x13BDF60). Each supported row's Tag, with its parents, as
     // FGameplayTagContainer::AddTag adds them. Run as the manager takes its bot mutator, before any bot spawns or

@@ -175,14 +175,14 @@ bool AAthenaFillFloor::HasSetCapHeight()
 #endif
 }
 
-bool AAthenaFillFloor::SetCapHeight(float NewCapHeight, bool bUpdateMovement)
+bool AAthenaFillFloor::SetCapHeight(float NewCapHeight, bool bUpdateSpeedToPreserveTime)
 {
 #if WITH_SERVER_CODE
     if (!HasSetCapHeight())
     {
         return false;
     }
-    Natives::ABuildingFillFloor_SetCapHeight(this, NewCapHeight, bUpdateMovement);
+    Natives::ABuildingFillFloor_SetCapHeight(this, NewCapHeight, bUpdateSpeedToPreserveTime);
     return true;
 #else
     return false;

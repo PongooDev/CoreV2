@@ -20,6 +20,7 @@
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
+#include "Athena/FortPlayerPawnAthena.h"
 #include "Athena/FortPlaylistAthena.h"
 #include "Athena/Mutators/FortAthenaMutator_Barrier.h"
 #include "Athena/Mutators/FortAthenaMutator_Bots.h"
@@ -9089,7 +9090,9 @@ void UFortCheatManager::CheatMountExitVan()
 {
 #if WITH_SERVER_CODE
     // The van takes no one by itself: The Getaway's mutator lets a team in once its jewel's carrier is at a waiting van
-    // (AFortAthenaMutator_Heist's tick, 7.40 0x11DB0D0). Best guess: the player next to the nearest van, for that to run.
+    // (AFortAthenaMutator_Heist's tick, 7.40 0x11DB0D0). Core's: the player next to the nearest van, for that to run. 21.40's
+    // (0x14AA7C700) takes the first van and calls its CheatDepart (0x148E00700): the pawns that overlap it are seated and it
+    // leaves, which needs a player at the van and its SeatPawns.
     AFortPlayerController* const PlayerController = GetPlayerController();
     APawn* const Pawn = LivePawnOf(PlayerController);
     if (!Pawn)
@@ -9264,6 +9267,15 @@ void UFortCheatManager::DBNO()
     }
 
     // HandleGameplayEvent with an empty payload.
+    // 21.40 (0x14AA898E0) in Battle Royale: this tag is on the ability system for as long as the cheat runs, and StartDBNO
+    // (0x149164CE0) then downs a player nobody could revive.
+    const FName ForceDBNOTag(L"Athena.Gameplay.Status.ForceDBNO", FNAME_Find);
+    const bool bForceDBNO = !ForceDBNOTag.IsNone() && UAbilitySystemComponent::CanAddLooseGameplayTags() && Pawn->IsA(AFortPlayerPawnAthena::StaticClass());
+    if (bForceDBNO)
+    {
+        AbilitySystem->AddLooseGameplayTag(FGameplayTag{ ForceDBNOTag });
+    }
+
     const FName DiedTag(L"Event.Damage.Died", FNAME_Find);
     Reflection::FParams Event(FunctionAt(L"/Script/GameplayAbilities.AbilitySystemBlueprintLibrary:SendGameplayEventToActor"), true);
     if (!DiedTag.IsNone() && Event.Set(L"Actor", reinterpret_cast<AActor*>(Pawn)) && Event.Set(L"EventTag", FGameplayTag{ DiedTag }))
@@ -9281,6 +9293,10 @@ void UFortCheatManager::DBNO()
     if (bHandled && !DamageCue.IsNone() && Cue.Set(L"GameplayCueTag", FGameplayTag{ DamageCue }) && Cue.CopyStruct(L"EffectContext", ContextHandle))
     {
         Cue.Call(reinterpret_cast<UObject*>(AbilitySystem));
+    }
+    if (bForceDBNO)
+    {
+        AbilitySystem->AddLooseGameplayTag(FGameplayTag{ ForceDBNOTag }, -1);
     }
 #endif
 }

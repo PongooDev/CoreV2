@@ -1074,7 +1074,7 @@ void AFortAthenaMutator_Uranium::OnRoundTimeExpired()
     }
     AFortPlayerPushableCart* const Cart = CartOf(this);
     UE_LOG(LogFortUranium, Log, TEXT("Operation: Payload: round %d's time is out"), RoundData.CurrentRoundNumber + 1);
-    // Core's best guess: with pushers on the cart the round goes to overtime (bInOvertime; the clients' OnOvertimeChanged)
+    // Core's best guess: with pushers on the cart the round goes to overtime (SetInOvertime, 21.40 0x14938CF80)
     // and lasts until they leave it for PushersAbandonedCartOvertime seconds or the cart gets there.
     if (Cart && HasOvertime() && !bInOvertime && Cart->TotalActivePushers > 0 && PushersAbandonedCartOvertime.GetValueAtLevel(0.0f) > 0.0f)
     {

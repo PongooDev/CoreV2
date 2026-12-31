@@ -189,14 +189,13 @@ static bool TeleportPlayerPawn(APawn* Pawn, const FVector& Location, const FRota
 static void AdvanceTransitionNextTick(AFortMinigame* Minigame);
 static void AdvanceTransitionWhenArrived(AFortMinigame* Minigame, bool bForce);
 static bool ApplyClassSlotForPlayer(AFortMinigame* Minigame, AFortPlayerState* PlayerState, uint8_t NewClassSlot, const FScriptDelegate& OnComplete, bool bRespawnPlayer, bool bResetCurrentVitals, bool bClearAllItems);
-static void SetDefaultClassSlotForPlayer(AFortMinigame* Minigame, AFortPlayerState* PlayerState, bool bResetCurrentVitals);
 static int32_t JoinImmediatelyValue();
 static void ApplyJoinInProgressSetting(AFortMinigame* Minigame);
 static void HandleStateChangedForClassSlots(AFortMinigame* Minigame, uint8_t NewState);
 static bool SetClassSlotForPlayerCall(AFortMinigame* This, AFortPlayerState* PlayerState, uint8_t NewClassSlot, const FScriptDelegate& OnComplete, bool bRespawnPlayer, bool bResetCurrentVitals, float ClassSwitchDelay);
 static bool SetClassSlotForPlayerDelayCall(AFortMinigame* This, AFortPlayerState* PlayerState, uint8_t NewClassSlot, const FScriptDelegate& OnComplete, bool bRespawnPlayer, float ClassSwitchDelay);
 static bool SetClassSlotForPlayerClearItemsCall(AFortMinigame* This, AFortPlayerState* PlayerState, uint8_t NewClassSlot, const FScriptDelegate& OnComplete, bool bRespawnPlayer, bool bResetCurrentVitals, bool bClearAllItems, float ClassSwitchDelay);
-static void SetDefaultClassSlotForPlayerCall(AFortMinigame* This, AFortPlayerState* PlayerState);
+static void AssignPlayerToDefaultClassCall(AFortMinigame* This, AFortPlayerState* PlayerState);
 static void RecordTimeAliveOnDeath(AFortMinigame* Minigame, AFortPlayerState* PlayerState);
 static void SetTimeAliveStatCall(AFortMinigame* This, AController* Controller, float TimeAliveSeconds);
 static void BindGameEvents(AFortMinigame* Minigame);
@@ -2237,13 +2236,12 @@ uint8_t AFortMinigame::GetDefaultClassSlot(const AFortPlayerState* PlayerState)
     return Params.Set(L"PlayerState", reinterpret_cast<UObject*>(const_cast<AFortPlayerState*>(PlayerState))) && Params.Call(this) ? Params.Take<uint8_t>(L"ReturnValue") : ClassSlotNone;
 }
 
-// Core's name (21.40's GetDefaultClassSlot only returns the class) for 11.01 0x187E210, which asks the mutators for
-// the player's default class and, with its call of SetClassSlotForPlayer stripped, drops it. Its two callers are
-// intact: AddMinigamePlayer, for a player without a class who joins a game under way, and the respawn (0x188F600),
-// where the class resets on an elimination.
-static void SetDefaultClassSlotForPlayer(AFortMinigame* Minigame, AFortPlayerState* PlayerState, bool bResetCurrentVitals)
+// 11.01 0x187E210, 21.40 0x14A351830: asks the mutators for the player's default class and, with its call of
+// SetClassSlotForPlayer stripped, drops it. Its two callers are intact: AddMinigamePlayer, for a player without a class who
+// joins a game under way, and the respawn (0x188F600), where the class resets on an elimination.
+void AFortMinigame::AssignPlayerToDefaultClass(AFortPlayerState* PlayerState, bool bResetCurrentVitals)
 {
-    Minigame->SetClassSlotForPlayer(PlayerState, Minigame->GetDefaultClassSlot(PlayerState), FScriptDelegate(), false, bResetCurrentVitals, false, 0.0f);
+    SetClassSlotForPlayer(PlayerState, GetDefaultClassSlot(PlayerState), FScriptDelegate(), false, bResetCurrentVitals, false, 0.0f);
 }
 
 // JoinImmediately is -1 through 11.50 and 2 from 12.00 (CL-11556442; AddMinigamePlayer 0x1E20550 tests
@@ -2444,7 +2442,7 @@ static void HandleStateChangedForClassSlots(AFortMinigame* Minigame, uint8_t New
             // A class taken before the game (a Class Selector that is on then) stays.
             if (Player->ClassSlotIndex == AFortMinigame::ClassSlotNone)
             {
-                SetDefaultClassSlotForPlayer(Minigame, PlayerState, true);
+                Minigame->AssignPlayerToDefaultClass(PlayerState, true);
             }
             continue;
         }
@@ -2483,7 +2481,7 @@ void AFortMinigame::RefreshGameRulesPreview()
 // Minigame.ClassSwitchThrottleDuration (10.40 on, 3 s): "The minimum amount of time to wait between processing class switches
 // for a player". Nothing reads it from 10.40 to 15.20 (images of eight builds), so only the help text says what it is for. Best
 // guess: a device's switch that comes too soon waits as if the device had that much delay, so it can still be cancelled, and the
-// class a respawn gives back (SetDefaultClassSlotForPlayer) never waits.
+// class a respawn gives back (AssignPlayerToDefaultClass) never waits.
 static float ThrottleClassSwitch(AFortMinigame* Minigame, AFortPlayerState* PlayerState, float ClassSwitchDelay)
 {
 #if WITH_SERVER_CODE
@@ -2516,10 +2514,10 @@ static bool SetClassSlotForPlayerClearItemsCall(AFortMinigame* This, AFortPlayer
     return This->SetClassSlotForPlayer(PlayerState, NewClassSlot, OnComplete, bRespawnPlayer, bResetCurrentVitals, bClearAllItems, ThrottleClassSwitch(This, PlayerState, ClassSwitchDelay));
 }
 
-static void SetDefaultClassSlotForPlayerCall(AFortMinigame* This, AFortPlayerState* PlayerState)
+static void AssignPlayerToDefaultClassCall(AFortMinigame* This, AFortPlayerState* PlayerState)
 {
     // The new pawn's health and shield follow on their own: the restart's last step, or the joining player's arrival.
-    SetDefaultClassSlotForPlayer(This, PlayerState, false);
+    This->AssignPlayerToDefaultClass(PlayerState, false);
 }
 
 DEFINE_FUNCTION(AFortMinigame::execCancelPendingClassSlotChange)
@@ -2904,7 +2902,7 @@ void AFortMinigame::HookClassSlotNatives()
     {
         for (const uintptr_t Call : DefaultCalls)
         {
-            Redirected += Hooks::RedirectCall(L"AFortMinigame's default class (stripped SetClassSlotForPlayer)", reinterpret_cast<uint8_t*>(Call), reinterpret_cast<void*>(&SetDefaultClassSlotForPlayerCall)) ? 1 : 0;
+            Redirected += Hooks::RedirectCall(L"AFortMinigame's default class (stripped SetClassSlotForPlayer)", reinterpret_cast<uint8_t*>(Call), reinterpret_cast<void*>(&AssignPlayerToDefaultClassCall)) ? 1 : 0;
         }
     }
     UE_LOG(LogMinigame, Log, TEXT("Finder: AFortMinigame::SetClassSlotForPlayer (call at 0x%llX) and CancelPendingClassSlotChange are stripped, restored; the default class 0x%llX at %d of %llu calls"),

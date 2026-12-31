@@ -356,9 +356,9 @@ public:
     void UnregisterGameplayModifier(const FActiveGameplayModifierHandle& InHandleToUnregister);
     // 5.0+: the wave's modifiers. AFortMission::ApplyTieredModifierSet (Frostnite, each wave, the first is 0) and
     // UFortDeployableBaseLibrary's (Challenge the Horde, the first is 1) call it, and both calls are stripped.
-    void ApplyTieredModifierSet(const TStructArray<FTieredModifierSetData>& ModifierSetData, int32_t Tier, int32_t WaveNum, bool bDeferTemporaryModifiers,
+    void ApplyWaveBasedModifiers(const TStructArray<FTieredModifierSetData>& ModifierSetData, int32_t Tier, int32_t WaveNum, bool bDeferTemporaryModifiers,
         FFortBuildingRandomList* ModifiersRRV, TArray<FActiveGameplayModifierHandle>& OutAppliedModifiers);
-    static void HookApplyTieredModifierSet();
+    static void HookApplyWaveBasedModifiers();
     // One modifier's persistent effects and ability sets from Source on Target, as its delivery requirements allow, without
     // making it one of the zone's. False when the build's function or an ability system is missing.
     static bool ApplyModifierToActor(UFortGameplayModifierItemDefinition* Modifier, UObject* Source, UObject* Target);

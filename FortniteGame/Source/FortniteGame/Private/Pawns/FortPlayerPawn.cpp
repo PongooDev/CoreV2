@@ -261,9 +261,10 @@ bool AFortPlayerPawn::IsUsingPersonalVehicle() const
     return Params.Call(const_cast<AFortPlayerPawn*>(this)) && Params.Take<bool>(L"ReturnValue");
 }
 
-// 21.40's AFortPlayerPawn::TogglePersonalVehicle (non-virtual; its signature isn't exported, the parameters are a best
-// guess): the controller's TogglePersonalVehicle_Implementation hands the ride to the pawn. Compiled out of every client
-// build with the RPC's body (FortPlayerControllerPersonalVehicle.cpp). 21.40 keeps the ride's spec handle on the pawn
+// 21.40 0x14AA3D5E0 (non-virtual): the controller's TogglePersonalVehicle_Implementation hands the ride to the pawn. Compiled
+// out of the older client builds with the RPC's body (FortPlayerControllerPersonalVehicle.cpp). There it also ends a skydive
+// or a glide before the mount and sends the Ability event itself, which Core sends as the ability commits
+// (UFortQuestManager::BindAbilityCommitted). 21.40 keeps the ride's spec handle on the pawn
 // (PersonalVehicleAbilitySpecHandle, unreflected); Core finds the ride's spec by its ability instead, so the pawn's
 // layout isn't needed. Each ride gets its own spec (see below, #302): the graph's other way off, activating it again while
 // riding (state 2), isn't used, as retriggering a spec that is removed after its activation would clear it under the

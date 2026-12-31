@@ -70,10 +70,11 @@ public:
     // the floor does now, for the reply.
     FString StartMovementNow(AFortAthenaMutator_Fill* Fill);
 
-    // The build's CapHeight setter (8.40 0xEA91B0; Core's name, 21.40's PDB names only the member, ABuildingFillFloor::
-    // CapHeight): the height the floor stops at (the unreflected CapHeight, right after FloorZ). With bUpdateMovement a moving floor is sent to it, a waiting one's next step ends there.
+    // ABuildingFillFloor::SetCapHeight (8.40 0xEA91B0, 21.40 0x149541450): the height the floor stops at (the unreflected
+    // CapHeight, right after FloorZ). With bUpdateSpeedToPreserveTime a moving floor is sent to it in the time it had left,
+    // a waiting one's next step ends there.
     // False where the build's function isn't found (Finder::ResolveFillFloorSetCapHeightLive).
-    bool SetCapHeight(float NewCapHeight, bool bUpdateMovement);
+    bool SetCapHeight(float NewCapHeight, bool bUpdateSpeedToPreserveTime);
     // Whether the build's SetCapHeight is found; resolved once (the server's boot asks, so its finder line is logged).
     static bool HasSetCapHeight();
 };

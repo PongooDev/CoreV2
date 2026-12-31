@@ -477,6 +477,22 @@ const UFortTandemCharacterData* UFortControllerComponent_Collections::FindCharac
 #endif
 }
 
+int32_t UFortControllerComponent_Collections::CountCharacters(int32_t& OutMet) const
+{
+    OutMet = 0;
+#if WITH_SERVER_CODE
+    // Loads the list.
+    FindCharacterData(FGameplayTag());
+    for (const TPair<FString, FCollectedVariant>& Collected : CollectionOf(this).Collected)
+    {
+        OutMet += Collected.Value.bCharacter && Collected.Value.Count > 0 ? 1 : 0;
+    }
+    return SeasonCharacters.Num();
+#else
+    return 0;
+#endif
+}
+
 #if WITH_SERVER_CODE
 // The places of a character's list it stands at. A character walks its path, and Core's volumes are boxes round the places
 // (AFortPoiVolume::RestorePoiVolumes), so one a little outside all of them is at the nearest.

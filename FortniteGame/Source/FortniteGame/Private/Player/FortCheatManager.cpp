@@ -82,6 +82,9 @@
 #include "Misc/CString.h"
 #include "Misc/Optional.h"
 #include "Misc/Parse.h"
+#if WITH_SERVER_CODE
+#include "FortDagwoodVehicle.h"
+#endif
 #include "Minigame/FortMinigame.h"
 #include "Missions/FortMission.h"
 #include "Missions/FortMissionForceSuccessParams.h"
@@ -95,7 +98,9 @@
 #include "Player/ChildCheatManager.h"
 #include "Player/FortCheatManagerMissions.h"
 #include "Player/FortCheatManagerSTW.h"
+#include "Player/FortCheatManager_Quests.h"
 #include "Player/FortControllerComponent_Collections.h"
+#include "Player/FortControllerComponent_TransientQuests.h"
 #include "Player/FortPlayerController.h"
 #include "Player/FortPlayerState.h"
 #include "Quests/FortQuestManager.h"
@@ -981,6 +986,9 @@ static constexpr FCoreCheat CoreCheats[] = {
     { L"Match", L"StartLavaMovement", L"startlavamovement", L"The Floor Is Lava: the lava rises (startfillfloormovement)", ECheatMode::BattleRoyale },
     { L"Match", L"BringDownWall", L"bringdownwall", L"Food Fight: the barrier comes down", ECheatMode::BattleRoyale },
     { L"Match", L"CheatMountExitVan", L"cheatmountexitvan", L"The Getaway: to the nearest van", ECheatMode::BattleRoyale },
+    { L"Match", L"SetVehicleFuel", L"setvehiclefuel <amount>", L"the fuel of the car you're in", ECheatMode::BattleRoyale },
+    { L"Match", L"TeleportToBountyTarget", L"teleporttobountytarget", L"next to the player you hunt for a bounty", ECheatMode::BattleRoyale },
+    { L"Match", L"Collection_ShowNpcCount", L"collection_shownpccount", L"how many characters you have met", ECheatMode::BattleRoyale },
     { L"Storm", L"SetSafeZoneLocationToPlayer", L"safezonelocationtoplayer", L"storm closes on you", ECheatMode::BattleRoyale },
     { L"Storm", L"SetSafeZoneRadius", L"safezoneradius <radius>", L"storm circle radius", ECheatMode::BattleRoyale },
     { L"Save the World", L"SpawnAIGroup", L"spawnaigroup <group>", L"spawn husks", ECheatMode::SaveTheWorld },
@@ -9130,6 +9138,57 @@ void UFortCheatManager::Collection_NpcBulkUpdateCollections(const FString& TagMa
 #endif
 }
 
+// Empty too (15.21: the shared execs 0xECE310 and 0xABCFE0; 21.40 has their names only). SetPartyLocation (0xEE4180) stays
+// empty: EFortPartyMemberLocation is the player's place in their party, which their own game tells the party of.
+void UFortCheatManager::SetVehicleFuel(float FuelAmount)
+{
+#if WITH_SERVER_CODE
+    AFortPlayerPawn* const Pawn = Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(LivePawnOf(GetPlayerController())));
+    AFortDagwoodVehicle* const Car = Pawn && AFortDagwoodVehicle::StaticClass() ? Cast<AFortDagwoodVehicle>(reinterpret_cast<UObject*>(Pawn->GetVehicleActor())) : nullptr;
+    if (!Car)
+    {
+        Reply(TEXT("SetVehicleFuel needs you in a car"));
+        return;
+    }
+    Car->SetFuel(FMath::Clamp(FuelAmount, 0.0f, Car->GetFuelCapacity()));
+    Reply(FString::Printf(TEXT("Your car has %.0f of %.0f fuel"), Car->GetFuel(), Car->GetFuelCapacity()));
+#endif
+}
+
+void UFortCheatManager::Collection_ShowNpcCount()
+{
+#if WITH_SERVER_CODE
+    const UFortControllerComponent_Collections* const Collections = UFortControllerComponent_Collections::Get(GetPlayerController());
+    int32_t NumMet = 0;
+    const int32_t NumCharacters = Collections ? Collections->CountCharacters(NumMet) : 0;
+    Reply(NumCharacters > 0 ? FString::Printf(TEXT("You have met %d of %d characters"), NumMet, NumCharacters) : FString(TEXT("There's no character collection here")));
+#endif
+}
+
+void UFortCheatManager::TeleportToBountyTarget()
+{
+#if WITH_SERVER_CODE
+    AFortPlayerController* const PlayerController = GetPlayerController();
+    APawn* const Pawn = LivePawnOf(PlayerController);
+    const UFortControllerComponent_TransientQuests* const TransientQuests = UFortControllerComponent_TransientQuests::Get(PlayerController);
+    AFortPlayerStateAthena* const Target = TransientQuests ? static_cast<AFortPlayerStateAthena*>(TransientQuests->TrackedHunterBountyTarget) : nullptr;
+    APawn* const TargetPawn = Target ? LivePawnOf(Cast<AController>(reinterpret_cast<UObject*>(Target->GetOwner()))) : nullptr;
+    if (!Pawn || !TargetPawn)
+    {
+        Reply(!Pawn ? TEXT("You have no pawn to teleport") : Target ? TEXT("Your bounty's target has no pawn to teleport to") : TEXT("You have no bounty"));
+        return;
+    }
+    const float TargetYaw = TargetPawn->GetActorRotation().Yaw;
+    if (!TeleportNextTo(Pawn, TargetPawn, 150.0f, TargetYaw, TargetYaw + 180.0f))
+    {
+        Reply(TEXT("Can't teleport to your bounty's target: there's no room there"));
+        return;
+    }
+    PlayerController->ClientSetLocation(Pawn->GetTransform().GetLocation(), PlayerController->GetControlRotation());
+    Reply(FString::Printf(TEXT("Teleported to %s"), *PlayerNameOf(TargetPawn->Controller)));
+#endif
+}
+
 void UFortCheatManager::DBNO()
 {
 #if WITH_SERVER_CODE
@@ -9474,6 +9533,23 @@ DEFINE_FUNCTION(UFortCheatManager::execCheatMountExitVan)
     P_NATIVE_END;
 }
 
+DEFINE_FUNCTION(UFortCheatManager::execSetVehicleFuel)
+{
+    P_GET_PROPERTY(UFloatProperty, Z_Param_FuelAmount);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UFortCheatManager*>(Context)->SetVehicleFuel(Z_Param_FuelAmount);
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(UFortCheatManager::execCollection_ShowNpcCount)
+{
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UFortCheatManager*>(Context)->Collection_ShowNpcCount();
+    P_NATIVE_END;
+}
+
 DEFINE_FUNCTION(UFortCheatManager::execMissionForcePrimarySuccess)
 {
     P_GET_PROPERTY(UFloatProperty, Z_Param_FractionCompleted);
@@ -9734,6 +9810,8 @@ TArray<TTuple<UFunction*, FNativeFuncPtr, const wchar_t*>> UFortCheatManager::Re
         MakeTuple(FindStaticFunction_BringDownWall(), &execBringDownWall, L"UFortCheatManager::BringDownWall"),
         MakeTuple(FindStaticFunction_CheatMountExitVan(), &execCheatMountExitVan, L"UFortCheatManager::CheatMountExitVan"),
         MakeTuple(FindStaticFunction_Collection_NpcBulkUpdateCollections(), &execCollection_NpcBulkUpdateCollections, L"UFortCheatManager::Collection_NpcBulkUpdateCollections"),
+        MakeTuple(FindStaticFunction_SetVehicleFuel(), &execSetVehicleFuel, L"UFortCheatManager::SetVehicleFuel"),
+        MakeTuple(FindStaticFunction_Collection_ShowNpcCount(), &execCollection_ShowNpcCount, L"UFortCheatManager::Collection_ShowNpcCount"),
     };
 }
 
@@ -9830,6 +9908,7 @@ void UFortCheatManager::HookNatives()
     // where UFortCheatManager has none.
     UFortCheatManagerSTW::HookNatives();
     UFortCheatManagerMissions::HookNatives();
+    UFortCheatManager_Quests::HookNatives();
     HideCompiledOutChildCheats();
 
     // 4.2 compiles out cheats that 4.1 still has (#312): BuildFree's and GiveAthenaFullKit's execs both tail-jump to the

@@ -86,6 +86,8 @@ class UFortCheatManager : public UCheatManager
     DefineUFunction(StartFillFloorMovement)
     DefineUFunction(BringDownWall)
     DefineUFunction(CheatMountExitVan)
+    DefineUFunction(SetVehicleFuel)
+    DefineUFunction(Collection_ShowNpcCount)
 
 public:
     // ToggleUnlimitedHealth's flag: the player's pawn can't be damaged while its controller's cheat manager has it (1.9
@@ -235,6 +237,10 @@ public:
     void BringDownWall();
     void CheatMountExitVan();
     void Collection_NpcBulkUpdateCollections(const FString& TagMatch);
+    void SetVehicleFuel(float FuelAmount);
+    void Collection_ShowNpcCount();
+    // UFortCheatManager_Quests' cheat.
+    void TeleportToBountyTarget();
     // Core's own command, "cheat spawnai <name>" (#1238): one AI (henchman, boss, creature...) on the ground where the player
     // looks, by its displayed name or its AI spawner data's (12.x: bot data's), through the match's server bot manager as the
     // living world spawns its own. Several matches are listed instead; without a name, the build's are.
@@ -514,6 +520,8 @@ public:
     DECLARE_FUNCTION(execBringDownWall);
     DECLARE_FUNCTION(execCollection_NpcBulkUpdateCollections);
     DECLARE_FUNCTION(execCheatMountExitVan);
+    DECLARE_FUNCTION(execSetVehicleFuel);
+    DECLARE_FUNCTION(execCollection_ShowNpcCount);
 
 private:
     static void InitCheatManagerHK(UFortCheatManager* This);

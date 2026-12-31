@@ -102,6 +102,10 @@ public:
     AFortPlayerStateAthena* GetKillerOfDeadPlayerIfEnemy(AFortPlayerStateAthena* DeadPlayer);
     FWaxPlayerDataEntry* FindPlayerData(const AFortPlayerStateAthena* PlayerState);
     int32_t GetTokensForPlayer(const AFortPlayerStateAthena* PlayerState);
+    // Core's: whether the player's next death takes their last life, by the build's own rules: lives count while
+    // LivesToStartPlayerWith is above 0 (15.30 IsRespawningAllowed 0x2330FB0, CommonDeadPawn 0x232A4C0), and one that dies with 1
+    // left is out (ShouldDropItem 0x23338E0).
+    bool IsOnLastLife(const AFortPlayerStateAthena* PlayerState);
 
     DefineUStructProperty(FWaxPlayerDataArray, PlayerData)
 

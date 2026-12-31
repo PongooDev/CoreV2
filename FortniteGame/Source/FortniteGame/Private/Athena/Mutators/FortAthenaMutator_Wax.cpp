@@ -92,6 +92,13 @@ int32_t AFortAthenaMutator_Wax::GetTokensForPlayer(const AFortPlayerStateAthena*
     return Entry ? static_cast<int32_t>(Entry->CurrentTokens) : 0;
 }
 
+bool AFortAthenaMutator_Wax::IsOnLastLife(const AFortPlayerStateAthena* PlayerState)
+{
+    const bool bHasLives = Member_PlayerData.IsAvailable() && FWaxPlayerDataArray::IsAvailable() && FWaxPlayerDataEntry::IsAvailable() && Member_LivesToStartPlayerWith.IsAvailable();
+    const FWaxPlayerDataEntry* const Entry = bHasLives ? FindPlayerData(PlayerState) : nullptr;
+    return Entry && LivesToStartPlayerWith.GetValueAtLevel(0.0f) > 0.0f && static_cast<int32_t>(Entry->CurrentLives) <= 1;
+}
+
 void AFortAthenaMutator_Wax::SetTokens(AFortPlayerStateAthena* PlayerState, int32_t NewTokens)
 {
 #if WITH_SERVER_CODE

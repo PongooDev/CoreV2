@@ -1084,7 +1084,8 @@ void AFortAthenaAIBotController::NotifyPawnLoaded()
     // adds no item), as AFortGameModeAthena's GiveMutatorStartingItems does for a player, and the loaded pawn's death pays
     // its tokens and takes a life (CommonDeadPawn, 13.00 0x1F36C10). The bot's own listener is bound first, so
     // CommonDeadPawn finds the eliminator. The build asks whether a bot respawns before that life is taken (13.00
-    // 0x1E0DFB0) and has no invalidation timer for a bot, as a player's death has: a bot comes back once more than a player.
+    // 0x1E0DFB0). A player's respawn invalidation timer asks again afterwards; a bot has none, so with 3 lives it came back a
+    // third time and stayed in the players left for a fourth life (CoreV2 #1273). On its last life it can't respawn.
     AFortGameModeAthena* const GameMode = AFortGameModeAthena::GetCurrent(this);
     if (AFortAthenaMutator_Wax* const Wax = GameMode ? AFortAthenaMutator_Wax::GetCurrent(World) : nullptr)
     {
@@ -1104,6 +1105,10 @@ void AFortAthenaAIBotController::NotifyPawnLoaded()
             HitPawn->BindLastHitBy();
         }
         Wax->FortGameStateAthena_OnClientPawnLoaded(this);
+        if (Wax->IsOnLastLife(Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerState)))))
+        {
+            SetCanBeRespawnedOnDeath(false);
+        }
     }
     if (AFortAthenaMutator_BasicLimitedLives* const LimitedLives = AFortAthenaMutator_BasicLimitedLives::GetCurrent(World))
     {

@@ -621,6 +621,41 @@ bool UFortKismetLibrary::HasItemLevel()
     return bHasItemLevel;
 }
 
+// AFortPlayerControllerGameplay's GhostModeRepData.GhostModeItemDef; -1 where the build has none.
+static ptrdiff_t GhostModeItemDefOffset()
+{
+    static const ptrdiff_t Offset = []() -> ptrdiff_t
+    {
+        UClass* const Class = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortPlayerControllerGameplay");
+        UScriptStruct* const Struct = FindObject<UScriptStruct>(nullptr, L"/Script/FortniteGame.GhostModeRepData");
+        const UProperty* const RepData = Class ? Class->FindPropertyByName(FName(L"GhostModeRepData", FNAME_Find)) : nullptr;
+        const UProperty* const ItemDef = Struct ? Struct->FindPropertyByName(FName(L"GhostModeItemDef", FNAME_Find)) : nullptr;
+        return RepData && ItemDef ? RepData->GetOffset_ForInternal() + ItemDef->GetOffset_ForInternal() : -1;
+    }();
+    return Offset;
+}
+
+// Core's names for the calls 16.00 has inlined away. StartGhostMode's give, on the authority only (it tested the role): one item, with
+// the notification, of the item's own level.
+static void GiveGhostModeItem(AFortPlayerController* PlayerController, UFortWorldItemDefinition* ItemProvidingGhostMode)
+{
+    UFortKismetLibrary::GiveItemToInventoryOwner(TScriptInterface<IFortInventoryOwnerInterface>(reinterpret_cast<UObject*>(PlayerController), nullptr), ItemProvidingGhostMode, 1, true, -1);
+}
+
+// EndGhostMode takes the item, all of it and forced, before anything else (15.21 0x2C7B1A0).
+static void (*EndGhostModeOG)(AFortPlayerController* PlayerController) = nullptr;
+static void EndGhostModeCall(AFortPlayerController* PlayerController)
+{
+    if (PlayerController && PlayerController->Role == ROLE_Authority)
+    {
+        if (UFortWorldItemDefinition* const Item = *reinterpret_cast<UFortWorldItemDefinition**>(reinterpret_cast<uint8_t*>(PlayerController) + GhostModeItemDefOffset()))
+        {
+            UFortKismetLibrary::K2_RemoveItemFromPlayer(PlayerController, Item, -1, true);
+        }
+    }
+    EndGhostModeOG(PlayerController);
+}
+
 void UFortKismetLibrary::GiveItemToInventoryOwnerHK(TScriptInterface<IFortInventoryOwnerInterface> InventoryOwner, UFortWorldItemDefinition* ItemDefinition, int32_t NumberToGive, bool bNotifyPlayer, int32_t ItemLevel)
 {
     GiveItemToInventoryOwner(InventoryOwner, ItemDefinition, NumberToGive, bNotifyPlayer, HasItemLevel() ? ItemLevel : 1);
@@ -1829,6 +1864,24 @@ void UFortKismetLibrary::HookNatives()
     if (uint8_t* GiveItemCall = Finder::StartGhostModeGiveItemCall())
     {
         Hooks::RedirectCall(L"AFortPlayerControllerGameplay::StartGhostMode -> UFortKismetLibrary::GiveItemToInventoryOwner", GiveItemCall, reinterpret_cast<void*>(&GiveItemToInventoryOwnerHK));
+    }
+    // 16.00 has both empty bodies inlined: the give goes over what is left of its first argument, the removal before each call of
+    // EndGhostMode.
+    else if (uint8_t* GiveReturn = nullptr; uint8_t* const InlinedGive = Finder::StartGhostModeInlinedGive(GiveReturn))
+    {
+        constexpr uint8_t Arguments[] = { 0x48, 0x8B, 0xCB, 0x48, 0x8B, 0xD6 }; // mov rcx, rbx; mov rdx, rsi
+        Hooks::InsertCall(L"AFortPlayerControllerGameplay::StartGhostMode -> UFortKismetLibrary::GiveItemToInventoryOwner (inlined away)", InlinedGive, Arguments, sizeof(Arguments),
+            reinterpret_cast<void*>(&GiveGhostModeItem), GiveReturn);
+        if (GhostModeItemDefOffset() > 0 && Finder::ExecHasNoBody(RemoveItemFromPlayer))
+        {
+            void* EndGhostMode = nullptr;
+            const std::vector<uint8_t*> EndCalls = Finder::EndGhostModeCalls(EndGhostMode);
+            EndGhostModeOG = reinterpret_cast<decltype(EndGhostModeOG)>(EndGhostMode);
+            for (uint8_t* const Call : EndCalls)
+            {
+                Hooks::RedirectCall(L"AFortPlayerControllerGameplay::EndGhostMode (UFortKismetLibrary::K2_RemoveItemFromPlayer inlined away)", Call, reinterpret_cast<void*>(&EndGhostModeCall));
+            }
+        }
     }
 
     // 10.00+'s TrySmartConsumeResources, the B.R.U.T.E.'s Shield Overcharge cost (ShieldBoostResourceCost, 200): it takes

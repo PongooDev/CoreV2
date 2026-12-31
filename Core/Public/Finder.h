@@ -1162,6 +1162,12 @@ namespace Finder
     // UFortKismetLibrary::GiveItemToInventoryOwner, which gives the controller the ghost mode item. Null on builds without
     // StartGhostMode.
     uint8_t* StartGhostModeGiveItemCall();
+    // 16.00 on (HasColdPieces), where that call is gone: the 16 bytes that still prepare its first argument, with the controller in
+    // rbx and the item in rsi, and the code after them. Null elsewhere.
+    uint8_t* StartGhostModeInlinedGive(uint8_t*& OutReturn);
+    // 16.00 on (HasColdPieces), where EndGhostMode's K2_RemoveItemFromPlayer is gone: EndGhostMode itself and every call of it.
+    // Empty elsewhere.
+    std::vector<uint8_t*> EndGhostModeCalls(void*& OutFunction);
     // From 11.31 (11.00 passes the BotData's CharacterCustomization loadout straight on): UFortServerBotManagerAthena::
     // SpawnBot's call to the stripped fill of the bot's loadout from its BotData, gated on bOverrideCharacterCustomization
     // (OverrideMask, the reflected bit). Null where the build has no such call.

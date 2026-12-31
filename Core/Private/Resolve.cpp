@@ -25469,6 +25469,11 @@ uint8_t* Finder::StartGhostModeGiveItemCall()
     }
     if (StubCalls.size() != 1)
     {
+        uint8_t* Return = nullptr;
+        if (Finder::StartGhostModeInlinedGive(Return))
+        {
+            return nullptr;
+        }
         Log::Error(L"Finder: AFortPlayerControllerGameplay::StartGhostMode's stripped GiveItemToInventoryOwner was not found (native {}, {} stub calls), a Shadow Stone gives no shadow form",
             Native != 0, StubCalls.size());
         return nullptr;
@@ -25476,6 +25481,40 @@ uint8_t* Finder::StartGhostModeGiveItemCall()
     Log::Info(L"Finder: AFortPlayerControllerGameplay::StartGhostMode (0x{:X}) gives its item with the stripped GiveItemToInventoryOwner at 0x{:X}", Native - Finder::ImageBase(),
         StubCalls[0] - Finder::ImageBase());
     return reinterpret_cast<uint8_t*>(StubCalls[0]);
+}
+
+uint8_t* Finder::StartGhostModeInlinedGive(uint8_t*& OutReturn)
+{
+    // 16.00 (CL-15685441) StartGhostMode 0x49EAC5C, controller in rbx and item in rsi. Of the give only its first argument is left,
+    // the controller as an IFortInventoryOwnerInterface (0x49EACB4, 16 bytes, the result unused): call <the interface's class>;
+    // mov rdx, rax; mov rcx, rbx; call GetInterfaceAddress; then mov rcx, rbx; mov byte ptr [rbx+GhostModeRepData], 1;
+    // mov [rbx+GhostModeItemDef], rsi.
+    OutReturn = nullptr;
+    UFunction* const StartGhostMode = Finder::HasColdPieces() ? FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortPlayerControllerGameplay:StartGhostMode") : nullptr;
+    const uintptr_t ExecCall = StartGhostMode ? reinterpret_cast<uintptr_t>(Finder::ImplementationCall(StartGhostMode)) : 0;
+    const uintptr_t Native = ExecCall ? Finder::RelativeTarget(ExecCall, 1, 5) : 0;
+    const uintptr_t NativeEnd = Native && Finder::FunctionStart(Native) == Native ? Finder::FunctionEnd(Native) : 0;
+    const uintptr_t Site = NativeEnd ? FindInstruction(Native, NativeEnd, { 0xE8, -1, -1, -1, -1, 0x48, 0x8B, 0xD0, 0x48, 0x8B, 0xCB, 0xE8, -1, -1, -1, -1,
+        0x48, 0x8B, 0xCB, 0xC6, 0x83, -1, -1, -1, -1, 0x01, 0x48, 0x89, 0xB3 }) : 0;
+    OutReturn = Site ? reinterpret_cast<uint8_t*>(Site + 16) : nullptr;
+    return reinterpret_cast<uint8_t*>(Site);
+}
+
+std::vector<uint8_t*> Finder::EndGhostModeCalls(void*& OutFunction)
+{
+    // 15.21 (CL-15083856) EndGhostMode 0x2C7B1A0 starts, on the authority, with K2_RemoveItemFromPlayer(this,
+    // GhostModeRepData.GhostModeItemDef, -1, true). 16.00's 0x49D4804 has nothing of it left.
+    std::vector<uint8_t*> Calls;
+    UFunction* const EndGhostMode = Finder::HasColdPieces() ? FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortPlayerControllerGameplay:EndGhostMode") : nullptr;
+    const uintptr_t Exec = EndGhostMode ? reinterpret_cast<uintptr_t>(EndGhostMode->GetNativeFunc()) : 0;
+    const uintptr_t Native = Exec ? Finder::ParameterlessExecTarget(Exec) : 0;
+    const bool bFunction = Native && IsInText(Native) && Finder::FunctionStart(Native) == Native && !Finder::IsStubFunction(Native);
+    OutFunction = bFunction ? reinterpret_cast<void*>(Native) : nullptr;
+    for (const uintptr_t Site : bFunction ? Finder::CallsTo(Native, true) : std::vector<uintptr_t>())
+    {
+        Calls.push_back(reinterpret_cast<uint8_t*>(Site));
+    }
+    return Calls;
 }
 
 // The stripped fill of a bot's loadout from its BotData in the UFortServerBotManagerAthena function FunctionPath names:

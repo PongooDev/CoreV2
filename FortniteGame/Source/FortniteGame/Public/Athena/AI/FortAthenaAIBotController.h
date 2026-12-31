@@ -354,6 +354,9 @@ private:
     static void DropItemsOnDeathCall(const TArray<UFortWorldItem*>* Items, AFortPawn* DeadPawn, AFortInventory* InInventory, int32_t Unused);
     // 15.30's: OutPickups is the caller's empty array, which it frees.
     static TArray<AFortPickup*>* DropItemsOnDeathReturningPickupsCall(TArray<AFortPickup*>* OutPickups, const TArray<UFortWorldItem*>* Items, AFortPawn* DeadPawn, AFortInventory* InInventory);
+    // 15.20+: K2_SpawnPickupInWorldWithLootTier's parameters, for each of the AI loot row's LootTiers; OutPickups as above.
+    static TArray<AFortPickup*>* SpawnLootTierOnDeathCall(TArray<AFortPickup*>* OutPickups, AFortAthenaAIBotController* This, FName LootTierName, const FVector& Position, int32_t OverrideMaxStackCount, bool bToss,
+        uint8_t SourceType, uint8_t Source);
     static bool RemoveInventoryItemHK(void* InventoryOwner, const FGuid& ItemGuid, int32_t Count, bool bForceRemoveFromQuickBars, bool bForceRemoval);
     static inline ptrdiff_t InventoryOwnerInterfaceOffset = -1;
     static bool CreateInventoryHK(void* InventoryOwner);

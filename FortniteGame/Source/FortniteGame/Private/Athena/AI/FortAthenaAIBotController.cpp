@@ -3567,9 +3567,9 @@ void AFortAthenaAIBotController::HookSpawnerInventory()
 #if WITH_SERVER_CODE
 // The handler runs for every bot controller's pawn; Core's backport bots (8.20-10.40) drop theirs themselves. A death on the
 // warmup island drops nothing, as a player's (AFortPlayerControllerAthena::DropInventoryOnDeath).
-static bool ShouldDropItemsOnDeath(AFortPawn* DeadPawn)
+static bool ShouldDropItemsOnDeath(const AActor* ControllerOrPawn)
 {
-    UWorld* const World = DeadPawn && FCoreAthenaBotManager::HasNativePlayerBots() ? DeadPawn->GetWorld() : nullptr;
+    UWorld* const World = ControllerOrPawn && FCoreAthenaBotManager::HasNativePlayerBots() ? ControllerOrPawn->GetWorld() : nullptr;
     AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
     return GameState && GameState->GamePhase > EAthenaGamePhase::GetWarmup();
 }
@@ -3591,6 +3591,22 @@ TArray<AFortPickup*>* AFortAthenaAIBotController::DropItemsOnDeathReturningPicku
     if (Items && OutPickups && ShouldDropItemsOnDeath(DeadPawn))
     {
         *OutPickups = AFortPlayerController::DropItemsAsPickups(*Items, DeadPawn, InInventory);
+    }
+#endif
+    return OutPickups;
+}
+
+// The characters' guns' ammunition (Loot_Gibson_Type01 to 05). To 15.21 their pawn's Blueprint drops it
+// (BP_PlayerPawn_NonParticipant's OnDeathServer) and no AILootOnDeathDataTable is in the packages; from 15.30 the table is, and
+// 15.50's BP_PlayerPawn_Tandem empties OnDeathServer, so it's never both.
+TArray<AFortPickup*>* AFortAthenaAIBotController::SpawnLootTierOnDeathCall(TArray<AFortPickup*>* OutPickups, AFortAthenaAIBotController* This, FName LootTierName, const FVector& Position, int32_t OverrideMaxStackCount, bool bToss,
+    uint8_t SourceType, uint8_t Source)
+{
+    new (OutPickups) TArray<AFortPickup*>();
+#if WITH_SERVER_CODE
+    if (ShouldDropItemsOnDeath(reinterpret_cast<const AActor*>(This)))
+    {
+        *OutPickups = UFortKismetLibrary::K2_SpawnPickupInWorldWithLootTier(reinterpret_cast<UObject*>(This), LootTierName, Position, OverrideMaxStackCount, bToss, SourceType, Source);
     }
 #endif
     return OutPickups;
@@ -3662,6 +3678,10 @@ void AFortAthenaAIBotController::HookCallSites()
         {
             Hooks::RedirectCall(L"AFortPlayerController::DropItemsAsPickups", Natives::AFortAthenaAIBotController_DropItemsOnDeathCall,
                 Natives::bAFortAthenaAIBotController_DropItemsOnDeathReturnsPickups ? reinterpret_cast<void*>(&DropItemsOnDeathReturningPickupsCall) : reinterpret_cast<void*>(&DropItemsOnDeathCall));
+        }
+        if (Natives::AFortAthenaAIBotController_SpawnLootTierOnDeathCall)
+        {
+            Hooks::RedirectCall(L"UFortKismetLibrary::K2_SpawnPickupInWorldWithLootTier", Natives::AFortAthenaAIBotController_SpawnLootTierOnDeathCall, reinterpret_cast<void*>(&SpawnLootTierOnDeathCall));
         }
         // 8.51 and 10.40 (CL-9380822) have the service but no InteractContextInfo on the controller for its observer to read.
         if (Member_InteractContextInfo.IsAvailable())

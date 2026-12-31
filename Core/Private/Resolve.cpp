@@ -32486,6 +32486,35 @@ bool Finder::ResolvePhoebeLootLive(void** PickUpLootVTable, void** ServiceVTable
         }
     }
 
+    // DropLootOnDeath's pickups of the AI loot row's LootTiers, K2_SpawnPickupInWorldWithLootTier inlined down to its stripped
+    // body: `mov byte ptr [rsp+30h], 10h (SourceType); mov byte ptr [rsp+28h], 1 (bToss); mov dword ptr [rsp+20h], 0
+    // (OverrideMaxStackCount); call` the shared function that returns an empty TArray (15.20 0x1DC1759, 15.21 0x1DC27B9,
+    // 15.30 0x1DFD242, 15.50 0x1FD26A3).
+    {
+        const std::vector<uintptr_t> LootRefs = Finder::StringRefs(L"AFortAthenaAIBotController::DropLootOnDeath");
+        const uintptr_t DropLootOnDeath = !LootRefs.empty() ? Finder::FunctionStart(LootRefs[0]) : 0;
+        uintptr_t Found = 0;
+        int32_t Matches = 0;
+        for (const auto& [Call, Target] : DropLootOnDeath ? Finder::DecodedDirectCalls(DropLootOnDeath) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+        {
+            if (Finder::IsEmptyArrayReturn(Target) && FindInstruction(Call - 0x30, Call, { 0xC6, 0x44, 0x24, 0x30, 0x10 }) && FindInstruction(Call - 0x30, Call, { 0xC6, 0x44, 0x24, 0x28, 0x01 }))
+            {
+                ++Matches;
+                Found = Call;
+            }
+        }
+        if (Matches == 1)
+        {
+            Natives::AFortAthenaAIBotController_SpawnLootTierOnDeathCall = reinterpret_cast<uint8_t*>(Found);
+            Log::Info(L"Finder: AFortAthenaAIBotController::DropLootOnDeath (0x{:X}) spawns its loot tiers through the empty TArray function at 0x{:X}", DropLootOnDeath - Finder::ImageBase(),
+                Found - Finder::ImageBase());
+        }
+        else if (DropLootOnDeath)
+        {
+            Log::Info(L"Finder: AFortAthenaAIBotController::DropLootOnDeath's loot tier call not found ({} candidates), AI drops only what it carried", Matches);
+        }
+    }
+
     // The bot controller's check whether it wants an item and in which slot (Natives::AFortAthenaAIBotController_
     // ShouldPickupItem): its one caller left is UFortAthenaAIBotEvaluator_Loot's EvaluateNearestLoots (one of the
     // functions with the "AddLootElementToBlacklist: Loot already present in permanent" log; 12.00 CL-11556442

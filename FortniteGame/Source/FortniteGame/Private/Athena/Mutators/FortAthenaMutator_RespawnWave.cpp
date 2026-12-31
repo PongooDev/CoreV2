@@ -8,6 +8,7 @@
 #include "Finder.h"
 #include "GameFramework/Controller.h"
 #include "GameFramework/GameStateBase.h"
+#include "HAL/IConsoleManager.h"
 #include "Hooks.h"
 #include "Math/UnrealMathUtility.h"
 #include "Natives.h"
@@ -202,6 +203,11 @@ uint8_t AFortAthenaMutator_RespawnWave::FortGameStateAthena_GetRespawnTimeOverri
     }
     const bool bSameDeath = DeathIndex >= 0;
     TStructArray<FFortAthenaMutator_RespawnWaveTeamData>& Waves = GetMember_WaveDataArray();
+    // 15.20's (3 s; no code reads it): "The minimum amount of time the current respawn bucket must have available to allow a
+    // player into it.  Prevents issues with screen fades/transitions if the MinRespawnTime is set too low." A player who dies
+    // later than that before the launch opens the next wave.
+    IConsoleVariable* const MinTimeAllowed = Natives::IConsoleManager_Singleton ? IConsoleManager::Get().FindConsoleVariable(L"Fort.WaveRespawn.MinTimeAllowed") : nullptr;
+    const float MinTimeLeft = MinTimeAllowed ? MinTimeAllowed->GetFloat() : 0.0f;
     int32_t OpenWave = -1;
     for (int32_t Index = 0; Index < Waves.Num(); ++Index)
     {
@@ -218,7 +224,7 @@ uint8_t AFortAthenaMutator_RespawnWave::FortGameStateAthena_GetRespawnTimeOverri
             // A wave that launched (or of the team the player was on) before this death.
             Wave.PlayerStates.RemoveAt(PlayerIndex);
         }
-        if (bOpen && OpenWave < 0)
+        if (bOpen && OpenWave < 0 && Wave.TimeStamp() - Now >= MinTimeLeft)
         {
             OpenWave = Index;
         }

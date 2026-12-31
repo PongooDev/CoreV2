@@ -9266,7 +9266,6 @@ void UFortCheatManager::DBNO()
         *reinterpret_cast<bool*>(ContextData + FatalHit->GetOffset_ForInternal()) = true;
     }
 
-    // HandleGameplayEvent with an empty payload.
     // 21.40 (0x14AA898E0) in Battle Royale: this tag is on the ability system for as long as the cheat runs, and StartDBNO
     // (0x149164CE0) then downs a player nobody could revive.
     const FName ForceDBNOTag(L"Athena.Gameplay.Status.ForceDBNO", FNAME_Find);
@@ -9276,7 +9275,14 @@ void UFortCheatManager::DBNO()
         AbilitySystem->AddLooseGameplayTag(FGameplayTag{ ForceDBNOTag });
     }
 
-    const FName DiedTag(L"Event.Damage.Died", FNAME_Find);
+    // HandleGameplayEvent with an empty payload. In Battle Royale 21.40 sends DiedAthena instead: it starts GAB_AthenaDBNO,
+    // whose effects make the player bleed. Without it the player lies there at full health, and no shot or revive counts.
+    FName DiedTag(L"Event.Damage.Died", FNAME_Find);
+    if (Pawn->IsA(AFortPlayerPawnAthena::StaticClass()))
+    {
+        const FName DiedAthenaTag(L"Event.Damage.DiedAthena", FNAME_Find);
+        DiedTag = DiedAthenaTag.IsNone() ? DiedTag : DiedAthenaTag;
+    }
     Reflection::FParams Event(FunctionAt(L"/Script/GameplayAbilities.AbilitySystemBlueprintLibrary:SendGameplayEventToActor"), true);
     if (!DiedTag.IsNone() && Event.Set(L"Actor", reinterpret_cast<AActor*>(Pawn)) && Event.Set(L"EventTag", FGameplayTag{ DiedTag }))
     {

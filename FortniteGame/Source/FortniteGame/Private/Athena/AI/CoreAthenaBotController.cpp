@@ -1896,6 +1896,10 @@ static void ReadWeaponStats(FCoreAthenaBotWeapon& Weapon)
     {
         Weapon.ReloadTime = Value;
     }
+    if (ReadStat(Weapon.WeaponDefinition, L"RngMax", Value) && Value > 0.0f)
+    {
+        Weapon.MaxRange = Value;
+    }
     Weapon.bReloadIndividualBullets = ReadByteStat(Weapon.WeaponDefinition, L"ReloadType") == ReloadIndividualBullets;
     Weapon.Type = WeaponTypeOf(Weapon.WeaponDefinition, Weapon.Pellets);
     Weapon.RangedSkillCategory = RangedSkillCategoryOf(Weapon.WeaponDefinition, Weapon.Type);
@@ -6111,7 +6115,10 @@ void FCoreAthenaBotController::FireShot(AFortPawn* Target, float Distance)
     // building piece it stops takes the shot's damage as a player's shot gives it.
     UObject* Blocker = nullptr;
     FVector BlockedAt;
-    const FVector ShotEnd = RayLength > 1.0f ? Eye + Ray * ((FMath::Max(RayLength, Distance) + 100.0f) / RayLength) : Center;
+    // A miss flies on to the end of the weapon's range, as a player's shot does, or to what it meets there (#1280: the
+    // tracer of every miss ended 50 m from the bot, short of a player farther away).
+    const float ShotLength = FMath::Max(FMath::Max(RayLength, Distance) + 100.0f, Held ? Held->MaxRange : 0.0f);
+    const FVector ShotEnd = RayLength > 1.0f ? Eye + Ray * (ShotLength / RayLength) : Center;
     const bool bClear = HasClearShot(Pawn, Eye, bHit ? Center : ShotEnd, Target, &Blocker, &BlockedAt);
     const bool bOnTarget = bHit;
     bHit = bHit && bClear;
@@ -6128,12 +6135,12 @@ void FCoreAthenaBotController::FireShot(AFortPawn* Target, float Distance)
     {
         // The launch as the others hear and see it, the fire ability's WeaponFireCue (its sound and muzzle flash). The
         // rocket shows its own flight and explosion, so no impact cue goes with it.
-        PlayWeaponFireCue(Weapon, bHit ? Center : !bClear ? BlockedAt : Eye + Ray * (5000.0f / RayLength));
+        PlayWeaponFireCue(Weapon, bHit ? Center : !bClear ? BlockedAt : ShotEnd);
         return;
     }
     if (Weapon && Held)
     {
-        const FVector ShotImpact = bHit ? Center : !bClear ? BlockedAt : Eye + (RayLength > 1.0f ? Ray * (5000.0f / RayLength) : FVector());
+        const FVector ShotImpact = bHit ? Center : !bClear ? BlockedAt : ShotEnd;
         // Its tracer goes to where it hit (the target, what stopped it) or past the target for a miss.
         UObject* ShotHit = bHit ? reinterpret_cast<UObject*>(Target) : !bClear ? Blocker : nullptr;
         // An automatic gun's fire cue is held while its trigger is (PlayWeaponFireCue, CoreV2 #263); any other gun's

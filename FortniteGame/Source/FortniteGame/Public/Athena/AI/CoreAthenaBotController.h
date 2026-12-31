@@ -473,6 +473,8 @@ struct FCoreAthenaBotWeapon
     int32_t Pellets = 1;
     float FiringRate = 2.0f;
     float ReloadTime = 1.6f;
+    // How far its bullets fly (the row's RngMax).
+    float MaxRange = 30000.0f;
     // EFortWeaponReloadType::ReloadIndividualBullets: a pump shotgun or a revolver loads its shells one at a time, so a
     // partial reload is shorter than ReloadTime (a full magazine's).
     bool bReloadIndividualBullets = false;

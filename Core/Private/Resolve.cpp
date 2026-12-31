@@ -25809,6 +25809,21 @@ int32_t Finder::PerformSupplementalKillVolumeSweepIndex(ptrdiff_t& OutPreviousPo
             }
         }
     }
+    // 16.00 (CL-15685441 0x197DF8C): the body is inlined into the exec, "movsd [rsi+13D0h], xmm0; ...; call [rax+10C8h]".
+    uintptr_t Store = 0;
+    for (uintptr_t Site = Exec; Finder::HasColdPieces() && ExecEnd && !Store && Site + 8 <= ExecEnd; ++Site)
+    {
+        const uint8_t ModRM = Byte(Site + 3);
+        Store = Byte(Site) == 0xF2 && Byte(Site + 1) == 0x0F && Byte(Site + 2) == 0x11 && (ModRM & 0xF8) == 0x80 && ModRM != 0x84 ? Site : 0;
+    }
+    const uintptr_t Sweep = Store ? FindVirtualCall(Store, ExecEnd) : 0;
+    const int32_t Slot = Sweep ? VirtualSlot(Sweep) : -1;
+    const uintptr_t Entry = Slot > 0 ? VTableEntry(PawnVTable, Slot) : 0;
+    if (Entry && IsStubFunction(Entry))
+    {
+        OutPreviousPosition = *reinterpret_cast<const int32_t*>(Store + 4);
+        return Slot;
+    }
     return -1;
 }
 

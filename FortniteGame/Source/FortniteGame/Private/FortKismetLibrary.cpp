@@ -365,6 +365,12 @@ bool UFortKismetLibrary::IsActorWithinGoldenPOI(UObject* WorldContextObject, AAc
     return Params.Set(L"WorldContextObject", WorldContextObject) && Params.Set(L"InActor", InActor) && Params.Call(StaticClass()->GetDefaultObject()) && Params.Take<bool>(L"ReturnValue");
 }
 
+bool UFortKismetLibrary::IsActorSubmergedInOcean(const AActor* InActor)
+{
+    Reflection::FParams Params(FindStaticFunction_IsActorSubmergedInOcean(), true);
+    return Params.Set(L"Actor", const_cast<AActor*>(InActor)) && Params.Call(StaticClass()->GetDefaultObject()) && Params.Take<bool>(L"ReturnValue");
+}
+
 ABuildingGameplayActor* UFortKismetLibrary::SpawnBuildingGameplayActor(UClass* BGAClass, const FTransform& Transform, AActor* Instigator)
 {
     Reflection::FParams Params(FindStaticFunction_SpawnBuildingGameplayActor(), true);

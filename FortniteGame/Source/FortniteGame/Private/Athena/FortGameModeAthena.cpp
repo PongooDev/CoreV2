@@ -571,6 +571,35 @@ static void CullChestsWithoutLoot(const TArray<ABuildingContainer*>& PlacedConta
     }
 }
 
+// Core's name. Athena.EnableDestroySubmergedContainers (13.00 on, set, no code reads it): "Enables the desruction of all
+// containers that are submerged in water (happens before culling, and is recorded seperately for logging)." Best guess at the
+// test: the build's own IsActorSubmergedInOcean (13.00 on; 15.20 0x2756E60 asks the ocean's water body at the actor), which no
+// code of the build calls. Only the map's own containers: the match spawns its buried chests itself, some on the shore.
+static void DestroySubmergedContainers(const TArray<ABuildingContainer*>& PlacedContainers)
+{
+    IConsoleVariable* const EnableDestroySubmergedContainers = Natives::IConsoleManager_Singleton ? IConsoleManager::Get().FindConsoleVariable(L"Athena.EnableDestroySubmergedContainers") : nullptr;
+    if (!EnableDestroySubmergedContainers || EnableDestroySubmergedContainers->GetInt() == 0 || !UFortKismetLibrary::HasIsActorSubmergedInOcean())
+    {
+        return;
+    }
+    TArray<ABuildingContainer*> Submerged;
+    for (ABuildingContainer* const Container : PlacedContainers)
+    {
+        if (Container->HasAnyFlags(RF_WasLoaded) && !Container->IsPendingKill() && !Container->bDestroyed && UFortKismetLibrary::IsActorSubmergedInOcean(reinterpret_cast<AActor*>(Container)))
+        {
+            const FVector Location = reinterpret_cast<AActor*>(Container)->GetTransform().GetLocation();
+            UE_LOG(LogFortGameModeAthena, Verbose, TEXT("Battle Royale: %s is submerged at %.0f %.0f %.0f"), *Container->GetName(), Location.X, Location.Y, Location.Z);
+            Submerged.Add(Container);
+        }
+    }
+    if (Submerged.Num() == 0)
+    {
+        return;
+    }
+    const int32_t Destroyed = CullContainers(Submerged, 0);
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %d of %d containers are submerged, %d destroyed"), Submerged.Num(), PlacedContainers.Num(), Destroyed);
+}
+
 // The spawn percents of the match's playlist, for PlacedContainers.
 static void ApplySpawnPercents(AFortGameModeAthena* GameMode, TArray<ABuildingContainer*> PlacedContainers)
 {
@@ -580,6 +609,7 @@ static void ApplySpawnPercents(AFortGameModeAthena* GameMode, TArray<ABuildingCo
     {
         return;
     }
+    DestroySubmergedContainers(PlacedContainers);
     UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the chests' and ammo boxes' spawn percents are playlist %d's"), static_cast<int32_t>(GameMode->CurrentPlaylistId));
     // The Hot Spots' containers have percents of their own, which no client code reads, as with the others'. The places are
     // the build's pick: AFortPoiManager::BuildPOIGrid (9.41 0x1207650, 10.40 0x1298380), from OnPlaylistDataLoaded, which

@@ -67,6 +67,7 @@ class UFortKismetLibrary : public UObject
     DefineUnrealClass(UFortKismetLibrary, FortniteGame)
     DefineUFunction(EquipFortAbilitySet)
     DefineUFunction(IsActorWithinGoldenPOI)
+    DefineUFunction(IsActorSubmergedInOcean)
     DefineUFunction(UnequipFortAbilitySet)
     DefineUFunction(GetAIDirector)
     DefineUFunction(GetAIGoalManager)
@@ -126,6 +127,8 @@ public:
     // 9.10 on, native: whether InActor stands in one of the match's Hot Spots (9.41 0x1572C70: the POI grid's tags there have
     // Athena.Location.POI.Golden, which AFortPoiManager::BuildPOIGrid gives the volumes it picks). False without it.
     static bool IsActorWithinGoldenPOI(UObject* WorldContextObject, AActor* InActor);
+    static bool HasIsActorSubmergedInOcean() { return StaticClass() && FindStaticFunction_IsActorSubmergedInOcean(); }
+    static bool IsActorSubmergedInOcean(const AActor* InActor);
 
     // Level is the new items' level (the Blueprint functions give level 1); bLoadFullClip gives a ranged weapon a full
     // magazine, the way Battle Royale's loot comes. bDropOverflow (Core's cheats, #188, and an

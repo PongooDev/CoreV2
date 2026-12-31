@@ -870,7 +870,12 @@ void AFortCreativePortalManager::SpawnBattleRoyaleIsland(const UObject* WorldCon
     AFortVolume* const Volume = VolumeClass ? Cast<AFortVolume>(reinterpret_cast<UObject*>(World->SpawnActor(VolumeClass, &VolumeTransform, SpawnParameters))) : nullptr;
     FTransform PortalTransform = Model->GetTransform();
     PortalTransform.SetLocation(Middle * (1.0f / static_cast<float>(Rifts)));
-    AFortAthenaCreativePortal* const Portal = Volume ? Cast<AFortAthenaCreativePortal>(reinterpret_cast<UObject*>(World->SpawnActor(Model->GetClass(), &PortalTransform, SpawnParameters))) : nullptr;
+    // Deferred, so the rift has its volume in BeginPlay, as one placed in the map: only there does it bind the volume's
+    // load events (14.40 0x1FE3090; LinkedVolume isn't replicated, so this is the server's to do). FinishedReadingCloudFiles
+    // (0x1FE88F0) opens the rift (bPortalOpen) at the island load's end; unbound, the rift stayed shut until a player going
+    // in or out of the volume recounted it (RefreshPortal, 0x2006240; Core-Backend #613).
+    AFortAthenaCreativePortal* const Portal = Volume ? Cast<AFortAthenaCreativePortal>(reinterpret_cast<UObject*>(UGameplayStatics::BeginDeferredActorSpawnFromClass(
+        WorldContextObject, Model->GetClass(), PortalTransform, ESpawnActorCollisionHandlingMethod::AlwaysSpawn))) : nullptr;
     if (!Portal)
     {
         UE_LOG(LogFortCreative, Error, TEXT("Creative: the Battle Royale map's island can't be made: no %s"), Volume ? L"rift" : L"FortVolumeActor_C");
@@ -880,6 +885,7 @@ void AFortCreativePortalManager::SpawnBattleRoyaleIsland(const UObject* WorldCon
     Portal->LinkedVolume = Volume;
     // The first of the platform's starts (Playground.LobbyIsland.Spawn, PortalIndex 1 to 16).
     Portal->PortalIndex = 1;
+    UGameplayStatics::FinishSpawningActor(Portal, PortalTransform);
     if (AFortVolume::HasLinkedPortals())
     {
         TArray<AFortAthenaCreativePortal*>& Linked = Volume->LinkedPortals;
@@ -893,9 +899,13 @@ void AFortCreativePortalManager::SpawnBattleRoyaleIsland(const UObject* WorldCon
     const FVector RiftLocation = PortalTransform.GetLocation();
     const AFortVolumeManager* const Volumes = AFortVolumeManager::Get(WorldContextObject);
     const AFortCreativePortalManager* const Portals = Get(WorldContextObject);
-    UE_LOG(LogFortCreative, Log, TEXT("Creative: the Battle Royale map is an island: %s, with the rift %s at %.0f, %.0f, %.0f (%s; %s)"), *Volume->GetName(), *Portal->GetName(),
+    UFortLevelSaveComponent* const SaveComponent = GetLevelSaveComponent(Portal);
+    const bool bOpensOnLoad = SaveComponent && UFortLevelSaveComponent::HasOnFinishedReadingCloudFiles()
+        && static_cast<FMulticastScriptDelegate&>(SaveComponent->OnFinishedReadingCloudFiles).IsAlreadyBound(Portal, FName(L"FinishedReadingCloudFiles"));
+    UE_LOG(LogFortCreative, Log, TEXT("Creative: the Battle Royale map is an island: %s, with the rift %s at %.0f, %.0f, %.0f (%s; %s; %s)"), *Volume->GetName(), *Portal->GetName(),
         RiftLocation.X, RiftLocation.Y, RiftLocation.Z, Volumes ? L"volume manager there" : L"no volume manager",
-        Portals && static_cast<const TArray<AFortAthenaCreativePortal*>&>(Portals->AllPortals).Contains(Portal) ? L"the rift registered" : L"the rift did not register");
+        Portals && static_cast<const TArray<AFortAthenaCreativePortal*>&>(Portals->AllPortals).Contains(Portal) ? L"the rift registered" : L"the rift did not register",
+        bOpensOnLoad ? L"it opens once its island is loaded" : L"it isn't told of its island's load");
 #endif
 }
 

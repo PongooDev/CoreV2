@@ -238,6 +238,15 @@ public:
     void AddActor(AActor* Actor);
     static void FindAddActor();
 
+    // AGameplayVolume's.
+    DefineUProperty(FGameplayTagContainer, VolumeTags)
+    // The island's encounter group with the AI director: its creature spawners' encounters are held to MaxActiveAI together.
+    DefineOptionalUProperty(int32_t, MaxActiveAI)
+    DefineOptionalUProperty(int32_t, AIGroupEncounterID)
+    bool IsIslandVolume() const;
+    void BeginPlay();
+    static void HookVTables();
+
     static int32_t VolumeStateOffset() { return Member_VolumeState.IsAvailable() ? Member_VolumeState.GetOffsetChecked() : -1; }
     // TaskQueue's and OnFinishVolumeClear's offsets (-1 without them), for the finders of the two natives.
     static int32_t TaskQueueOffset();
@@ -253,6 +262,10 @@ public:
     // pick the game's own respawn place makes for a player on the island outside a game (7.20 0xE8BFF0, inlined in 7.10's
     // 0xDBAD80). Null where there is none, and on 7.00, whose player starts have no such setting.
     AFortPlayerStartCreative* FindIslandStart() const;
+
+private:
+    static void BeginPlayHK(AFortVolume* This);
+    static inline void (*BeginPlayOG)(AFortVolume* This) = nullptr;
 };
 
 // What links a Creative actor to the island space it is in (from 7.00): the volume, once it is found (LinkedVolume).

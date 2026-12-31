@@ -249,6 +249,13 @@ static_assert(offsetof(FFortAIEncounterStartParams, EncounterProfile) == 0x150);
 static_assert(offsetof(FFortAIEncounterStartParams, MissionType) == 0x1B0);
 static_assert(sizeof(FFortAIEncounterStartParams) == 0x1C0);
 
+// A group of encounters with a limit of its own (a Creative island): how many enemies it may have, and has.
+struct FEncounterGroupData
+{
+    int32_t MaxActiveAliveEncounterGroup = 0;
+    int32_t CurrentActiveAlive = 0;
+};
+
 class AFortAIDirector : public AActor
 {
     DefineUnrealClass(AFortAIDirector, FortniteGame)
@@ -307,6 +314,12 @@ public:
     DefineOptionalUProperty(bool, bUseLODSettings)
 
     static AFortAIDirector* GetCurrent(const UObject* WorldContextObject);
+
+    DefineBitfieldUProperty(bAIDisabled)
+    DefineOptionalUProperty(int32_t, MaxNumberOfEncounterGroups)
+    static bool HasEncounterGroups() { return Member_MaxNumberOfEncounterGroups.IsAvailable() && Member_bAIDisabled.IsAvailable(); }
+    // A new encounter group; returns its id, or -1 (15.50 0x1FB2130, inlined away with its one caller on 16.00).
+    int32_t RegisterEncounterGroup(FEncounterGroupData EncounterGroupData);
 
     // Whether a goal of a running encounter's primary assignment is that near (15.50 0x1FAEA10). 16.00 (0x4035770) lost the
     // assignment and always says no.

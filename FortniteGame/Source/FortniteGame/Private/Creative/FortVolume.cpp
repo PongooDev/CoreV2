@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Creative/FortVolume.h"
+#include "AI/FortAIDirector.h"
 #include "AsyncTaskQueue.h"
 #include "Athena/Mutators/FortMutatorListComponent.h"
 #include "Containers/Set.h"
@@ -36,6 +37,50 @@ FMulticastScriptDelegate* AFortVolume::ClearVolumeOnServer()
 FMulticastScriptDelegate* AFortVolume::SetVolumeStateAsync(uint8_t NewState)
 {
     return Natives::AFortVolume_SetVolumeStateAsync ? static_cast<FMulticastScriptDelegate*>(Natives::AFortVolume_SetVolumeStateAsync(this, NewState)) : nullptr;
+}
+
+bool AFortVolume::IsIslandVolume() const
+{
+    // UFortGlobals::GameplayTags()->CreativeIslandVolume.
+    return Member_VolumeTags.IsAvailable() && VolumeTags.HasTag(FGameplayTag{ FName(L"Creative.Island.Volume") });
+}
+
+// 15.50 0x265B250. 16.00's (CL-15685441, 0x44E2284) still asks for the world (0x44E243D) and drops the rest: every island's
+// AIGroupEncounterID stayed 0, a group the director doesn't know, which may have no enemy at all (0x402DD34: "blocked by total AI
+// spawn cap"), so no creature spawner gave a creature.
+void AFortVolume::BeginPlay()
+{
+    BeginPlayOG(this);
+#if WITH_SERVER_CODE
+    AFortAIDirector* const AIDirector = IsIslandVolume() ? AFortAIDirector::GetCurrent(this) : nullptr;
+    if (AIDirector)
+    {
+        AIGroupEncounterID = AIDirector->RegisterEncounterGroup(FEncounterGroupData{ MaxActiveAI, 0 });
+        // Epic's own: 15.50 sets the same bit here, and its creature spawners work with it.
+        AIDirector->bAIDisabled = true;
+        UE_LOG(LogFortVolume, Log, TEXT("AFortVolume::BeginPlay: %s is the AI director's encounter group %d, up to %d enemies"), *GetName(), static_cast<int32_t>(AIGroupEncounterID), static_cast<int32_t>(MaxActiveAI));
+    }
+#endif
+}
+
+void AFortVolume::BeginPlayHK(AFortVolume* This)
+{
+    This->BeginPlay();
+}
+
+void AFortVolume::HookVTables()
+{
+#if WITH_SERVER_CODE
+    UObject* const Default = !BeginPlayOG && Finder::HasColdPieces() && Natives::AActor_BeginPlayIndex >= 0 && StaticClass() && Member_MaxActiveAI.IsAvailable() && Member_AIGroupEncounterID.IsAvailable() && Member_VolumeTags.IsAvailable()
+        && AFortAIDirector::StaticClass() && AFortAIDirector::HasEncounterGroups() ? StaticClass()->GetDefaultObject(false) : nullptr;
+    void** const VTable = Default ? *reinterpret_cast<void***>(Default) : nullptr;
+    if (!VTable || Finder::FunctionUsesDisplacement(reinterpret_cast<uintptr_t>(VTable[Natives::AActor_BeginPlayIndex]), Member_MaxActiveAI.GetOffsetChecked()))
+    {
+        return;
+    }
+    Hooks::SwapVTable(L"AFortVolume::BeginPlay", VTable, Natives::AActor_BeginPlayIndex, reinterpret_cast<void*>(&BeginPlayHK), reinterpret_cast<void**>(&BeginPlayOG));
+    UE_LOG(LogFortVolume, Log, TEXT("Finder: AFortVolume::BeginPlay (slot 0x%X) lost the island's AFortAIDirector::RegisterEncounterGroup, restored"), Natives::AActor_BeginPlayIndex);
+#endif
 }
 
 void AFortVolume::AddActor(AActor* Actor)

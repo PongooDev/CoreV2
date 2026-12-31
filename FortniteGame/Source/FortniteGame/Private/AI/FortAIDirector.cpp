@@ -664,6 +664,28 @@ AFortAIDirector* AFortAIDirector::GetCurrent(const UObject* WorldContextObject)
 #endif
 }
 
+int32_t AFortAIDirector::RegisterEncounterGroup(FEncounterGroupData EncounterGroupData)
+{
+#if WITH_SERVER_CODE
+    // Neither is reflected; both lie before MaxNumberOfEncounterGroups (+0xF68 on 15.50 and 16.00): the map at +0xEF0, the last id,
+    // -1 at first, at +0xF40.
+    uint8_t* const Max = reinterpret_cast<uint8_t*>(this) + Member_MaxNumberOfEncounterGroups.GetOffsetChecked();
+    TMap<int32_t, FEncounterGroupData>& EncounterGroupsData = *reinterpret_cast<TMap<int32_t, FEncounterGroupData>*>(Max - 0x78);
+    int32_t& CurEncounterGroupID = *reinterpret_cast<int32_t*>(Max - 0x28);
+    static_assert(sizeof(EncounterGroupsData) == 0x50);
+    if (CurEncounterGroupID != EncounterGroupsData.Num() - 1)
+    {
+        UE_LOG(LogFortAIDirector, Error, TEXT("Finder: AFortAIDirector's encounter groups aren't where they were (last id %d), an island's creature spawners give nothing"), CurEncounterGroupID);
+        return -1;
+    }
+    ++CurEncounterGroupID;
+    EncounterGroupsData.Add(CurEncounterGroupID, EncounterGroupData);
+    return CurEncounterGroupID;
+#else
+    return -1;
+#endif
+}
+
 bool AFortAIDirector::IsAnyEncounterGoalWithinDistance(const FVector& Location, float Distance, bool bOnlyActiveEncounters) const
 {
 #if WITH_SERVER_CODE

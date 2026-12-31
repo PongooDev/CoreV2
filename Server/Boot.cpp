@@ -124,6 +124,7 @@
 #include "Creative/FortAthenaCreativePortal.h"
 #include "Creative/FortLevelSaveComponent.h"
 #include "Creative/FortMinigameSettingsBuilding.h"
+#include "Creative/FortVolume.h"
 #include "Creative/FortVolumeTimeOfDayComponent.h"
 #include "Curie/FortCurieSpatialManager.h"
 #include "Minigame/FortMinigame.h"
@@ -625,6 +626,8 @@ static void InstallHooks()
             UFortGameplayAbility_ShowFutureStormCircle::HookVTables();
             UFortConversationTaskNode::HookVTables();
             AFortAthenaVehicleSpawner::HookVTables();
+            // 16.00's islands: their encounter group (stripped). After the spawners, which find the actors' BeginPlay slot.
+            AFortVolume::HookVTables();
             // 13.40's cars: their starting fuel (stripped). After the spawners, which find the actors' BeginPlay slot.
             AFortDagwoodVehicle::HookVTables();
             UQuestInteractableComponent::HookVTables();

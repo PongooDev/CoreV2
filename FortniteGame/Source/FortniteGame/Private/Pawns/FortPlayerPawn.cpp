@@ -43,6 +43,9 @@
 #include "UObject/WeakObjectPtr.h"
 #include "Templates/Tuple.h"
 #include "TimerManager.h"
+#if WITH_SERVER_CODE
+#include "BodyguardPlayerComponent.h"
+#endif
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortPlayerPawn, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogFortPlayerPawn)
@@ -660,6 +663,11 @@ void AFortPlayerPawn::ReviveFromDBNO(AController* EventInstigator, UClass* Reviv
     }
 
     SendRevivePlayerStatEvent(Reviver, this);
+    // 15.50's Bodyguard. Best guess at the place: the component's OnPlayerRevived has no caller left.
+    if (UBodyguardPlayerComponent* const Bodyguard = UBodyguardPlayerComponent::FindFor(static_cast<AController*>(Controller)))
+    {
+        Bodyguard->OnPlayerRevived(EventInstigator);
+    }
 
     UE_LOG(LogFort, Log, TEXT("ReviveFromDBNO: %s revived %s to %.0f health"), *GetNameSafe(EventInstigator), *GetNameSafe(this), ReviveHealth);
 #endif

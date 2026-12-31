@@ -80,6 +80,7 @@
 #include "ArsenicCorePlayerComponent.h"
 #include "Conversation/FortNPCConversationParticipantComponent.h"
 #include "FortAthenaMutator_ArsenicCore.h"
+#include "FortAthenaMutator_Bodyguard.h"
 #include "FortAthenaMutator_Vendetta.h"
 #include "VendettaHunterAIBotController.h"
 #include "FortAthenaMutator_CobaltHighTower.h"
@@ -1122,6 +1123,10 @@ void AFortAthenaAIBotController::NotifyPawnLoaded()
         GivePlaylistLoadout(GameState->GamePhase == EAthenaGamePhase::GetAircraft());
     }
     UFortControllerComponent_PerkSystem::GrantSpyTechToBot(this);
+    if (AFortAthenaMutator_Bodyguard* const Bodyguard = AFortAthenaMutator_Bodyguard::GetCurrent(World))
+    {
+        Bodyguard->FortGameModeAthena_GetInventoryOverride(this);
+    }
     SkydiveToCapturePoint();
     if (const AFortAthenaMutator_Cobalt* const Knockout = AFortAthenaMutator_Cobalt::GetCurrent(this); Knockout && Knockout->RespawnsPlayers())
     {
@@ -4267,6 +4272,11 @@ void AFortAthenaAIBotController::OnPossesedPawnDied(AActor* DamagedActor, AContr
     else if (GameState && !IsAnAthenaGameParticipant())
     {
         GameState->RemovePlayerStateFromGameMemberInfo(PlayerState);
+    }
+    // The game asks the mutators (AFortGameModeAthena_OnPawnDeathBeforeRespawning) only for a pawn a player controls.
+    if (AFortAthenaMutator_Bodyguard* const Bodyguard = AFortAthenaMutator_Bodyguard::GetCurrent(World))
+    {
+        Bodyguard->OnPlayerDied(this);
     }
     UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's death is stored (cause %d, %s%s%s%s)"), *PlayerState->GetPlayerName(), static_cast<int32_t>(DeathCause),
         *(KillerState && KillerState != PlayerState ? L"eliminated by " + KillerState->GetPlayerName() : (Eliminator ? L"eliminated by " + Eliminator->GetName() : FString(L"nobody's elimination"))),

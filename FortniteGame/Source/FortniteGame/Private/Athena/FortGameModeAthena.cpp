@@ -138,6 +138,7 @@
 #include "UObject/WeakObjectPtr.h"
 #include "Logging/LogMacros.h"
 #if WITH_SERVER_CODE
+#include "FortAthenaMutator_Bodyguard.h"
 #include "FortAthenaMutator_CobaltHighTower.h"
 #endif
 
@@ -1359,6 +1360,11 @@ static void GiveMutatorStartingItems(AFortGameModeAthena* GameMode, AController*
     if (AFortAthenaMutator_GG* GunGame = PlayerController ? AFortAthenaMutator_GG::GetCurrent(World) : nullptr)
     {
         GunGame->FortGameModeAthena_GetInventoryOverride(bInitialSpawn, NewPlayer);
+    }
+    // 15.50's Bodyguard: the items of the player's role.
+    if (AFortAthenaMutator_Bodyguard* const Bodyguard = PlayerController ? AFortAthenaMutator_Bodyguard::GetCurrent(World) : nullptr)
+    {
+        Bodyguard->FortGameModeAthena_GetInventoryOverride(NewPlayer);
     }
     AFortAthenaMutator_Wax* const Wax = AFortAthenaMutator_Wax::GetCurrent(World);
     // 15.30's Mando's Bounty lost its answer.
@@ -6885,6 +6891,10 @@ void AFortGameModeAthena::K2_OnLogout(AController* ExitingController)
         || GameState->GamePhase >= EAthenaGamePhase::GetEndGame() || !Alive.Contains(Player) || AFortPlayerControllerAthena::IsCreativeMatch(this))
     {
         return;
+    }
+    if (AFortAthenaMutator_Bodyguard* const Bodyguard = AFortAthenaMutator_Bodyguard::GetCurrent(GetWorld()))
+    {
+        Bodyguard->AFortGameModeAthena_OnLogout(ExitingController);
     }
     // The end of the leaving: AController::Destroyed runs Logout, then AActor::Destroyed broadcasts OnDestroyed.
     reinterpret_cast<AActor*>(Player)->OnDestroyed.AddUniqueDynamic(this, PlayerDestroyedHandler->GetFName());

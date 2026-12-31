@@ -79,6 +79,7 @@
 #include "UObject/UObjectIterator.h"
 #if WITH_SERVER_CODE
 #include "FortAthenaMutator_ArsenicCore.h"
+#include "FortAthenaMutator_Bodyguard.h"
 #include "FortAthenaMutator_Vendetta.h"
 #include "FortAthenaMutator_Nitrogen.h"
 #endif
@@ -887,7 +888,7 @@ APlayerController* AFortGameModeZone::Login(UPlayer* NewPlayer, ENetRole InRemot
     // build; Spy Games' perk mutator makes the joined player's perk component there (12.00+), and an event's emote mutator
     // its emote component (12.41); Joy Ride's and Rags to Riches' mutators their own (13.40), Marvel Standoff's their lives (14.10),
     // Marvel Takeover's respawn choice its component and option (14.20), Midas' Revenge's
-    // its status and pickup components (14.40), Mando's Bounty its component and marks (15.30).
+    // its status and pickup components (14.40), Mando's Bounty its component and marks (15.30), Bodyguard its component (15.50).
     if (FortPlayerController && Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(this)))
     {
         AFortAthenaMutator_PerkSystemMutator::HandleInitNewPlayerForAll(FortPlayerController);
@@ -896,6 +897,7 @@ APlayerController* AFortGameModeZone::Login(UPlayer* NewPlayer, ENetRole InRemot
         AFortAthenaMutator_Titanium::HandleInitNewPlayerForAll(FortPlayerController);
         AFortAthenaMutator_ArsenicCore::HandleInitNewPlayerForAll(FortPlayerController);
         AFortAthenaMutator_Vendetta::HandleInitNewPlayerForAll(FortPlayerController);
+        AFortAthenaMutator_Bodyguard::HandleInitNewPlayerForAll(FortPlayerController);
         AFortAthenaMutator_RespawnAndSpectateSelect::HandleInitNewPlayerForAll(FortPlayerController);
         if (AFortAthenaMutator_BasicLimitedLives* const LimitedLives = AFortAthenaMutator_BasicLimitedLives::GetCurrent(GetWorld()))
         {

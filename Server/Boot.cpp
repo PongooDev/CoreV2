@@ -31,6 +31,7 @@
 #include "FortAthenaMutator_CobaltHighTower.h"
 #include "FortAthenaMutator_InventoryOverride_CobaltHighTower.h"
 #include "FortAthenaMutator_Argon.h"
+#include "FortAthenaMutator_Bodyguard.h"
 #include "FortAthenaMutator_Hydrogen.h"
 #include "FortAthenaMutator_ArsenicCore.h"
 #include "FortCheatManager_ArsenicInterface.h"
@@ -648,6 +649,8 @@ static void InstallHooks()
             AFortAthenaMutator_Score::HookVTables();
             // 15.10's Shockwave: the rounds, the pods and the end (stripped).
             AFortAthenaMutator_Phosphorus::HookVTables();
+            // 15.50's Bodyguard: the VIPs, their items, the squad's end with its VIP (stripped).
+            AFortAthenaMutator_Bodyguard::HookVTables();
             // Its respawn waves (12.40+'s AFortAthenaMutator_RespawnWave, stripped): a team's dead come back together.
             AFortAthenaMutator_RespawnWave::HookVTables();
             // 14.20+'s Food Fight: a player whose team still respawns comes back (the playlist's time is 0).

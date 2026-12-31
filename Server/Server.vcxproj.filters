@@ -475,6 +475,21 @@
     <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\HighTower_Cobalt\Source\HighTowerCobaltRuntime\Public">
       <UniqueIdentifier>{4500926f-d846-4792-8f7c-737acf9e12b3}</UniqueIdentifier>
     </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\Bodyguard">
+      <UniqueIdentifier>{222d9769-c250-5131-b684-dff8ff89c455}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\Bodyguard\Source">
+      <UniqueIdentifier>{abeb0309-d5c9-521f-b305-cf2207c10804}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\Bodyguard\Source\BodyguardRuntime">
+      <UniqueIdentifier>{55e4aaa6-2ec7-5c42-be73-8a7c7d1388bf}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\Bodyguard\Source\BodyguardRuntime\Private">
+      <UniqueIdentifier>{d0dadf1e-07cb-5ca7-962d-c937c016a72e}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\Bodyguard\Source\BodyguardRuntime\Public">
+      <UniqueIdentifier>{5e20b03a-eca0-52ba-8bbc-6f2f7c762c64}</UniqueIdentifier>
+    </Filter>
     <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\Hydrogen">
       <UniqueIdentifier>{b7ca35a4-8e79-4f0d-ab33-6b4d3f7f23d8}</UniqueIdentifier>
     </Filter>
@@ -1995,6 +2010,12 @@
     </ClInclude>
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\HighTower_Cobalt\Source\HighTowerCobaltRuntime\Public\FortAthenaMutator_InventoryOverride_CobaltHighTower.h">
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\HighTower_Cobalt\Source\HighTowerCobaltRuntime\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Bodyguard\Source\BodyguardRuntime\Public\BodyguardPlayerComponent.h">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\Bodyguard\Source\BodyguardRuntime\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Bodyguard\Source\BodyguardRuntime\Public\FortAthenaMutator_Bodyguard.h">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\Bodyguard\Source\BodyguardRuntime\Public</Filter>
     </ClInclude>
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Hydrogen\Source\HydrogenRuntime\Public\FortAthenaMutator_Hydrogen.h">
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\Hydrogen\Source\HydrogenRuntime\Public</Filter>
@@ -3610,6 +3631,12 @@
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\HighTower_Cobalt\Source\HighTowerCobaltRuntime\Private\FortAthenaMutator_InventoryOverride_CobaltHighTower.cpp">
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\HighTower_Cobalt\Source\HighTowerCobaltRuntime\Private</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Bodyguard\Source\BodyguardRuntime\Private\BodyguardPlayerComponent.cpp">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\Bodyguard\Source\BodyguardRuntime\Private</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Bodyguard\Source\BodyguardRuntime\Private\FortAthenaMutator_Bodyguard.cpp">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\Bodyguard\Source\BodyguardRuntime\Private</Filter>
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Hydrogen\Source\HydrogenRuntime\Private\FortAthenaMutator_Hydrogen.cpp">
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\Hydrogen\Source\HydrogenRuntime\Private</Filter>

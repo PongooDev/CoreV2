@@ -1,7 +1,11 @@
 #include "pch.h"
 #include "Creative/FortPropertyOverrideReplComponent.h"
+#include "Engine/ActorChannel.h"
+#include "Engine/NetConnection.h"
+#include "Engine/NetDriver.h"
 #include "Engine/World.h"
 #include "Finder.h"
+#include "GameFramework/PlayerController.h"
 #include "Hooks.h"
 #include "Log.h"
 #include "Logging/LogMacros.h"
@@ -93,6 +97,93 @@ AFortPropertyOverrideReplShared* UFortPropertyOverrideReplComponent::FindReplOve
         }
     }
     return nullptr;
+}
+
+// The holders each connection has been sent after their volume.
+struct FHolderSentAfterVolume
+{
+    TWeakObjectPtr<AFortPropertyOverrideReplShared> Holder;
+    TWeakObjectPtr<UNetConnection> Connection;
+};
+static TArray<FHolderSentAfterVolume> HoldersSentAfterVolume;
+
+// A client links a holder to its volume's component only in the holder's BeginPlay, and only if Owner is resolved by then
+// (14.40 0x271E2D0; the holder has no OnRep_Owner of its own). Epic's island volumes are in the map, so theirs always is.
+// The Battle Royale map's volume (AFortCreativePortalManager::SpawnBattleRoyaleIsland) is spawned, so a client knows it
+// only once its channel opens, and the replication graph doesn't order the two for a joining client (14.40 0x16FEC60:
+// both tie on distance and starvation, the one with a ForceNetUpdate goes first, the rest wait once the connection is
+// full). With the holder first, no device on the island has its option values on that client: Customize shows
+// "[Parameter name]" / "Option" and saving crashed the client (Core-Backend #613).
+//
+// So the holder's channel is closed once per connection when the volume's is open, as the engine closes that of an actor
+// out of relevancy. The client destroys its holder, and the graph opens the channel again (NotifyActorChannelCleanedUp,
+// 14.40 0x16F63F0, forgets it), now after the volume's. Until then the client's list is null and its devices ask again
+// each tick (OnRep_PlayerOptionData, 14.40 0x25B3EA0). Epic has nothing for this.
+void UFortPropertyOverrideReplComponent::ResendHoldersAfterVolumes(const APlayerController* Controller)
+{
+#if WITH_SERVER_CODE
+    if (!Controller || IslandHolders.Num() == 0 || Natives::UNetConnection_ActorChannels < 0 || Natives::UChannel_CloseIndex < 0 || Natives::UChannel_Bits < 0)
+    {
+        return;
+    }
+    UWorld* const World = Controller->GetWorld();
+    UNetDriver* const Driver = World ? World->GetNetDriver() : nullptr;
+    if (!Driver)
+    {
+        return;
+    }
+    UNetConnection* Connection = nullptr;
+    for (UNetConnection* const Client : static_cast<const TArray<UNetConnection*>&>(Driver->ClientConnections))
+    {
+        if (Client && Client->State == USOCK_Open && static_cast<AActor*>(Client->OwningActor) == Controller)
+        {
+            Connection = Client;
+            break;
+        }
+    }
+    if (!Connection)
+    {
+        return;
+    }
+    for (int32_t Index = HoldersSentAfterVolume.Num() - 1; Index >= 0; --Index)
+    {
+        if (!HoldersSentAfterVolume[Index].Holder.Get() || !HoldersSentAfterVolume[Index].Connection.Get())
+        {
+            HoldersSentAfterVolume.RemoveAt(Index);
+        }
+    }
+    for (const TWeakObjectPtr<AFortPropertyOverrideReplShared>& IslandHolder : IslandHolders)
+    {
+        AFortPropertyOverrideReplShared* const Holder = IslandHolder.Get();
+        AActor* const Volume = Holder && Holder->GetWorld() == World ? static_cast<AActor*>(Holder->Owner) : nullptr;
+        if (!Volume || Volume->IsNetStartupActor())
+        {
+            continue;
+        }
+        bool bSent = false;
+        for (const FHolderSentAfterVolume& Sent : HoldersSentAfterVolume)
+        {
+            bSent |= Sent.Holder.Get() == Holder && Sent.Connection.Get() == Connection;
+        }
+        // Without the volume's channel the holder would only come first again: the next call does it.
+        UActorChannel* const VolumeChannel = bSent ? nullptr : Connection->ActorChannels.FindRef(Volume);
+        if (!VolumeChannel || VolumeChannel->Closing)
+        {
+            continue;
+        }
+        FHolderSentAfterVolume Sent;
+        Sent.Holder = Holder;
+        Sent.Connection = Connection;
+        HoldersSentAfterVolume.Add(Sent);
+        UActorChannel* const HolderChannel = Connection->ActorChannels.FindRef(Holder);
+        if (HolderChannel && !HolderChannel->Closing)
+        {
+            HolderChannel->Close(EChannelCloseReason::Relevancy);
+        }
+        UE_LOG(LogFortCreative, Log, TEXT("PLAYER OPTIONS: %s's client gets %s %s"), *Controller->GetName(), *Holder->GetName(),
+            HolderChannel ? L"again, now that it has the island's volume" : L"after the island's volume");
+    }
+#endif
 }
 
 void UFortPropertyOverrideReplComponent::BeginPlayHK(UFortPropertyOverrideReplComponent* This)

@@ -8,6 +8,7 @@
 #include "Abilities/FortAbilitySet.h"
 #include "Athena/Mutators/FortAthenaMutator_GiveItemsAtGamePhaseStep.h"
 #include "Athena/Mutators/FortAthenaMutator_GiveItemsAtPhase.h"
+#include "Creative/FortPropertyOverrideReplComponent.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "FortGameState.h"
@@ -104,6 +105,8 @@ void AFortPlayerControllerZone::ServerAcknowledgePossession_Implementation(APawn
 #if WITH_SERVER_CODE
     // "cheat disguise" and "cheat possessplayer" (#154): the client has taken the pawn they gave it.
     UFortCheatManager::RestoreKeptView(this, P);
+    // The client is in: a spawned island's option values are linked from here (Core-Backend #613).
+    UFortPropertyOverrideReplComponent::ResendHoldersAfterVolumes(this);
 #endif
 }
 

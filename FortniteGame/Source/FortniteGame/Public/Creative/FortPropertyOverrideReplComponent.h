@@ -12,6 +12,8 @@
 // ReplOverrideData's ReplOverrides, else PendingReplOverrides on the server, else nothing (a client whose holder hasn't
 // arrived). A client links a holder to its owner's component itself (AFortPropertyOverrideReplShared slot 0x60,
 // 0x1645920, when not the authority).
+class APlayerController;
+
 class UFortPropertyOverrideReplComponent : public UActorComponent
 {
     DefineUnrealClass(UFortPropertyOverrideReplComponent, FortniteGame)
@@ -25,6 +27,9 @@ public:
 
     // The island holder whose list is Repl, or nullptr (a pending list, or the game state's).
     static AFortPropertyOverrideReplShared* FindReplOverrideData(const FPropertyOverrideDataRepl* Repl);
+
+    // Core's: sends Controller's client the holder of a volume spawned in the match once more, after the volume. See the .cpp.
+    static void ResendHoldersAfterVolumes(const APlayerController* Controller);
 
     // See the .cpp. True once BeginPlay and EndPlay are restored.
     static bool HookVTables();

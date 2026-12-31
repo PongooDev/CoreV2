@@ -14,6 +14,7 @@
 #include "Creative/FortCreativeMoveTool.h"
 #include "Creative/FortCreativePortalManager.h"
 #include "Creative/FortLevelSaveComponent.h"
+#include "Creative/FortPropertyOverrideReplComponent.h"
 #include "Creative/FortVolume.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
@@ -1873,6 +1874,8 @@ void AFortPlayerControllerAthena::HandlePermissions(AFortVolume* Volume)
             Volume ? *FString::Printf(L"the island %s%s%s", *Volume->GetName(), bReadOnly ? L", read-only" : L"", bBattleLab ? L", Battle Lab" : L"") : L"no island");
     }
     SetIsCreativeModeEnabled(bMayEdit);
+    // For a client that took its pawn (ServerAcknowledgePossession) before it had the island's volume.
+    UFortPropertyOverrideReplComponent::ResendHoldersAfterVolumes(this);
 #endif
 }
 

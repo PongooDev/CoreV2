@@ -312,6 +312,44 @@ static FBotItemGrant GiveBotItems(AFortAthenaAIBotController* Bot, const TArray<
 static bool bInSetStartupInventory = false;
 #endif
 
+#if WITH_SERVER_CODE
+// The playlist's ModifierList on a bot's pawn. The build's own call for a bot, AFortAthenaAIBotController::InitGameplayAttributes
+// (15.21 0x1DCD5C0, 16.00 0x405910C), hands the game state the player state, whose _getUObject is the player state itself
+// (16.00 0x25A11B0): a delivery with bApplyToPlayerPawns asks for an AFortPlayerPawn (0x3FCDCE0), so it gives a bot nothing.
+// What gives a player pawn its modifiers is the pawn's own call, compiled out of every client build
+// (AFortPlayerController::Possess has it for the players); it sat in the pawn's code, which a bot's pawn runs too.
+static void ApplyPersistentGameplayEffects(AFortAthenaAIBotController* Bot, AFortPlayerPawn* Pawn)
+{
+    UWorld* const World = Pawn && Pawn->AbilitySystemComponent ? Bot->GetWorld() : nullptr;
+    AFortGameStateZone* const GameState = World ? Cast<AFortGameStateZone>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    static UClass* const AbilitySystemInterfaceClass = FindObject<UClass>(nullptr, L"/Script/GameplayAbilities.AbilitySystemInterface");
+    if (!GameState || !AbilitySystemInterfaceClass || !Finder::ResolvePersistentGameplayEffectsLive())
+    {
+        return;
+    }
+    // A pawn at full health keeps full health (One Shot's MaxHealth of 50, Endgame's 300), a hurt one what it has.
+    const bool bFullHealth = Pawn->GetHealth() >= Pawn->GetMaxHealth();
+    const float OldMaxHealth = Pawn->GetMaxHealth();
+    void* const PawnInterface = Natives::UObject_GetInterfaceAddress(reinterpret_cast<UObject*>(Pawn), AbilitySystemInterfaceClass);
+    if (!PawnInterface || !GameState->OnAbilitySystemInterfaceReadyForPersistentGameplayEffects(static_cast<IAbilitySystemInterface*>(PawnInterface)))
+    {
+        return;
+    }
+    const float MaxHealth = Pawn->GetMaxHealth();
+    if (MaxHealth > 0.0f && MaxHealth != OldMaxHealth && (bFullHealth || Pawn->GetHealth() > MaxHealth))
+    {
+        Pawn->SetHealth(MaxHealth);
+    }
+    static int32_t Logged = 0;
+    if (Logged < 3)
+    {
+        ++Logged;
+        UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s's pawn has the game state's gameplay modifiers (health %.0f of %.0f)"), *Bot->GetName(), Pawn->GetHealth(), MaxHealth);
+    }
+}
+
+#endif
+
 void AFortAthenaAIBotController::SetStartupInventory(UFortAthenaAIBotInventoryItems* InStartupInventory)
 {
 #if WITH_SERVER_CODE
@@ -521,6 +559,7 @@ void AFortAthenaAIBotController::InitializeInventory(const FScriptArray& ItemLis
     // a death (BindMatchPawns): with no player bots in the match hardly anyone dies, so the guards and Marauders that came
     // after the last phase change died unbound (no DeathInfo, no ClientReportKill, a Marauder left in its squad's map).
     BindPossessedPawnDied(this, Cast<AFortPawn>(reinterpret_cast<UObject*>(GetPawn())));
+    ApplyPersistentGameplayEffects(this, Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(GetPawn())));
     AddGibsonBotToSquad(this, Member_CachedBotManager.IsAvailable() ? static_cast<UObject*>(CachedBotManager) : nullptr);
     // 15.00+: the island's characters.
     UFortNPCConversationParticipantComponent::OnBotConfigured(this);
@@ -1022,6 +1061,7 @@ void AFortAthenaAIBotController::NotifyPawnLoaded()
     // Until the next match event bound the pawns again, the first bot eliminated while the bus still flew was nobody's
     // elimination and had no kill feed line.
     BindPossessedPawnDied(this, Cast<AFortPawn>(reinterpret_cast<UObject*>(GetPawn())));
+    ApplyPersistentGameplayEffects(this, Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(GetPawn())));
     // Marvel Standoff's markers, warmup pawns too: it is the one that takes the bus.
     if (AFortAthenaMutator_PlayerMarker* const PlayerMarker = IsAnAthenaGameParticipant() ? AFortAthenaMutator_PlayerMarker::GetCurrent(GetWorld()) : nullptr)
     {

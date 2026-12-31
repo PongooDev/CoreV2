@@ -47,6 +47,15 @@ void Boot::Initialize()
     Start();
 }
 
+// 16.00 (CL-15685441): the finders of ResolveRuntime take 4.5 to 7 s after the code is decrypted (1.5 s from the handover on
+// 15.50), and the engine, let go by TakeOverPakSigning, asks for its client token about as soon (15.50: 5 to 7 s after the
+// handover). A request made before the hook goes to the -httpproxy as Epic's https and fails on its certificate. The request
+// hooks need the string references and GMalloc's address only, so they go in while the engine still waits for its first file.
+static bool HookHttpBeforeRuntime()
+{
+    return Finder::HasColdPieces() && Finder::ResolveMalloc() && HttpRedirect::Hook();
+}
+
 static void Start()
 {
     EpicGamesLauncher::KeepClosed();  // again, where the key wasn't readable before the stub ran
@@ -65,6 +74,7 @@ static void Start()
     // undone inside the thunk's one-shot. Self-gated to CL >= 6005771, so older builds are untouched. 8.51-9.30 hand over
     // before the engine has its allocator, so there it waits for ResolveRuntime below; 15.50 does too, but takes over
     // without it, as its allocator comes later still.
+    const bool bHookedHttpFirst = HookHttpBeforeRuntime();
     const bool bTookOverPakSigning = FPakPlatformFile::TakeOverPakSigning();
 
     // One of the client's or the gameserver's addresses missing mustn't leave the client on Epic's login screen: on 6.10
@@ -84,7 +94,7 @@ static void Start()
         Log::Error(L"Pak signing: the engine's allocator still isn't made after the runtime finders, so signing stays on (unsigned paks won't load)");
     }
 
-    if (!HttpRedirect::Hook())
+    if (!bHookedHttpFirst && !HttpRedirect::Hook())
     {
         Log::Error(L"Startup aborted: the HTTP requests could not be redirected");
         return;

@@ -30035,8 +30035,12 @@ uint8_t* Finder::ResolveMarkKicked(ptrdiff_t MyPlayerInfoOffset)
 
     // NotifyLogout: `PlayerInfo->bDidAbandonedSession || PlayerInfo->KickedFromSessionReason != NotKicked`, two byte compares
     // with zero (a zeroed register, or cmp byte ptr [reg + disp32], 0), the second one byte further.
-    const uintptr_t Logout = Call ? Finder::FunctionStart(First(Finder::StringRefs(L"Notify player log out: end zone %d, no player info %d, abandoned %d, tutorial %d"))) : 0;
-    const uintptr_t LogoutEnd = Logout ? Finder::FunctionEnd(Logout) : 0;
+    // 16.00 (CL-15685441): KickPlayer (0x4845888) has no call left, and NotifyLogout's compares (0x2F8A0BA, 0x2F8A0C4) stand with
+    // the log in a cold piece of it.
+    const bool bCallGone = !Call && Finder::HasColdPieces();
+    const uintptr_t LogoutLog = Call || bCallGone ? First(Finder::StringRefs(L"Notify player log out: end zone %d, no player info %d, abandoned %d, tutorial %d")) : 0;
+    const uintptr_t Logout = bCallGone && LogoutLog ? LogoutLog - 0x80 : Finder::FunctionStart(LogoutLog);
+    const uintptr_t LogoutEnd = bCallGone ? LogoutLog : Logout ? Finder::FunctionEnd(Logout) : 0;
     const auto ByteCompare = [](uintptr_t Address) -> int32_t
     {
         const uint8_t* const Code = reinterpret_cast<const uint8_t*>(Address);
@@ -30060,11 +30064,16 @@ uint8_t* Finder::ResolveMarkKicked(ptrdiff_t MyPlayerInfoOffset)
             }
         }
     }
-    if (!Call || Reason < 0)
+    if ((!Call && !bCallGone) || Reason < 0)
     {
         return nullptr;
     }
     Natives::UFortRegisteredPlayerInfo_KickedFromSessionReasonOffset = Reason;
+    if (bCallGone)
+    {
+        Log::Info(L"Finder: UFortRegisteredPlayerInfo's KickedFromSessionReason +0x{:X} (NotifyLogout's log 0x{:X}), KickPlayer has no MarkKicked call", Reason, LogoutLog - Finder::ImageBase());
+        return nullptr;
+    }
     Log::Info(L"Finder: UFortRegisteredPlayerInfo's KickedFromSessionReason +0x{:X} (NotifyLogout 0x{:X}), KickPlayer's MarkKicked call at 0x{:X}",
         Reason, Logout - Finder::ImageBase(), reinterpret_cast<uintptr_t>(Call) - Finder::ImageBase());
     return Call;

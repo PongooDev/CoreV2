@@ -40,6 +40,21 @@ static void MarkKickedCall(UFortRegisteredPlayerInfo* PlayerInfo, EFortKickReaso
     PlayerInfo->MarkKicked(Reason);
 }
 
+#if WITH_SERVER_CODE
+// 16.00 (CL-15685441 0x4845888) lost its call of MarkKicked, which stood between the log and the kick itself.
+static bool (*KickPlayerOG)(AFortGameSession* This, APlayerController* KickedPlayer, const FText& KickReason) = nullptr;
+
+static bool KickPlayerHK(AFortGameSession* This, APlayerController* KickedPlayer, const FText& KickReason)
+{
+    AFortPlayerController* const Controller = Cast<AFortPlayerController>(reinterpret_cast<UObject*>(KickedPlayer));
+    if (UFortRegisteredPlayerInfo* const PlayerInfo = Controller ? static_cast<UFortRegisteredPlayerInfo*>(Controller->MyPlayerInfo) : nullptr)
+    {
+        PlayerInfo->MarkKicked(EFortKickReason::GenericKick);
+    }
+    return KickPlayerOG(This, KickedPlayer, KickReason);
+}
+#endif
+
 static bool ShouldWaitToRestartCall(const AFortGameModeAthena* GameMode)
 {
     return GameMode->ShouldWaitToRestart();
@@ -96,6 +111,23 @@ void AFortGameSession::HookCallSites()
     if (uint8_t* const Call = Finder::ResolveMarkKicked(MyPlayerInfo))
     {
         Hooks::RedirectCall(L"AFortGameSession::KickPlayer -> UFortRegisteredPlayerInfo::MarkKicked", Call, reinterpret_cast<void*>(&MarkKickedCall));
+    }
+    else if (Finder::HasColdPieces() && Natives::UFortRegisteredPlayerInfo_KickedFromSessionReasonOffset > 0 && StaticClass() && Finder::ResolveGameSessionKickLive())
+    {
+        // The session classes share the one KickPlayer (0x4845888).
+        const int32_t Index = Natives::AGameSession_KickPlayerIndex;
+        const UObject* const SessionDefault = StaticClass()->GetDefaultObject(false);
+        void* const Original = SessionDefault ? (*reinterpret_cast<void** const*>(SessionDefault))[Index] : nullptr;
+        KickPlayerOG = reinterpret_cast<decltype(KickPlayerOG)>(Original);
+        for (TObjectIterator<UClass> It; It && Original; ++It)
+        {
+            UObject* const ClassDefault = (*It)->IsChildOf(StaticClass()) ? (*It)->GetDefaultObject(false) : nullptr;
+            void** const VTable = ClassDefault ? *reinterpret_cast<void***>(ClassDefault) : nullptr;
+            if (VTable && VTable[Index] == Original)
+            {
+                Hooks::SwapVTable(L"AFortGameSession::KickPlayer -> UFortRegisteredPlayerInfo::MarkKicked", VTable, Index, reinterpret_cast<void*>(&KickPlayerHK));
+            }
+        }
     }
     uint8_t* const RestartCall = AFortGameModeAthena::StaticClass() ? Finder::ShouldWaitToRestartCall() : nullptr;
     if (RestartCall)

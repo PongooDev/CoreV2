@@ -41,28 +41,40 @@ static void RemoveMarkEffect(FPaybackMutatorEffectData& Mark)
     Mark.EffectHandle = FActiveGameplayEffectHandle();
 }
 
+FPaybackMutatorEffectData& AFortAthenaMutator_Payback::AddPaybackEffectData(AFortPlayerStateAthena* KillerPlayerState, uint8_t VictimTeam)
+{
+    FEffectDataArray& Marks = GetPaybackEffectDataArray();
+    FPaybackMutatorEffectData& Mark = Marks[Marks.Add(FPaybackMutatorEffectData())];
+    Mark.KillerPlayerState = KillerPlayerState;
+    Mark.VictimTeam = VictimTeam;
+    return Mark;
+}
+
+FPaybackMutatorEffectData& AFortAthenaMutator_Payback::FindOrAddPaybackEffectData(AFortPlayerStateAthena* KillerPlayerState, uint8_t VictimTeam)
+{
+    FEffectDataArray& Marks = GetPaybackEffectDataArray();
+    for (int32_t Index = 0; Index < Marks.Num(); ++Index)
+    {
+        if (Marks[Index].KillerPlayerState == KillerPlayerState && Marks[Index].VictimTeam == VictimTeam)
+        {
+            return Marks[Index];
+        }
+    }
+    return AddPaybackEffectData(KillerPlayerState, VictimTeam);
+}
+
 void AFortAthenaMutator_Payback::MarkKiller(AFortPlayerStateAthena* KillerPlayerState, AFortPlayerStateAthena* VictimPlayerState, float Now, float Duration)
 {
 #if WITH_SERVER_CODE
-    FEffectDataArray& Marks = GetPaybackEffectDataArray();
     const uint8_t VictimTeam = static_cast<uint8_t>(VictimPlayerState->TeamIndex);
-    FPaybackMutatorEffectData* Mark = nullptr;
-    if (bNewEffectPerKill.GetValueAtLevel(PaybackCurveLevel) == 0.0f)
-    {
-        for (int32_t Index = 0; Index < Marks.Num() && !Mark; ++Index)
-        {
-            Mark = Marks[Index].KillerPlayerState == KillerPlayerState && Marks[Index].VictimTeam == VictimTeam ? &Marks[Index] : nullptr;
-        }
-    }
-    if (Mark)
+    const bool bNewMark = bNewEffectPerKill.GetValueAtLevel(PaybackCurveLevel) != 0.0f;
+    FPaybackMutatorEffectData* const Mark = bNewMark ? &AddPaybackEffectData(KillerPlayerState, VictimTeam) : &FindOrAddPaybackEffectData(KillerPlayerState, VictimTeam);
+    if (Mark->VictimPlayerStates.Num() > 0)
     {
         RemoveMarkEffect(*Mark);
     }
     else
     {
-        Mark = &Marks[Marks.Add(FPaybackMutatorEffectData())];
-        Mark->KillerPlayerState = KillerPlayerState;
-        Mark->VictimTeam = VictimTeam;
         Mark->StartTime = Now;
     }
     if (!Mark->VictimPlayerStates.Contains(VictimPlayerState))

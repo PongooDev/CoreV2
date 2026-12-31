@@ -53,7 +53,8 @@ private:
     FEffectDataArray& GetPaybackEffectDataArray() const { return Reflection::AccessMember<FEffectDataArray>(this, Member_PaybackEffectDataArray); }
 
 public:
-    // Best guess of the body (21.40 has no such class; the data, the getters and GA_ApplyPBMarker are the evidence).
+    // Best guess of the body: 21.40 has the class, but this empty (0x14934EC70) and nothing that writes a mark but
+    // FindOrAddPaybackEffectData. The data, the getters and GA_ApplyPBMarker are the evidence.
     void OnDeadStateChanged(AFortPlayerStateAthena* VictimPlayerState, bool bDead);
     DECLARE_FUNCTION(execOnDeadStateChanged);
 
@@ -64,6 +65,10 @@ public:
     static void HookNatives();
 
 private:
+    // Epic's (21.40 0x1493356A0): the mark of KillerPlayerState for VictimTeam, or a new one.
+    FPaybackMutatorEffectData& FindOrAddPaybackEffectData(AFortPlayerStateAthena* KillerPlayerState, uint8_t VictimTeam);
+    // Core's: a new mark, whatever there is (bNewEffectPerKill).
+    FPaybackMutatorEffectData& AddPaybackEffectData(AFortPlayerStateAthena* KillerPlayerState, uint8_t VictimTeam);
     // Marks KillerPlayerState for the victim's team until EndTime. Core's names, as ClearMark's.
     void MarkKiller(AFortPlayerStateAthena* KillerPlayerState, AFortPlayerStateAthena* VictimPlayerState, float Now, float Duration);
 

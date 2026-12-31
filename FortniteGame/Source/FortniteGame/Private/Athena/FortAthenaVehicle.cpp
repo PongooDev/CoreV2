@@ -287,7 +287,7 @@ void AFortAthenaVehicle::ServerUpdatePhysicsParams_Implementation(const FReplica
         Body->SetPhysicsLinearVelocity(State.LinearVelocity);
         Body->SetPhysicsAngularVelocityInRadians(State.AngularVelocity);
     }
-    UpdateSurfaceTypeVehicleOn();
+    UpdateSurfaceTypeVehicleIsOn();
     // Not once it goes down: 0 is used up then.
     if (!SetupToggleableShapeCollisionOG && AFortHoagieVehicle::HasServerCriticalHealth() && IsA(AFortHoagieVehicle::StaticClass())
         && static_cast<AFortHoagieVehicle*>(this)->ServerCriticalHealth == 0.0f && GetHealth() > 1.0f)
@@ -349,11 +349,13 @@ static uint8_t GetVehicleSurfaceType(const UObject* Material)
 // the server with the ice's effect or the lava's bounce. The cars' road, dirt and grass aren't part of it: those are
 // AFortDagwoodVehicle's TireSurfaces, which its own ComputeShocks (0x12E6900) fills.
 //
-// Where Epic's writer was isn't known; likely the vehicle's Update (slot 0x138 on 14.10), after ParallelUpdate's ComputeShocks has
-// traced the springs, but the dumps don't hold Update's body. It is intact code and ComputeShocks can run off the game thread, so
-// the springs' hits are read when the driver's state arrives, on the game thread. A state that finds the wheels on the materials
-// of the last one only compares them.
-void AFortAthenaVehicle::UpdateSurfaceTypeVehicleOn()
+// Epic's writer is this virtual, empty in 21.40's client too (0x148F468D0): Update (0x148F1FE20) calls it for every vehicle each
+// time, driven or not, once it has the new speed (0x148F2D84B). Its slot isn't found here: Update's body is scrambled in these
+// builds (14.10 slot 0x138, 15.21 slot 0x13A 0x20B0BA0), and the class has several empty virtuals without parameters (15.21:
+// eight). The empty call at the end of 15.21's 0x20B0B20 isn't it: that is one shopping cart class's own Update and virtual. So the
+// springs' hits are read when the driver's state arrives, on the game thread (ComputeShocks can run off it), and a vehicle that
+// rolls without a driver keeps its last surface. A state that finds the wheels on the materials of the last one only compares them.
+void AFortAthenaVehicle::UpdateSurfaceTypeVehicleIsOn()
 {
 #if WITH_SERVER_CODE
     if (SpringPhysMaterialOffset < 0)

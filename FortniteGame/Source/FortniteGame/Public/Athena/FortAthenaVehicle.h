@@ -318,8 +318,8 @@ private:
     static void PawnImpactHK(AFortAthenaVehicle* This, AFortPawn* Pawn);
     // 21.40's name; its own takes the frame's seconds. Takes the pawn off PawnsToIgnoreForDamge once its Time is over.
     void UpdateIgnoredPawnsForDamage(AFortPawn* Pawn);
-    // Core's name: keeps SurfaceTypeVehicleOn, the surface the wheels are on.
-    void UpdateSurfaceTypeVehicleOn();
+    // Keeps SurfaceTypeVehicleOn, the surface the wheels are on.
+    void UpdateSurfaceTypeVehicleIsOn();
     static void HookSurfaceType();
     // The offset in FVehicleSpringInfo of its hit's PhysMaterial; -1 where SurfaceTypeVehicleOn isn't restored.
     static inline int32_t SpringPhysMaterialOffset = -1;

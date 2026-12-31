@@ -2784,7 +2784,7 @@ static int32_t MatchCapacity(AFortGameModeAthena* GameMode)
 
 // The account ids of the players connected: their connections' (UNetConnection::PlayerID, from their login on, so
 // those still loading the map count), and the players' own player states in the game state's PlayerArray (a player
-// controller's, not a bot's: AGameModeBase::Logout takes it out). A 4.5 duo with fill (CoreV2) had its player on the
+// controller's, not a bot's nor a leaver's). A 4.5 duo with fill (CoreV2) had its player on the
 // island and in PlayerArray with a valid UniqueId while no connection gave an account id: the bots didn't count them
 // (101 in the match) and the warmup report never named them, so no answer gave their fill choice and their team got
 // no bot. Each player is counted once, by either.
@@ -2820,7 +2820,10 @@ static TArray<FString> ConnectedAccounts(AFortGameModeAthena* GameMode)
     for (APlayerState* PlayerState : static_cast<const TArray<APlayerState*>&>(GameState->PlayerArray))
     {
         AFortPlayerStateAthena* AthenaState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(PlayerState));
-        if (!AthenaState || !Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(AthenaState->GetOwner())))
+        AFortPlayerControllerAthena* const Controller = AthenaState ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(AthenaState->GetOwner())) : nullptr;
+        // A leaver's state stays in PlayerArray (AFortPlayerStateAthena::OnDeactivated only makes its PlayerRole InactivePlayer,
+        // 15.50 0x24124F0, 21.40 0x9196780) and its destroyed controller stays its owner until the garbage collection.
+        if (!Controller || reinterpret_cast<UObject*>(Controller)->IsPendingKill())
         {
             continue;
         }
@@ -3318,7 +3321,12 @@ static bool PlaceLatePlayerInSquad(AFortGameModeAthena* GameMode, FWarmupWatch& 
             continue;
         }
         Used.Add(OtherSquad);
-        Taken.Add(OtherSquad);
+        // A leaver's state stays in PlayerArray, without its controller (ConnectedAccounts).
+        const UObject* const OtherOwner = reinterpret_cast<const UObject*>(Other->GetOwner());
+        if (OtherOwner && !OtherOwner->IsPendingKill())
+        {
+            Taken.Add(OtherSquad);
+        }
         if (Other->TeamIndex != State->TeamIndex)
         {
             OtherTeams.Add(OtherSquad);

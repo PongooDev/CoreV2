@@ -3329,8 +3329,10 @@ private:
     TMap<FName, int32_t> Wanted;
     int32_t NumWanted = 0;
     bool bIsland = false;
-    // The class of a playset that is one device in a plugin, none for the others.
+    // The class of a playset that is one actor and no island, none for the others: its record can be made without a level.
     FString DeviceClassPath;
+    // One device in a plugin: no level is looked for.
+    bool bPluginDevice = false;
     // The candidates (into GetPlaysetLevels), the best first, and how far each is.
     TArray<int32_t> Nearest;
     TArray<int32_t> Distances;
@@ -3373,12 +3375,13 @@ FPlaysetLevelSearch::FPlaysetLevelSearch(UFortPlaysetItemDefinition* InPlayset) 
         }
     }
     // Every island's level is in /Game/.
-    if (NumWanted != 1 || GroundPath.IsEmpty() || GroundPath.StartsWith(L"/Game/", ESearchCase::IgnoreCase))
+    bIsland = !GroundPath.IsEmpty() && (NumWanted != 1 || GroundPath.StartsWith(L"/Game/", ESearchCase::IgnoreCase));
+    if (NumWanted != 1 || bIsland)
     {
         DeviceClassPath = FString();
     }
-    bIsland = !GroundPath.IsEmpty() && DeviceClassPath.IsEmpty();
-    if (!DeviceClassPath.IsEmpty())
+    bPluginDevice = !DeviceClassPath.IsEmpty() && !GroundPath.IsEmpty();
+    if (bPluginDevice)
     {
         return;
     }
@@ -3557,6 +3560,18 @@ bool FPlaysetLevelSearch::MakeRecordFromClass()
     // collector takes it. Its outer gives it the world AddActorToSave's CanBeSavedToCreativeVolume needs.
     AActor* const Device = DeviceClass && DeviceClass->IsChildOf(AActor::StaticClass())
         ? NewObject<AActor>(reinterpret_cast<UObject*>(Level), DeviceClass, FName(), RF_Transient) : nullptr;
+    USceneComponent* const Root = Device ? Device->GetRootComponent() : nullptr;
+    if (Root && Playset->GetName() == L"PID_019_PC_Device_Radio")
+    {
+        // No level of 13.00 to 15.00 has the Radio, so nothing in the build tells its size: this is its place in Epic's record
+        // (the Xbox build of 15.10). Twice, as in MakeRecord.
+        FTransform Place;
+        Place.Rotation = FRotator(0.0f, -90.0f, 0.0f).Quaternion();
+        Place.Translation = FVector(0.0f, 0.0f, 96.0f);
+        Place.Scale3D = FVector(1.5f, 1.5f, 1.5f);
+        Root->SetRelativeTransform(Place);
+        Root->SetRelativeTransform(Place);
+    }
     ULevelSaveRecord* const Record = Device ? NewObject<ULevelSaveRecord>(Playset, ULevelSaveRecord::StaticClass()) : nullptr;
     if (!Record || !Natives::ULevelSaveRecord_AddActorToSave(Record, Device, FVector(0.0f, 0.0f, 0.0f)))
     {
@@ -3575,7 +3590,7 @@ bool FPlaysetLevelSearch::MakeRecordFromClass()
 
 bool FPlaysetLevelSearch::MakeRecord()
 {
-    if (!DeviceClassPath.IsEmpty())
+    if (bPluginDevice || (!Source && !DeviceClassPath.IsEmpty()))
     {
         return MakeRecordFromClass();
     }

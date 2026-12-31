@@ -144,6 +144,13 @@ void AFortGameMode::SetPlaylistsToServe()
             }
             List += Entry.PlaylistName;
         }
+        // Core's: a server with the Battle Royale island serves Creative like any other, so Core-Backend couldn't tell the
+        // two apart. This one names the playlist whose levels it runs on (SetBattleRoyaleIslandLevels, so the build has it)
+        // among the excluded: it takes no such party anyway, and the backend knows it from its registration.
+        if (AFortCreativePortalManager::HasBattleRoyaleIsland())
+        {
+            Excludes += Excludes.Len() > 0 ? L",Playlist_BattleLab" : L"Playlist_BattleLab";
+        }
         if (Serves.Len() > 0)
         {
             FCommandLine::AddSwitch(*FString::Printf(L"ServesPlaylists=\"%s\"", *Serves));

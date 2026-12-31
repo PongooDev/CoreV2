@@ -35,6 +35,15 @@ public:
     static void ResolveNatives();
 };
 
+// The match's bars. The other members are the server's analytics.
+struct FGlobalCurrencyTrackedData
+{
+    DefineUnrealStruct(FGlobalCurrencyTrackedData, FortniteGame)
+
+    DefineUProperty(int32_t, TotalCurrencyEarnedInMatch)
+    static bool HasTotalCurrencyEarnedInMatch() { return Member_TotalCurrencyEarnedInMatch.IsAvailable(); }
+};
+
 // The player's bars (from 15.00): the item in the inventory, and the account's balance the backend keeps between matches.
 class UFortControllerComponent_InventoryService : public UFortControllerComponent
 {
@@ -47,6 +56,8 @@ public:
     DefineUStructProperty(FScalableFloat, ShouldDropCurrencyOnDeath)
     // From 15.10.
     DefineUStructProperty(FScalableFloat, NumDeathsThatDropCurrency)
+    // Replicated: the match's recap shows the total (15.21 0x2040FC0, read for its MatchCash_TotalEntry). Nothing in the build writes it.
+    DefineUStructProperty(FGlobalCurrencyTrackedData, TotalCurrencyEarnedData)
 
     // Null where the build has no bars, and for the AI's controllers.
     static UFortControllerComponent_InventoryService* GetInventoryServiceComponent(const AFortPlayerController* FortPC);
@@ -82,6 +93,8 @@ public:
 private:
     // Core's name: whether this death of the component's owner is one that leaves bars. Counts it if so.
     bool TakeDeathThatDropsCurrency() const;
+    // Core's name: bars picked up or paid out, not the match start's.
+    void OnGlobalCurrencyEarned(int32_t Count);
     static FName GetKilledPawnCurrencyPayoutRowName(const AFortPlayerPawn& KilledPawn);
 
     DECLARE_FUNCTION(execHandlePlacementChanged);

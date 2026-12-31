@@ -267,11 +267,6 @@ static void SendCurrencyStatEvent(const AFortPlayerController* Controller, const
     UE_LOG(LogFort, Log, TEXT("Bars: %s, %d by %s: %s"), TagName, Count, *Controller->GetName(), QuestCompleted ? TEXT("completes a quest's objective") : QuestActive ? TEXT("counts for a quest") : TEXT("no quest asks for it"));
 }
 
-static void SendCurrencyCollected(const AFortPlayerController* Controller, int32_t Count)
-{
-    SendCurrencyStatEvent(Controller, L"Athena.GoldBars.Collected", Count);
-}
-
 static void OnStashLocked(const FGlobalCurrencyStashPtr& Stash, uint32_t Status, const FString& Answer)
 {
     if (Stash->State != EGlobalCurrencyStashState::Locking)
@@ -439,10 +434,21 @@ bool UFortControllerComponent_InventoryService::ModifyGlobalCurrency(int32_t Del
     }
     UFortKismetLibrary::K2_GiveItemToPlayer(Controller, Currency, Given, true);
     const int32_t Added = Changed();
-    SendCurrencyCollected(Controller, Added);
+    OnGlobalCurrencyEarned(Added);
     return Added > 0;
 #else
     return false;
+#endif
+}
+
+void UFortControllerComponent_InventoryService::OnGlobalCurrencyEarned(int32_t Count)
+{
+#if WITH_SERVER_CODE
+    if (Count > 0 && Member_TotalCurrencyEarnedData.IsAvailable() && FGlobalCurrencyTrackedData::HasTotalCurrencyEarnedInMatch())
+    {
+        TotalCurrencyEarnedData.TotalCurrencyEarnedInMatch += Count;
+    }
+    SendCurrencyStatEvent(Cast<AFortPlayerController>(GetOwner()), L"Athena.GoldBars.Collected", Count);
 #endif
 }
 
@@ -458,7 +464,7 @@ void UFortControllerComponent_InventoryService::PayGlobalCurrency(int32_t Payout
     else if (const FGlobalCurrencyStashPtr Stash = Controller && Payout > 0 ? StashOf(this) : FGlobalCurrencyStashPtr())
     {
         ChangeStash(Stash, Payout);
-        SendCurrencyCollected(Controller, Payout);
+        OnGlobalCurrencyEarned(Payout);
     }
 #endif
 }
@@ -493,7 +499,7 @@ void UFortControllerComponent_InventoryService::OnInventoryUpdated()
     if (Held > Before)
     {
         ChangeStash(Stash, Held - Before);
-        SendCurrencyCollected(Cast<AFortPlayerController>(GetOwner()), Held - Before);
+        OnGlobalCurrencyEarned(Held - Before);
     }
     // Bars only go through ModifyGlobalCurrency. An inventory emptied by the match (the bus, an elimination) keeps the account's:
     // they come back once the player has a pawn.

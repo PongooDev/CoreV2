@@ -555,6 +555,62 @@ void CrashLog::LogEngineHangs()
 }
 #endif
 
+#if WITH_SERVER_CODE
+// The stack may be what broke: a second fault in the walk ends this part only.
+static void AppendStackGuarded(std::wstring& Text, const CONTEXT* Fault)
+{
+    __try
+    {
+        AppendStack(Text, *Fault);
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+    }
+}
+#endif
+
+static void Report(const EXCEPTION_RECORD* Record, const CONTEXT& Fault, DWORD ThreadId);
+
+#if WITH_SERVER_CODE
+// The report is made on a thread of its own: formatting it and walking the stack takes more stack than a thread that has just
+// overflowed has left, and a second fault with no stack left ends the process without a word (exit code 0xC0000005).
+static HANDLE ReportAsked = nullptr;
+static HANDLE ReportDone = nullptr;
+static std::atomic_flag bReportThreadTaken = ATOMIC_FLAG_INIT;
+static const EXCEPTION_POINTERS* ReportedException = nullptr;
+static DWORD ReportedThreadId = 0;
+
+static DWORD WINAPI ReportThread(void*)
+{
+    // A fault of its own is not reported again.
+    bInHandler = true;
+    while (WaitForSingleObject(ReportAsked, INFINITE) == WAIT_OBJECT_0)
+    {
+        Report(ReportedException->ExceptionRecord, *ReportedException->ContextRecord, ReportedThreadId);
+        SetEvent(ReportDone);
+    }
+    return 0;
+}
+
+// False if the thread isn't there or reports another thread's exception. The wait has an end: the faulting thread may hold a
+// lock the report needs. The flag then stays taken, as the report may still read the exception.
+static bool ReportOnOwnThread(const EXCEPTION_POINTERS* Pointers)
+{
+    if (!ReportDone || bReportThreadTaken.test_and_set())
+    {
+        return false;
+    }
+    ReportedException = Pointers;
+    ReportedThreadId = GetCurrentThreadId();
+    SetEvent(ReportAsked);
+    if (WaitForSingleObject(ReportDone, 10000) == WAIT_OBJECT_0)
+    {
+        bReportThreadTaken.clear();
+    }
+    return true;
+}
+#endif
+
 static LONG CALLBACK OnException(PEXCEPTION_POINTERS Pointers)
 {
     const EXCEPTION_RECORD* Record = Pointers ? Pointers->ExceptionRecord : nullptr;
@@ -574,10 +630,21 @@ static LONG CALLBACK OnException(PEXCEPTION_POINTERS Pointers)
         return EXCEPTION_CONTINUE_SEARCH;
     }
     bInHandler = true;
+#if WITH_SERVER_CODE
+    if (!ReportOnOwnThread(Pointers))
+#endif
+    {
+        Report(Record, *Pointers->ContextRecord, GetCurrentThreadId());
+    }
+    bInHandler = false;
+    return EXCEPTION_CONTINUE_SEARCH;
+}
 
+static void Report(const EXCEPTION_RECORD* Record, const CONTEXT& Fault, DWORD ThreadId)
+{
     // Logged when raised, before any handler: one the game catches and survives is logged too, hence "exception",
     // and only the first few are.
-    std::wstring Text = std::format(L"Exception 0x{:08X}{} at {} (thread {})", Record->ExceptionCode, KindOf(Record), Describe(reinterpret_cast<DWORD64>(Record->ExceptionAddress)), GetCurrentThreadId());
+    std::wstring Text = std::format(L"Exception 0x{:08X}{} at {} (thread {})", Record->ExceptionCode, KindOf(Record), Describe(reinterpret_cast<DWORD64>(Record->ExceptionAddress)), ThreadId);
     if ((Record->ExceptionCode == EXCEPTION_ACCESS_VIOLATION || Record->ExceptionCode == EXCEPTION_IN_PAGE_ERROR) && Record->NumberParameters >= 2)
     {
         const ULONG_PTR Operation = Record->ExceptionInformation[0];
@@ -589,11 +656,16 @@ static LONG CALLBACK OnException(PEXCEPTION_POINTERS Pointers)
         }
     }
 
-    AppendStack(Text, *Pointers->ContextRecord);
+#if WITH_SERVER_CODE
+    // Where it was, before anything that may fault or wait.
+    Log::Error(L"{}, rsp 0x{:X}", Text, Fault.Rsp);
+    AppendStackGuarded(Text, &Fault);
+#else
+    AppendStack(Text, Fault);
+#endif
 
     // 1.9.1's moved code (Finder::HasMovedCode) has no unwind data and jumps through the stack, so the walk above
     // can stop at its first frame: the module addresses near the top of the stack show where the fault came from.
-    const CONTEXT& Fault = *Pointers->ContextRecord;
     Text += std::format(L"\n    rax {:X} rcx {:X} rdx {:X} r8 {:X} r9 {:X} rsp {:X}", Fault.Rax, Fault.Rcx, Fault.Rdx, Fault.R8, Fault.R9, Fault.Rsp);
     int32_t Listed = 0;
     for (int32_t Slot = 0; Slot < 96 && Listed < 12; ++Slot)
@@ -614,23 +686,38 @@ static LONG CALLBACK OnException(PEXCEPTION_POINTERS Pointers)
     Log::Error(L"{}", Text);
 #if WITH_SERVER_CODE
     // A fault in code (not a stack overflow, which leaves no room for it, nor a report the code raised itself).
-    if (bCrash && Record->ExceptionCode != EXCEPTION_STACK_OVERFLOW && !IsSurvivableEngineReport(Record) && !IsFatalEngineError(Record) && Record->ExceptionCode != CppExceptionCode)
+    if (IsCrash(Record) && Record->ExceptionCode != EXCEPTION_STACK_OVERFLOW && !IsSurvivableEngineReport(Record) && !IsFatalEngineError(Record) && Record->ExceptionCode != CppExceptionCode)
     {
         LogCode(&Fault);
         LogObjects(&Fault);
     }
 #endif
-    bInHandler = false;
-    return EXCEPTION_CONTINUE_SEARCH;
 }
+
+#if WITH_SERVER_CODE
+void CrashLog::ReserveStack()
+{
+    ULONG StackGuarantee = 64 * 1024;
+    SetThreadStackGuarantee(&StackGuarantee);
+}
+#endif
 
 void CrashLog::Install()
 {
 #if WITH_SERVER_CODE
-    // On an unpacked build Install runs on the main (game) thread: a stack overflow there leaves the handler this much
-    // stack to log it with.
-    ULONG StackGuarantee = 64 * 1024;
-    SetThreadStackGuarantee(&StackGuarantee);
+    // On an unpacked build Install runs on the main (game) thread. On a packed one it doesn't: the game thread's start-up
+    // (Server/Boot.cpp) calls ReserveStack there.
+    ReserveStack();
+    ReportAsked = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    ReportDone = ReportAsked ? CreateEventW(nullptr, FALSE, FALSE, nullptr) : nullptr;
+    if (const HANDLE Thread = ReportDone ? CreateThread(nullptr, 1024 * 1024, &ReportThread, nullptr, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr) : nullptr)
+    {
+        CloseHandle(Thread);
+    }
+    else
+    {
+        ReportDone = nullptr;
+    }
     std::signal(SIGABRT, &OnAbort);
     _set_purecall_handler(&OnPurecall);
     _set_invalid_parameter_handler(&OnInvalidParameter);

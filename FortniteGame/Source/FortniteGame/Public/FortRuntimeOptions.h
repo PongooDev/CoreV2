@@ -2,6 +2,7 @@
 
 #include "Containers/Array.h"
 #include "Containers/UnrealString.h"
+#include "Online/FortMcpProfileSubgame.h"
 #include "UObject/Class.h"
 #include "UObject/Object.h"
 
@@ -89,12 +90,17 @@ public:
     // Save the World wearing the Battle Royale locker (12.21 +0x8B9 and +0x8BA; Update v12.10's locker in Save the World):
     // AFortPlayerState::ApplyCharacterCustomizationToPlayerOnAuthority (12.21 0x22B8F80) dresses the player from the
     // controller's cosmetic loadout's Character and Backpack instead of the hero's parts while these hold. Config; 12.10's
-    // constructor (0x...0FD409B0) turns them on.
+    // constructor (0x...0FD409B0) turns them on. 14.30 (CL-14456520) dropped every bEnableAthena...InSTW option but kept the
+    // locker: its dressing (15.21 0x2CA89C0, 0x260ACA0) takes the loadout's Character with nothing to ask (#1285).
     DefineUProperty(bool, bEnableAthenaOutfitsInSTW)
     DefineUProperty(bool, bEnableAthenaBackpackInSTW)
     static bool UsesAthenaOutfitsInSTW()
     {
-        const UFortRuntimeOptions* Options = Member_bEnableAthenaOutfitsInSTW.IsAvailable() && Member_bEnableAthenaBackpackInSTW.IsAvailable() ? Get() : nullptr;
+        if (!Member_bEnableAthenaOutfitsInSTW.IsAvailable() || !Member_bEnableAthenaBackpackInSTW.IsAvailable())
+        {
+            return UFortMcpProfileSubgame::HasCosmeticLocker();
+        }
+        const UFortRuntimeOptions* Options = Get();
         return Options && (Options->bEnableAthenaOutfitsInSTW || Options->bEnableAthenaBackpackInSTW);
     }
 

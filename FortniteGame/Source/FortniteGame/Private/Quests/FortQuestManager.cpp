@@ -40,6 +40,7 @@
 #include "Natives.h"
 #include "Online/FortMcpProfileAthena.h"
 #include "Online/FortMcpProfileCampaign.h"
+#include "Online/FortMcpProfileSubgame.h"
 #include "Online/FortMcpProfileWorld.h"
 #include "Pawns/FortAIPawn.h"
 #include "Pawns/FortPawn.h"
@@ -588,32 +589,6 @@ static void ShowObjectiveCount(UFortQuestManager* QuestManager, AFortPlayerContr
 }
 namespace
 {
-
-    class UFortMcpProfileSubgame : public UObject
-    {
-        DefineRenamedUnrealClass(UFortMcpProfileSubgame, UFortMcpProfileQuest, FortniteGame)
-        DefineUFunction(UpdateQuests)
-
-    public:
-        // Sends UpdateQuests as the dedicated server; Advance (TArray<FFortQuestObjectiveCompletion>) is moved into the
-        // command, and Completed is called with the quest manager when the profile answers.
-        bool UpdateQuests(FScriptArray& Advance, UObject* Object, void (*Completed)(UObject* Object, const void* Result))
-        {
-            Reflection::FParams Params(FindStaticFunction_UpdateQuests(), true);
-            FScriptArray* AdvanceParameter = Params.Get<FScriptArray>(L"Advance");
-            FDedicatedServerUrlContext* Context = static_cast<FDedicatedServerUrlContext*>(Params.GetAddress(L"Context"));
-            if (!AdvanceParameter || !Context)
-            {
-                return false;
-            }
-            Swap(*AdvanceParameter, Advance);
-            if (Finder::ResolveOutpostMcpRequestLive())
-            {
-                Context->Bind(Object, Completed);
-            }
-            return Params.Call(this);
-        }
-    };
 
     // What the conditions read from the zone, the player and the event's target (1.9.1 0x874590).
     struct FGameDifficultyInfo

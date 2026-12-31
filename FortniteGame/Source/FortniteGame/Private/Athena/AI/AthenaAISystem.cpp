@@ -265,6 +265,10 @@ void UAthenaAISystem::HookStartPlay()
     {
         return;
     }
+    if (!Natives::UAthenaAISystem_StartPlayBotManagerCall)
+    {
+        return;
+    }
     Hooks::RedirectCall(L"UAthenaAISystem::StartPlay GetServerBotManager", Natives::UAthenaAISystem_StartPlayBotManagerCall,
         reinterpret_cast<void*>(&UFortServerBotManagerAthena::GetServerBotManager));
 #endif

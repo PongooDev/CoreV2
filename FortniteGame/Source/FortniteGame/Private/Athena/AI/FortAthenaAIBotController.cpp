@@ -15,7 +15,9 @@
 #include "Athena/AI/FortAthenaAISpawnerDataComponent_AIBotSkillset.h"
 #include "Athena/AI/FortAthenaAISpawnerDataComponent_CosmeticLibrary.h"
 #include "Athena/AI/FortAthenaBTService_PickUpLoot.h"
+#include "Athena/AI/FortAthenaNPCLoopStateComponent.h"
 #include "Athena/AI/FortServerBotManagerAthena.h"
+#include "Athena/AI/FortAthenaAISpawnerDataComponent_AIBotAffiliation.h"
 #include "Athena/FortAthenaMapInfo.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
@@ -1153,6 +1155,10 @@ void AFortAthenaAIBotController::NotifyPawnLoaded()
 
 void AFortAthenaAIBotController::RestartInAirPenaltyCall(UObject* DeathPenalty, AFortPlayerPawnAthena* BotPawn)
 {
+    if (Natives::UFortGameDeathPenalty_RestoreShield)
+    {
+        Natives::UFortGameDeathPenalty_RestoreShield(DeathPenalty, BotPawn);
+    }
     AController* const Controller = BotPawn ? static_cast<AController*>(reinterpret_cast<APawn*>(BotPawn)->Controller) : nullptr;
     if (AFortAthenaAIBotController* const Bot = Cast<AFortAthenaAIBotController>(reinterpret_cast<UObject*>(Controller)))
     {
@@ -3596,6 +3602,211 @@ TArray<AFortPickup*>* AFortAthenaAIBotController::DropItemsOnDeathReturningPicku
     return OutPickups;
 }
 
+static void (*DropInventoryItemsOnDeathNative)(AFortAthenaAIBotController* This, void* Unused, AFortPawn* DeadPawn) = nullptr;
+// The game state's mutators' say in an item: whether it drops (in: the item's own answer) and whether it is destroyed (16.00 0x42DF5E0).
+static void (*ShouldDropOrDestroyItemNative)(AFortGameStateAthena* GameState, bool& bShouldDrop, bool& bShouldDestroy, AController* Controller, UFortWorldItemDefinition* Definition) = nullptr;
+
+// The build's body still takes what is destroyed out of the inventory. What it had picked for the pickups is worked out again the
+// same way. Unused was the caller's array for the pickups; the build no longer sets it at every call, so it isn't written.
+void AFortAthenaAIBotController::DropInventoryItemsOnDeathCall(AFortAthenaAIBotController* This, void* Unused, AFortPawn* DeadPawn)
+{
+    DropInventoryItemsOnDeathNative(This, Unused, DeadPawn);
+#if WITH_SERVER_CODE
+    AFortInventory* const BotInventory = This->Inventory;
+    if (!BotInventory || !ShouldDropItemsOnDeath(DeadPawn))
+    {
+        return;
+    }
+    UWorld* const World = This->GetWorld();
+    AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    TArray<UFortWorldItem*> ItemsToDrop;
+    TArray<UFortWorldItem*>& Items = static_cast<FFortItemList&>(BotInventory->Inventory).ItemInstances;
+    for (UFortWorldItem* const Item : Items)
+    {
+        FFortItemEntry* const Entry = Item ? &static_cast<FFortItemEntry&>(Item->ItemEntry) : nullptr;
+        UFortWorldItemDefinition* const Definition = Entry ? Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(Entry->ItemDefinition)) : nullptr;
+        if (!Definition || !Definition->bCanBeDropped)
+        {
+            continue;
+        }
+        bool bShouldDrop = Item->CanBeDropped();
+        bool bShouldDestroy = false;
+        if (GameState)
+        {
+            ShouldDropOrDestroyItemNative(GameState, bShouldDrop, bShouldDestroy, reinterpret_cast<AController*>(This), Definition);
+        }
+        if (bShouldDrop && !bShouldDestroy)
+        {
+            ItemsToDrop.Add(Item);
+        }
+    }
+    AFortPlayerController::DropItemsAsPickups(ItemsToDrop, DeadPawn, BotInventory);
+#endif
+}
+
+// One entry of a loot row: what the AI drops when its pawn's tags fit the query (or there is none).
+struct FAILootInfoRowEntry
+{
+    DefineUnrealStruct(FAILootInfoRowEntry, FortniteGame)
+
+    FGameplayTagQuery OptionalTagQuery;
+    uint8_t bShouldDropInventoryOnDeath : 1;
+    uint8_t bShouldDropLootOnDeath : 1;
+    TArray<FName> LootTiers;
+};
+static_assert(sizeof(FAILootInfoRowEntry) == 0x60);
+
+struct FFortAthenaAILootInfoDataTableRow
+{
+    DefineUnrealStruct(FFortAthenaAILootInfoDataTableRow, FortniteGame)
+
+    // FTableRowBase's.
+    void* VTable;
+    TArray<FAILootInfoRowEntry> LootDroppingBehaviors;
+};
+static_assert(sizeof(FFortAthenaAILootInfoDataTableRow) == 0x18);
+
+static void (*DropLootOnDeathNative)(AFortAthenaAIBotController* This, AFortPawn* DeadPawn) = nullptr;
+
+void AFortAthenaAIBotController::DropLootOnDeathCall(AFortAthenaAIBotController* This, AFortPawn* DeadPawn)
+{
+    DropLootOnDeathNative(This, DeadPawn);
+    This->SpawnLootTiersOnDeath(DeadPawn);
+}
+
+void AFortAthenaAIBotController::SpawnLootTiersOnDeath(AFortPawn* DeadPawn)
+{
+#if WITH_SERVER_CODE
+    AActor* const PawnActor = reinterpret_cast<AActor*>(DeadPawn);
+    UClass* const ComponentClass = UFortAthenaAIRuntimeParametersComponent::HasExtractedRuntimeParameters() ? UFortAthenaAIRuntimeParametersComponent::StaticClass() : nullptr;
+    if (!ShouldDropItemsOnDeath(DeadPawn) || !ComponentClass || !UFortAthenaAIRuntimeParameters_Inventory::HasLootInfo())
+    {
+        return;
+    }
+    if (UFortAthenaNPCLoopStateComponent::HasSpawnOutsideTheLoop())
+    {
+        for (UActorComponent* const Component : PawnActor->GetComponentsByClass(UFortAthenaNPCLoopStateComponent::StaticClass()))
+        {
+            if (Component && static_cast<UFortAthenaNPCLoopStateComponent*>(Component)->bSpawnOutsideTheLoop)
+            {
+                return;
+            }
+        }
+    }
+    const TArray<UActorComponent*> Components = reinterpret_cast<const AActor*>(this)->GetComponentsByClass(ComponentClass);
+    UClass* const ParametersClass = UFortAthenaAIRuntimeParameters_Inventory::StaticClass();
+    UObject* const Parameters = Components.Num() > 0 ? static_cast<UFortAthenaAIRuntimeParametersComponent*>(Components[0])->GetOrCreateAIRuntimeParameters(ParametersClass) : nullptr;
+    if (!Parameters || !Parameters->IsA(ParametersClass))
+    {
+        return;
+    }
+    const FDataTableRowHandle& LootInfo = static_cast<UFortAthenaAIRuntimeParameters_Inventory*>(Parameters)->LootInfo;
+    const UDataTable* const Table = LootInfo.DataTable;
+    const FName RowName = LootInfo.RowName;
+    const FFortAthenaAILootInfoDataTableRow* const Row = Table && !RowName.IsNone() ? Table->FindRow<FFortAthenaAILootInfoDataTableRow>(RowName, TEXT("AFortAthenaAIBotController::DropLootOnDeath")) : nullptr;
+    if (!Row)
+    {
+        return;
+    }
+    FGameplayTagContainer Tags;
+    if (UAbilitySystemComponent* const AbilitySystem = DeadPawn->AbilitySystemComponent)
+    {
+        AbilitySystem->GetOwnedGameplayTags(Tags);
+    }
+    const FVector Location = PawnActor->GetTransform().GetLocation();
+    for (const FAILootInfoRowEntry& Behavior : Row->LootDroppingBehaviors)
+    {
+        if (!Behavior.bShouldDropLootOnDeath || (!Behavior.OptionalTagQuery.IsEmpty() && !Behavior.OptionalTagQuery.Matches(Tags)))
+        {
+            continue;
+        }
+        for (const FName& LootTier : Behavior.LootTiers)
+        {
+            // The arguments of 15.50's call (0x1FD26A3): no stack limit, tossed, source type 0x10, source 0.
+            UFortKismetLibrary::K2_SpawnPickupInWorldWithLootTier(reinterpret_cast<UObject*>(this), LootTier, Location, 0, true, 0x10, 0);
+        }
+    }
+#endif
+}
+
+void AFortAthenaAIBotController::HookDropInventoryItemsOnDeath()
+{
+#if WITH_SERVER_CODE
+    // DropLootOnDeath (16.00 0x404E584) calls it for a loot row that drops the inventory and for a bot without a row. Its log is in
+    // the row's lookup (0x4044490), a function of its own.
+    if (!Finder::HasColdPieces() || !Member_Inventory.IsAvailable())
+    {
+        return;
+    }
+    TArray<uintptr_t> Callers;
+    for (const uintptr_t Ref : Finder::StringRefs(L"AFortAthenaAIBotController::DropLootOnDeath"))
+    {
+        const uintptr_t Owner = Finder::FunctionStart(Ref);
+        Callers.AddUnique(Owner);
+        for (const uintptr_t Call : Owner ? Finder::CallsTo(Owner, true) : std::vector<uintptr_t>())
+        {
+            Callers.AddUnique(Finder::FunctionStart(Call));
+        }
+    }
+    // The drop reads the controller's inventory and has one call with an object as its fifth argument, the mutators' say:
+    // mov qword ptr [rsp+20h], r64 (0x404E424, the call at 0x404E42C).
+    static constexpr int32_t FifthArgument[] = { 0x48, 0x89, -1, 0x24, 0x20 };
+    TArray<uintptr_t> Checked;
+    uintptr_t Drop = 0;
+    uintptr_t ShouldDrop = 0;
+    int32_t Matches = 0;
+    for (const uintptr_t Caller : Callers)
+    {
+        for (const std::pair<uintptr_t, uintptr_t>& Call : Caller ? Finder::DecodedDirectCalls(Caller) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+        {
+            if (Checked.Contains(Call.second) || !Finder::ReadsMemberAt(Call.second, static_cast<int32_t>(Member_Inventory.GetOffsetChecked())))
+            {
+                continue;
+            }
+            Checked.Add(Call.second);
+            uintptr_t Target = 0;
+            int32_t Targets = 0;
+            for (const std::pair<uintptr_t, uintptr_t>& Inner : Finder::DecodedDirectCalls(Call.second))
+            {
+                if (Finder::FindBytes(Inner.first - 0x18, Inner.first, FifthArgument, std::size(FifthArgument)))
+                {
+                    Target = Inner.second;
+                    ++Targets;
+                }
+            }
+            if (Targets == 1)
+            {
+                Drop = Call.second;
+                ShouldDrop = Target;
+                ++Matches;
+            }
+        }
+    }
+    if (Matches != 1)
+    {
+        UE_LOG(LogAthenaBots, Warning, TEXT("Finder: the AI's drop on death not found (%d functions fit), it drops nothing"), Matches);
+        return;
+    }
+    DropInventoryItemsOnDeathNative = reinterpret_cast<decltype(DropInventoryItemsOnDeathNative)>(Drop);
+    ShouldDropOrDestroyItemNative = reinterpret_cast<decltype(ShouldDropOrDestroyItemNative)>(ShouldDrop);
+    // Each found before the first is redirected. DropLootOnDeath's one call is in the pawn's death handler (0x405B75E).
+    const uintptr_t DropLootOnDeath = Finder::FunctionStart(Finder::CallsTo(Drop, true).front());
+    const std::vector<uintptr_t> LootCalls = DropLootOnDeath ? Finder::CallsTo(DropLootOnDeath, true) : std::vector<uintptr_t>();
+    for (const uintptr_t Call : Finder::CallsTo(Drop, true))
+    {
+        Hooks::RedirectCall(L"AFortAthenaAIBotController's inventory drop on death", reinterpret_cast<uint8_t*>(Call), reinterpret_cast<void*>(&DropInventoryItemsOnDeathCall));
+    }
+    const UScriptStruct* const EntryStruct = FAILootInfoRowEntry::StaticStruct();
+    if (LootCalls.size() != 1 || !EntryStruct || EntryStruct->GetStructureSize() != static_cast<int32_t>(sizeof(FAILootInfoRowEntry)))
+    {
+        UE_LOG(LogAthenaBots, Warning, TEXT("Finder: AFortAthenaAIBotController::DropLootOnDeath has %d calls, the AI's loot tiers don't drop"), static_cast<int32_t>(LootCalls.size()));
+        return;
+    }
+    DropLootOnDeathNative = reinterpret_cast<decltype(DropLootOnDeathNative)>(DropLootOnDeath);
+    Hooks::RedirectCall(L"AFortAthenaAIBotController::DropLootOnDeath", reinterpret_cast<uint8_t*>(LootCalls.front()), reinterpret_cast<void*>(&DropLootOnDeathCall));
+#endif
+}
+
 // The characters' guns' ammunition (Loot_Gibson_Type01 to 05). To 15.21 their pawn's Blueprint drops it
 // (BP_PlayerPawn_NonParticipant's OnDeathServer) and no AILootOnDeathDataTable is in the packages; from 15.30 the table is, and
 // 15.50's BP_PlayerPawn_Tandem empties OnDeathServer, so it's never both.
@@ -3690,6 +3901,10 @@ void AFortAthenaAIBotController::HookCallSites()
         }
         HookInventoryOwner();
     }
+    if (!Natives::AFortAthenaAIBotController_DropItemsOnDeathCall)
+    {
+        HookDropInventoryItemsOnDeath();
+    }
     HookSpawnerInventory();
     // The evaluators whose initialisation caches the server bot manager from the stripped getter: Loot (11.00+) and
     // ReachBeacon (11.40+; both derive from Movement).
@@ -3713,6 +3928,17 @@ void AFortAthenaAIBotController::HookCallSites()
         {
             UFortServerBotManagerAthena::HookEvaluatorCall(HookName, Call);
         }
+        else if (Finder::HasColdPieces())
+        {
+            const int32_t ManagerOffset = CachedServerManagerProperty->GetOffset_ForInternal();
+            uint8_t* ParentCall = nullptr;
+            uint8_t* const Clear = Finder::EvaluatorServerBotManagerClear(ClassName, *reinterpret_cast<void***>(EvaluatorDefault),
+                MovementEvaluatorDefault ? *reinterpret_cast<void***>(MovementEvaluatorDefault) : nullptr, 0x70, ManagerOffset, ParentCall);
+            if (Clear)
+            {
+                UFortServerBotManagerAthena::HookEvaluatorClear(HookName, Clear, ParentCall, ManagerOffset);
+            }
+        }
     }
     // 13.00's SpawnAI (CL-13649278 0x1E55B20) runs each spawner data component's OnSpawned (0x1C95A30), and the team step
     // (UAthenaAIServicePlayerBots::AssignTeamAndSquad in 21.40; 0x1E302B0: PlaceBotOnTeam, then AddToAliveBots) is run by
@@ -3728,11 +3954,23 @@ void AFortAthenaAIBotController::HookCallSites()
     {
         UFortServerBotManagerAthena::HookAffiliationCall(L"UFortAthenaAISpawnerDataComponent_AIBotAffiliation::OnSpawned GetServerBotManager", Call);
     }
+    else if (AffiliationDefault)
+    {
+        UFortAthenaAISpawnerDataComponent_AIBotAffiliation::HookOnSpawned();
+    }
     // 13.20's Marauders (AFortAthenaMutator_Gibson::RequestSpawnSquadMember 0xAD3930) spawn through UAthenaAISpawner, not
     // SpawnAI, which registered them on 13.00. With the manager the spawner registers each pawn as SpawnAI does (0x1EC2CB0).
     if (uint8_t* const Call = Finder::AISpawnerServerBotManagerCall())
     {
         UFortServerBotManagerAthena::HookEvaluatorCall(L"UAthenaAISpawner::ProcessPendingSpawnRequests GetServerBotManager", Call);
+    }
+    else if (HasPlayerBotPawn() && Member_CachedBotManager.IsAvailable())
+    {
+        uintptr_t RegisterPawn = 0;
+        if (uint8_t* const RequestCall = Finder::AISpawnerSpawnRequestCall(PlayerBotPawnOffset(), Member_CachedBotManager.GetOffsetChecked(), RegisterPawn))
+        {
+            UFortServerBotManagerAthena::HookSpawnRequestCall(RequestCall, RegisterPawn);
+        }
     }
     // 13.00+: found now, before a match. OverrideSkill is two scans of the whole code (0.28 to 0.42 s, spent as the first
     // bot spawned with players in the warmup), GetOrCreateAIEvaluator 0.07 to 0.14 s (spent as the last bot was in).
@@ -3752,6 +3990,15 @@ void AFortAthenaAIBotController::HookCallSites()
     if (uint8_t* const Call = Finder::BotPlayerNameCall(Member_CachedBotManager.GetOffsetChecked(), Member_BotPlayerName.GetOffsetChecked(), bTakesAccountId))
     {
         UFortServerBotManagerAthena::HookGetBotNameCall(Call, bTakesAccountId);
+    }
+    else if (Finder::HasColdPieces())
+    {
+        uint8_t Arguments[15] = {};
+        uint8_t* Return = nullptr;
+        if (uint8_t* const Site = Finder::InlinedBotPlayerNameSite(Member_CachedBotManager.GetOffsetChecked(), Member_BotPlayerName.GetOffsetChecked(), Arguments, Return))
+        {
+            UFortServerBotManagerAthena::HookInlinedGetBotName(Site, Arguments, Return);
+        }
     }
 #endif
 }

@@ -74,6 +74,7 @@ public:
     // Gatherer drops what it carries. The exec's body is stripped (14.10 0x12F5860, 21.40's AFortAIPawn::DropAllItems too).
     void DropAllItems(bool bSpawnPickups);
     DECLARE_FUNCTION(execDropAllItems);
+    DECLARE_FUNCTION(execRegisterAdditionalGameplayModifiers);
     // bShouldTossInventoryOnDeath.
     void TossInventoryOnDeath();
     static bool HasCanSleep() { return StaticClass() && Member_bCanSleep.IsAvailable(); }

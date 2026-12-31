@@ -4,6 +4,9 @@
 #include "Finder.h"
 #include "Hooks.h"
 #include "Natives.h"
+#include "Pawns/FortPawn.h"
+#include "Templates/Casts.h"
+#include "UObject/Class.h"
 
 AFortAIDirector* UFortAthenaAILODComponent::GetCurrentAIDirector(const UObject* WorldContextObject)
 {
@@ -14,6 +17,28 @@ AFortAIDirector* UFortAthenaAILODComponent::GetCurrentAIDirector(const UObject* 
         AIDirector->InitPlayerLODViewConeSettings();
     }
     return AIDirector;
+}
+
+void UFortAthenaAILODComponent::BeginPlayHK(UFortAthenaAILODComponent* This)
+{
+    BeginPlayOG(This);
+    // 15.50 0x222D290 ends with this on the server.
+    AFortPawn* const Pawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(This->GetOwner()));
+    AFortAIDirector* const AIDirector = Pawn ? GetCurrentAIDirector(This->GetOwner()) : nullptr;
+    if (AIDirector)
+    {
+        AIDirector->RegisterLODAIPawn(Pawn);
+    }
+}
+
+void UFortAthenaAILODComponent::EndPlayHK(UFortAthenaAILODComponent* This, EEndPlayReason::Type EndPlayReason)
+{
+    // 15.50 0x22312F0 takes the pawn off before Super::EndPlay.
+    if (AFortAIDirector* const AIDirector = AFortAIDirector::GetCurrent(This->GetOwner()))
+    {
+        AIDirector->UnregisterLODAIPawn(Cast<AFortPawn>(reinterpret_cast<UObject*>(This->GetOwner())));
+    }
+    EndPlayOG(This, EndPlayReason);
 }
 
 void UFortAthenaAILODComponent::HookCallSites()
@@ -28,6 +53,17 @@ void UFortAthenaAILODComponent::HookCallSites()
     uint8_t* EndPlayCall = nullptr;
     if (!Finder::AILODComponentGetCurrentCalls(BeginPlayCall, EndPlayCall) || !AFortAIDirector::CanInitPlayerLODViewConeSettings())
     {
+        // 16.00 (BeginPlay 0x1ACFF80, EndPlay 0x1CC7CE8): GetCurrent was inlined to null and `if (AIDirector)` went with it.
+        const int32_t BeginPlay = Finder::HasColdPieces() && !BeginPlayCall && StaticClass() ? Natives::UActorComponent_BeginPlayIndex : -1;
+        if (BeginPlay >= 0 && AFortAIDirector::CanInitPlayerLODViewConeSettings() && Finder::ResolveLODAIPawnRegistration())
+        {
+            void** const VTable = *reinterpret_cast<void***>(StaticClass()->GetDefaultObject());
+            // EndPlay first, as below.
+            if (Hooks::SwapVTable(L"UFortAthenaAILODComponent::EndPlay", VTable, BeginPlay + 1, reinterpret_cast<void*>(&EndPlayHK), reinterpret_cast<void**>(&EndPlayOG)))
+            {
+                Hooks::SwapVTable(L"UFortAthenaAILODComponent::BeginPlay", VTable, BeginPlay, reinterpret_cast<void*>(&BeginPlayHK), reinterpret_cast<void**>(&BeginPlayOG));
+            }
+        }
         return;
     }
     // EndPlay first: a pawn that is put on the list has to come off it, the director keeps a raw pointer.

@@ -74,7 +74,9 @@ void AFortAthenaPatrolPath::HookVTables()
     {
         UFortServerBotManagerAthena::HookEvaluatorCall(L"AFortAthenaPatrolPath::OnCurrentPlaylistLoaded GetServerBotManager", BotManagerCall);
     }
-    else
+    // 16.00 (CL-15685441) has neither this call (0x4CC6270) nor Initialize's (0x397A170): the bot manager was a constant null.
+    // Initialize still gathers the paths that are there (0x397923C), and BeginPlay hands the later ones to OnPatrolPathAdded.
+    else if (!FFortAthenaLivingWorldEventInstance::HasActorCount())
     {
         UE_LOG(LogLivingWorld, Warning, TEXT("Finder: AFortAthenaPatrolPath::OnCurrentPlaylistLoaded's GetServerBotManager call isn't found, so the patrol paths of a level that streams in after the playlist has loaded get no creatures"));
     }

@@ -354,6 +354,12 @@ private:
     static void DropItemsOnDeathCall(const TArray<UFortWorldItem*>* Items, AFortPawn* DeadPawn, AFortInventory* InInventory, int32_t Unused);
     // 15.30's: OutPickups is the caller's empty array, which it frees.
     static TArray<AFortPickup*>* DropItemsOnDeathReturningPickupsCall(TArray<AFortPickup*>* OutPickups, const TArray<UFortWorldItem*>* Items, AFortPawn* DeadPawn, AFortInventory* InInventory);
+    // 16.00 (CL-15685441) has the empty DropItemsAsPickups inlined into the drop (0x404E32C), so its calls are taken instead.
+    static void DropInventoryItemsOnDeathCall(AFortAthenaAIBotController* This, void* Unused, AFortPawn* DeadPawn);
+    static void HookDropInventoryItemsOnDeath();
+    // 21.40's DropLootOnDeath, after the build's own: the loot tiers of the AI's row, which 16.00 no longer has.
+    static void DropLootOnDeathCall(AFortAthenaAIBotController* This, AFortPawn* DeadPawn);
+    void SpawnLootTiersOnDeath(AFortPawn* DeadPawn);
     // 15.20+: K2_SpawnPickupInWorldWithLootTier's parameters, for each of the AI loot row's LootTiers; OutPickups as above.
     static TArray<AFortPickup*>* SpawnLootTierOnDeathCall(TArray<AFortPickup*>* OutPickups, AFortAthenaAIBotController* This, FName LootTierName, const FVector& Position, int32_t OverrideMaxStackCount, bool bToss,
         uint8_t SourceType, uint8_t Source);

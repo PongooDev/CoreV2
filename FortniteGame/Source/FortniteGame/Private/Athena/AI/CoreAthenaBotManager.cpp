@@ -4319,7 +4319,7 @@ void FCoreAthenaBotManager::NotifyTeamWon(uint8_t Team, AFortPlayerControllerAth
             Natives::AFortPlayerControllerAthena_SetTeamPlace(Player, 1);
         }
         AthenaState->Place = 1;
-        if (Natives::AFortPlayerStateAthena_GetSecondsAlive && Alive.Contains(Player))
+        if (AFortPlayerStateAthena::HasGetSecondsAlive() && Alive.Contains(Player))
         {
             AthenaState->SecondsAlive = AthenaState->GetSecondsAlive();
         }

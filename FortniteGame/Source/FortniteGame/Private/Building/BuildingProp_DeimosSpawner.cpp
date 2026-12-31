@@ -344,7 +344,7 @@ void ABuildingProp_DeimosSpawner::HookVTables()
 
     UFunction* SpawnRiftFunction = FindStaticFunction_SpawnRift();
     uint8_t* NativeCall = SpawnRiftFunction ? Finder::ImplementationCall(SpawnRiftFunction) : nullptr;
-    const bool bSpawnRiftStripped = NativeCall && Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5));
+    const bool bSpawnRiftStripped = (NativeCall && Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5))) || Finder::ExecHasNoBody(SpawnRiftFunction);
     if (bSpawnRiftStripped)
     {
         SpawnRiftFunction->SetNativeFunc(&execSpawnRift);

@@ -267,6 +267,8 @@ public:
     void GetBotName(FString& OutName, FString& OutAccountId);
     // Redirects the controller's name step's call (Finder::BotPlayerNameCall) to GetBotName.
     static void HookGetBotNameCall(uint8_t* Call, bool bTakesAccountId);
+    // The same where the pick is inlined away (Finder::InlinedBotPlayerNameSite).
+    static void HookInlinedGetBotName(uint8_t* Site, const uint8_t (&Arguments)[15], uint8_t* Return);
 
     // The bot's UniqueId (Core's name; 21.40 keeps a separate AFortPlayerStateAthena::BotUniqueId, 11.00 has neither).
     // 11.00's team and squad maps (game state +0x1470/+0x14A8) are filled only by id: AFortGameStateAthena::
@@ -376,6 +378,11 @@ public:
     // soon as a henchman (BP_FrenchYedocPlayerController_C) ran the evaluator.
     // Redirects an evaluator's call to GetServerBotManager.
     static void HookEvaluatorCall(const wchar_t* Name, uint8_t* Call);
+    // Where the getter is inlined into a store of null (Clear), the manager is stored after the parent's version instead.
+    static void HookEvaluatorClear(const wchar_t* Name, uint8_t* Clear, uint8_t* ParentCall, int32_t CachedServerManagerOffset);
+    // UAthenaAISpawner::ProcessPendingSpawnRequests where the getter and the registration are inlined away (16.00):
+    // SpawnRequestCall spawns a request's pawn, RegisterPawn is the manager's own function (its name isn't known).
+    static void HookSpawnRequestCall(uint8_t* SpawnRequestCall, uintptr_t RegisterPawn);
     // The same getter as 13.00's UFortAthenaAISpawnerDataComponent_AIBotAffiliation::OnSpawned asks it, once for each bot
     // SpawnAI makes: the manager, whose bots mutator hears of the bot (AFortAthenaMutator_Bots::OnBotSpawnedBySpawnAI).
     static UFortServerBotManagerAthena* GetServerBotManagerForAffiliation(const UObject* WorldContextObject);

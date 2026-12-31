@@ -16,6 +16,7 @@
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
+#include "Athena/FortPlayerPawnAthena.h"
 #include "Athena/FortPlayerStateAthena.h"
 #include "Athena/FortPlaylistAthena.h"
 #include "Athena/FortPoiVolume.h"
@@ -1280,6 +1281,11 @@ void UFortServerBotManagerAthena::HookGetBotNameCall(uint8_t* Call, bool bTakesA
     Hooks::RedirectCall(L"UFortServerBotManagerAthena::GetBotName", Call, bTakesAccountId ? reinterpret_cast<void*>(&GetBotNameAndAccountIdCall) : reinterpret_cast<void*>(&GetBotNameCall));
 }
 
+void UFortServerBotManagerAthena::HookInlinedGetBotName(uint8_t* Site, const uint8_t (&Arguments)[15], uint8_t* Return)
+{
+    Hooks::InsertCall(L"UFortServerBotManagerAthena::GetBotName (inlined away)", Site, Arguments, sizeof(Arguments), reinterpret_cast<void*>(&GetBotNameAndAccountIdCall), Return);
+}
+
 // The storm circle the drop keeps to on a playlist with bAircraftDropOnlyWithinSafeZone, or with limited lives and a storm
 // that starts with the bus (Core's name); false on any other, or before the circle is set. Both picks above keep to it when
 // it has places inside.
@@ -1401,31 +1407,6 @@ static void CacheBusDropFoundations(UFortServerBotManagerAthena* Manager)
 }
 
 #if WITH_SERVER_CODE
-// FGameplayTagQuery::Matches for the flat queries the manager's lists carry (token stream: version, has-root, the
-// expression type, the tag count, each tag's dictionary index): AnyTagsMatch (1), AllTagsMatch (2), NoTagsMatch (3).
-// Nested expressions match nothing.
-static bool MatchesTagQuery(const FGameplayTagContainer& Tags, const FGameplayTagQuery& Query)
-{
-    const TArray<uint8_t>& Stream = Query.QueryTokenStream;
-    if (Stream.Num() < 4 || Stream[1] == 0)
-    {
-        return false;
-    }
-    const uint8_t ExprType = Stream[2];
-    const int32_t Count = Stream[3];
-    if (ExprType < 1 || ExprType > 3 || Stream.Num() < 4 + Count)
-    {
-        return false;
-    }
-    int32_t Matched = 0;
-    for (int32_t Index = 0; Index < Count; ++Index)
-    {
-        const int32_t TagIndex = Stream[4 + Index];
-        Matched += TagIndex < Query.TagDictionary.Num() && Tags.HasTag(Query.TagDictionary[TagIndex]) ? 1 : 0;
-    }
-    return ExprType == 1 ? Matched > 0 : ExprType == 2 ? Matched == Count : Matched == 0;
-}
-
 static bool IsInsideBox(const FBox& Box, const FVector& Point)
 {
     return Point.X >= Box.Min.X && Point.X <= Box.Max.X && Point.Y >= Box.Min.Y && Point.Y <= Box.Max.Y && Point.Z >= Box.Min.Z && Point.Z <= Box.Max.Z;
@@ -1956,7 +1937,7 @@ static void CacheBusDropPOIs(UFortServerBotManagerAthena* Manager)
             Valid.Reset();
             for (AFortPoiVolume* Volume : Volumes)
             {
-                if (!MatchesTagQuery(Volume->GetMember_LocationTags(), Query))
+                if (!Query.Matches(Volume->GetMember_LocationTags()))
                 {
                     continue;
                 }
@@ -2024,7 +2005,7 @@ static void CacheOnGroundPOIs(UFortServerBotManagerAthena* Manager)
         const FGameplayTagQuery& Query = Entry.GetMember_POIFilterQuery();
         for (AFortPoiVolume* Volume : Volumes)
         {
-            if (!MatchesTagQuery(Volume->GetMember_LocationTags(), Query))
+            if (!Query.Matches(Volume->GetMember_LocationTags()))
             {
                 continue;
             }
@@ -2670,6 +2651,53 @@ APawn* UFortServerBotManagerAthena::SpawnBot(const FVector& InSpawnLocation, con
 void UFortServerBotManagerAthena::HookEvaluatorCall(const wchar_t* Name, uint8_t* Call)
 {
     Hooks::RedirectCall(Name, Call, reinterpret_cast<void*>(&GetServerBotManager));
+}
+
+static void (*EvaluatorParentNative)(UObject* Evaluator, UObject* BehaviorTreeComponent) = nullptr;
+static int32_t EvaluatorManagerOffset = 0;
+
+static void EvaluatorParentCall(UObject* Evaluator, UObject* BehaviorTreeComponent)
+{
+    EvaluatorParentNative(Evaluator, BehaviorTreeComponent);
+    *reinterpret_cast<UFortServerBotManagerAthena**>(reinterpret_cast<uint8_t*>(Evaluator) + EvaluatorManagerOffset) = UFortServerBotManagerAthena::GetServerBotManager(BehaviorTreeComponent);
+}
+
+void UFortServerBotManagerAthena::HookEvaluatorClear(const wchar_t* Name, uint8_t* Clear, uint8_t* ParentCall, int32_t CachedServerManagerOffset)
+{
+    // One evaluator only: ReachBeacon is the one class of 16.00 with a CachedServerManager.
+    if (EvaluatorParentNative)
+    {
+        return;
+    }
+    static constexpr uint8_t Nop[8] = { 0x0F, 0x1F, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00 };
+    EvaluatorParentNative = reinterpret_cast<decltype(EvaluatorParentNative)>(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(ParentCall), 1, 5));
+    EvaluatorManagerOffset = CachedServerManagerOffset;
+    if (Hooks::RedirectCall(Name, ParentCall, reinterpret_cast<void*>(&EvaluatorParentCall)))
+    {
+        Hooks::WriteBytes(Name, Clear, Nop);
+    }
+}
+
+static APawn* (*SpawnRequestNative)(UObject* AISpawner, void* Request, const FTransform& SpawnTransform, void* SpawnParameters) = nullptr;
+static void (*RegisterPawnNative)(UFortServerBotManagerAthena* This, AFortPlayerPawnAthena* Pawn) = nullptr;
+
+// 15.50 (CL-15526472 0x226703B) asks for the manager once the pawn has spawned and its spawner data's components are done.
+static APawn* SpawnRequestCall(UObject* AISpawner, void* Request, const FTransform& SpawnTransform, void* SpawnParameters)
+{
+    APawn* const Pawn = SpawnRequestNative(AISpawner, Request, SpawnTransform, SpawnParameters);
+    AFortPlayerPawnAthena* const PlayerPawn = Cast<AFortPlayerPawnAthena>(reinterpret_cast<UObject*>(Pawn));
+    if (UFortServerBotManagerAthena* const Manager = PlayerPawn ? UFortServerBotManagerAthena::GetServerBotManager(reinterpret_cast<UObject*>(PlayerPawn)) : nullptr)
+    {
+        RegisterPawnNative(Manager, PlayerPawn);
+    }
+    return Pawn;
+}
+
+void UFortServerBotManagerAthena::HookSpawnRequestCall(uint8_t* Call, uintptr_t RegisterPawn)
+{
+    SpawnRequestNative = reinterpret_cast<decltype(SpawnRequestNative)>(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(Call), 1, 5));
+    RegisterPawnNative = reinterpret_cast<decltype(RegisterPawnNative)>(RegisterPawn);
+    Hooks::RedirectCall(L"UAthenaAISpawner::ProcessPendingSpawnRequests's spawn", Call, reinterpret_cast<void*>(&SpawnRequestCall));
 }
 
 UFortServerBotManagerAthena* UFortServerBotManagerAthena::GetServerBotManagerForAffiliation(const UObject* WorldContextObject)

@@ -13,6 +13,8 @@
 class AFortAthenaLivingWorldVolume;
 class AFortAthenaPatrolPath;
 struct FFortAthenaLivingWorldPointProviderFilterRules;
+class UEnvQuery;
+class UEnvQueryInstanceBlueprintWrapper;
 class UFortServerBotManagerAthena;
 
 // A kind of event (13.00's one row: Wildlife; 14.00 adds Gasket, its bosses, henchmen and Stark robots).
@@ -82,6 +84,10 @@ public:
     DefineUProperty(FGameplayTagQuery, SpawnerDataTagQuery)
     DefineUProperty(bool, bUseProviderTagOverrides)
     DefineUProperty(FGameplayTagQuery, ProviderFiltersTagQueryOverride)
+    // From 16.00: at one of the query's points round the event's place instead of a place of its own (a wolf's pack).
+    DefineOptionalUProperty(bool, bSpawnAroundDefaultPoint)
+    DefineOptionalUProperty(UEnvQuery*, SpawnAroundEnvironmentQuery)
+    bool IsSpawnedAroundDefaultPoint() const { return Member_bSpawnAroundDefaultPoint.IsAvailable() && Member_SpawnAroundEnvironmentQuery.IsAvailable() && bSpawnAroundDefaultPoint; }
 };
 
 // One of several kinds of place an event may take, by weight.
@@ -109,6 +115,10 @@ public:
     DefineOptionalUProperty(float, WaterLevelIndexMax)
     static bool HasWorldFilters() { return Member_TimeOfDayFilters.IsAvailable() && Member_WaterLevelIndexMin.IsAvailable() && Member_WaterLevelIndexMax.IsAvailable(); }
     DefineUStructArrayProperty(FFortAthenaLivingWorldEventDataActorSpawnDescription, ActorDescriptions)
+    // From 16.00: how many of the ActorDescriptions, from the first on, come at once. 0 in the events that leave them unset.
+    DefineUStructProperty(FScalableFloat, MinActorCountToSpawn)
+    DefineUStructProperty(FScalableFloat, MaxActorCountToSpawn)
+    static bool HasActorCountToSpawn() { return Member_MinActorCountToSpawn.IsAvailable() && Member_MaxActorCountToSpawn.IsAvailable(); }
 };
 
 class UFortAthenaLivingWorldConfigData : public UObject
@@ -129,7 +139,8 @@ public:
 // An event in the world, an element of the manager's EventInstances. It stays once its actors are gone, until
 // NextRespawnTime lets it come again. Unreflected, and laid out as OnSpawnedActorDestroy reads it: 13.00
 // (0xFFFF8008C9385C60) has 0x30 bytes, SpawnedActors at +0x18 and NextRespawnTime at +0x28; 14.00 (0x126A4D0) has 0x40, with
-// one more array (+0x18, which nothing intact fills) before SpawnedActors (+0x28) and NextRespawnTime (+0x38).
+// one more array (+0x18, which nothing intact fills) before SpawnedActors (+0x28) and NextRespawnTime (+0x38). 16.00
+// (0x397B960) has 0x48: SpawnedActors at +0x30, NextRespawnTime at +0x40 and the actor count its counts read at +0x44.
 struct FFortAthenaLivingWorldEventInstance
 {
     const FFortAthenaLivingWorldCategory* Category;
@@ -140,6 +151,9 @@ struct FFortAthenaLivingWorldEventInstance
     TArray<FWeakObjectPtr>& GetSpawnedActors() { return *reinterpret_cast<TArray<FWeakObjectPtr>*>(reinterpret_cast<uint8_t*>(this) + NextRespawnTimeOffset - sizeof(TArray<FWeakObjectPtr>)); }
     float& GetNextRespawnTime() { return *reinterpret_cast<float*>(reinterpret_cast<uint8_t*>(this) + NextRespawnTimeOffset); }
 
+    static bool HasActorCount() { return NextRespawnTimeOffset == 0x40; }
+    int32_t& GetActorCount() { return *reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(this) + NextRespawnTimeOffset + sizeof(float)); }
+
     static int32_t GetSize() { return NextRespawnTimeOffset + static_cast<int32_t>(sizeof(void*)); }
 
     static inline int32_t NextRespawnTimeOffset = 0x28;
@@ -147,15 +161,20 @@ struct FFortAthenaLivingWorldEventInstance
 
 // An event GenerateEventRequests has decided on and ProcessEventRequests is to spawn, an element of the manager's
 // PendingEventRequests (21.40's names), the array before EventInstances (15.00 +0x260, 15.10 +0x278). Unreflected: 15.10's counts
-// (0xBA5740, 0xBA5810, 0xBA58D0) step 0x28 bytes and read the first three members, the place fills the rest.
+// (0xBA5740, 0xBA5810, 0xBA58D0) step 0x28 bytes and read the first three members, the place fills the rest. 16.00's (0x39799F8,
+// 0x3979A6C, 0x3979AD0) step 0x30 and add the actor count at +0x28.
 struct FFortAthenaLivingWorldEventRequest
 {
     const FFortAthenaLivingWorldCategory* Category = nullptr;
     const FFortAthenaLivingWorldEvent* Event = nullptr;
     FWeakObjectPtr EventData;
     FScriptInterface PointProvider;
+    int32_t ActorCountToSpawn = 0;
+
+    // Before 16.00 without ActorCountToSpawn: all of the event data's ActorDescriptions.
+    static int32_t GetSize() { return FFortAthenaLivingWorldEventInstance::HasActorCount() ? 0x30 : 0x28; }
 };
-static_assert(sizeof(FFortAthenaLivingWorldEventRequest) == 0x28);
+static_assert(sizeof(FFortAthenaLivingWorldEventRequest) == 0x30);
 
 // What the manager keeps of each event while the world runs, the value of EventRuntimeDataMap (21.40's name), the map after
 // EventInstances (15.00 +0x280), which Initialize fills. Unreflected; QueryEventBudget (0xB9F1E0) reads both members, and what
@@ -189,6 +208,11 @@ struct FFortAthenaLivingWorldEventRuntimeData
 // 15.00's IO elevators (BP_IO_Slider) ask QueryEventBudget as a player comes near, enable the places on their platform, call
 // RequestEventGeneration and open their doors on whoever has come within 2 seconds. Both natives are intact, but the second
 // only sets NextEventGenerationTime for the stripped tick.
+//
+// 16.00's wildlife comes from it too: PointProviders holds interfaces, an event has a number of actors of its own, and the
+// density is counted on a grid (ActorDensityGrid, +0x420) that OnSpawnedActorDestroy still takes an actor out of but nothing
+// adds to, so Core counts it from SpawnedPawns as before. Initialize (0x397A170, straight from OnCurrentPlaylistLoaded's native) walks
+// the world's patrol paths itself (0x397923C) and binds nothing to the bot manager's delegate.
 class UFortAthenaLivingWorldManager : public UActorComponent
 {
     DefineUnrealClass(UFortAthenaLivingWorldManager, LagerRuntime)
@@ -204,7 +228,8 @@ public:
     // From 15.10, where LagerConfig became DefaultLagerConfig: the one Initialize (0xBA62E0) chose, from LagerConfigOverrides
     // by the world and the playlist's tags or the default.
     DefineOptionalUProperty(UFortAthenaLivingWorldConfigData*, CachedConfig)
-    // Actors, not interfaces (13.00 to 14.00 reflect an object as the inner): the garbage collector walks it so.
+    // Actors, not interfaces (13.00 to 14.00 reflect an object as the inner): the garbage collector walks it so. From 16.00 an
+    // array of FScriptInterface: only GetPointProviders and the registering read it.
     DefineUProperty(TArray<AActor*>, PointProviders)
     // From 14.00: the providers OnPatrolPathAdded made.
     DefineUProperty(TArray<AActor*>, RuntimePointProviderList)
@@ -213,6 +238,8 @@ public:
     // From 15.00.
     DefineOptionalUProperty(UWorld*, CachedWorld)
     DefineUProperty(TArray<AActor*>, SpawnedPawns)
+    // From 16.00: the actor the queries round a place run from, which Initialize spawns (Config->EQSActorHelperClass).
+    DefineOptionalUProperty(AActor*, EQSHelper)
 
     void BeginPlay();
     void LivingWorldManagerRegisterPointProvider(UObject* PointProvider);
@@ -226,6 +253,9 @@ public:
     void HandleVolumeBeganPlay();
     // The island's navmesh is built (AthenaNavSystem.cpp).
     void OnNavigationGenerationFinished();
+    // Whether an area's search may still find only a part of the island's navmesh: until it is built, at most until the first
+    // storm circle.
+    bool IsIslandNavigationPending();
     // Whether its events are on: from then on a path's own OnCurrentPlaylistLoaded adds it (Initialize took the ones before).
     bool IsGenerating() const;
     void OnPatrolPathAdded(AFortAthenaPatrolPath* PatrolPath);
@@ -245,13 +275,19 @@ private:
     DECLARE_FUNCTION(execLivingWorldManagerRegisterPointProvider);
     DECLARE_FUNCTION(execLivingWorldManagerUnregisterPointProvider);
     DECLARE_FUNCTION(execRequestEventGeneration);
+    DECLARE_FUNCTION(execOnEQSRequestFinished);
 
+    static bool HasInterfacePointProviders();
+    TArray<AActor*> GetPointProviders() const;
     void StartGeneration();
     UFortAthenaLivingWorldConfigData* GetLagerConfig() const;
     int32_t GetTotalActorCount() const;
     // Actors of the category or the event (null: any) there, waiting for their respawn time or asked for (15.10 0xBA5810, 0xBA58D0).
     int32_t GetActorCount(const FFortAthenaLivingWorldCategory* Category, const FFortAthenaLivingWorldEvent* Event) const;
+    int32_t GetActorCount(int32_t EventInstanceIndex) const;
+    // All that one request of the event may bring, and the fewest it comes with.
     int32_t GetActorCountToSpawn(const FFortAthenaLivingWorldEvent* Event) const;
+    int32_t GetMinActorCountToSpawn(const FFortAthenaLivingWorldEvent* Event) const;
     UFortAthenaLivingWorldEventData* GetEventData(const FFortAthenaLivingWorldEvent* Event) const;
     void GenerateEventsFromCategories(const TArray<const FFortAthenaLivingWorldCategory*>& Categories);
     void ProcessCategory(const FFortAthenaLivingWorldCategory* Category);
@@ -273,6 +309,12 @@ private:
     void ProcessEventRequestsNextTick();
     void ProcessEventRequests();
     void CreateSpawnRequestFromEventRequest(const FFortAthenaLivingWorldEventRequest& Request);
+    // 21.40's flow for bSpawnAroundDefaultPoint: PendingEQSRequests, one at a time since they share the EQSHelper.
+    void ProcessEQSRequests();
+    void OnEQSRequestFinished(UEnvQueryInstanceBlueprintWrapper* QueryInstance);
+    // DefaultPosition: the place of the first actor, where it is known already. PointsAround: where those round it may go.
+    void SpawnEventActors(const FFortAthenaLivingWorldEventRequest& Request, AActor* PointProvider, const FTransform* DefaultPosition, TArray<FVector> PointsAround);
+    AActor* FindRequestedPointProvider(const FFortAthenaLivingWorldEventRequest& Request) const;
     // PointProvider is null once the request's is gone.
     void CancelEventRequest(const FFortAthenaLivingWorldEventRequest& Request, AActor* PointProvider);
     void OnActorSpawned(AActor* SpawnedActor, AActor* PointProvider);
@@ -284,7 +326,10 @@ private:
 
     // The manager's own members from 15.00, Core's before.
     FFortAthenaLivingWorldEventRuntimeData& FindOrCreateEventRuntimeData(const FFortAthenaLivingWorldEvent* Event) const;
-    TArray<FFortAthenaLivingWorldEventRequest>& GetPendingEventRequests() const;
+    TArray<FFortAthenaLivingWorldEventRequest> GetPendingEventRequests() const;
+    FScriptArray& GetPendingEventRequestsArray() const;
+    // The pending ones and those whose query round their place still runs.
+    TArray<FFortAthenaLivingWorldEventRequest> GetOpenEventRequests() const;
     int32_t GetNumEventInstances() const;
     FFortAthenaLivingWorldEventInstance& GetEventInstance(int32_t Index) const;
     float& GetNextEventGenerationTime() const;

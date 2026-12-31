@@ -3688,6 +3688,7 @@ static void RebuildPlayerBotNavigationData(UNavigationSystem* NavSys, const wcha
     // bRebuildOnInitialUnlock, and the generator's RebuildAll is what gives it its origin (see Tick).
     PlayerBotNavDataRebuilt = FWeakObjectPtr(reinterpret_cast<UObject*>(NavData));
     const double Started = NowMs();
+    UNavCollision::ReplaceCollected();
     // The octree the tiles gather from: nothing to do where the game's unlock populated it.
     if (!NavSys->IsNavigationOctreeLocked())
     {

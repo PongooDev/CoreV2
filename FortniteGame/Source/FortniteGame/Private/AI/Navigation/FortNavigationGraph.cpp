@@ -70,12 +70,12 @@ static uintptr_t ThisDisplacement(uintptr_t Begin, uintptr_t End, uint8_t Opcode
     return 0;
 }
 
-// The same for 5.0+, whose BuildBlockLinks keeps `this` in rsi: `48 Opcode modrm(rsi) disp32`.
-static uintptr_t RsiDisplacement(uintptr_t Begin, uintptr_t End, uint8_t Opcode, uint8_t Reg)
+// The same for 5.0+, whose BuildBlockLinks keeps `this` in rsi: `48 Opcode modrm(rsi) disp32`; Rex 0x49 is 16.00's r14.
+static uintptr_t RsiDisplacement(uintptr_t Begin, uintptr_t End, uint8_t Opcode, uint8_t Reg, uint8_t Rex = 0x48)
 {
     for (uintptr_t Site = Begin; Site + 7 <= End; ++Site)
     {
-        if (Byte(Site) == 0x48 && Byte(Site + 1) == Opcode && Byte(Site + 2) == (0x80 | (Reg << 3) | 6) && Byte(Site + 5) == 0x00 && Byte(Site + 6) == 0x00)
+        if (Byte(Site) == Rex && Byte(Site + 1) == Opcode && Byte(Site + 2) == (0x80 | (Reg << 3) | 6) && Byte(Site + 5) == 0x00 && Byte(Site + 6) == 0x00)
         {
             return Site + 3;
         }
@@ -289,8 +289,16 @@ bool AFortNavigationGraph::ResolveNatives()
         UpdateDirtyBlocksBodyStart = FindUnique(UpdateDirtyBlocksBody);
         UpdateDirtyBlocks = UpdateDirtyBlocksBodyStart ? Finder::FunctionStart(UpdateDirtyBlocksBodyStart) : 0;
     }
+    int32_t DirtyBlocks = UpdateDirtyBlocks ? Displacement(UpdateDirtyBlocksBodyStart + 18) - 8 : -1;
+    if (!UpdateDirtyBlocks)
+    {
+        // 16.00 (CL-15685441 0x40DC5C4): and qword [rcx+DirtyBlocks+18h], 0; lea rdi, [rcx+DirtyBlocks]; xor ebp, ebp; mov rbx, rcx;
+        // cmp [rcx+DirtyBlocks+8], ebp.
+        UpdateDirtyBlocksBodyStart = FindUnique({ 0x48, 0x83, 0xA1, -1, -1, 0x00, 0x00, 0x00, 0x48, 0x8D, 0xB9, -1, -1, 0x00, 0x00, 0x33, 0xED, 0x48, 0x8B, 0xD9, 0x39, 0xA9, -1, -1, 0x00, 0x00 });
+        UpdateDirtyBlocks = UpdateDirtyBlocksBodyStart ? Finder::FunctionStart(UpdateDirtyBlocksBodyStart) : 0;
+        DirtyBlocks = UpdateDirtyBlocks ? Displacement(UpdateDirtyBlocksBodyStart + 11) : -1;
+    }
     const uintptr_t UpdateDirtyBlocksEnd = UpdateDirtyBlocks ? Finder::FunctionEnd(UpdateDirtyBlocks) : 0;
-    const int32_t DirtyBlocks = UpdateDirtyBlocks ? Displacement(UpdateDirtyBlocksBodyStart + 18) - 8 : -1;
     const uintptr_t ClearDirtyFlag = UpdateDirtyBlocksEnd ? FindPattern(UpdateDirtyBlocks, UpdateDirtyBlocksEnd, { 0x83, 0xA3, -1, -1, 0x00, 0x00, 0xFD }) : 0;
     uintptr_t BuildBlockLinks = UpdateDirtyBlocks ? FirstCallTarget(UpdateDirtyBlocks, 0x60) : 0;
     // add rcx, [this+BlockLinks]; mov rax, [this+Cells.BlockCells]. 5.0+ keeps `this` in rsi (5.30 0xAF5FD0, 0xAF5FF1).
@@ -309,6 +317,12 @@ bool AFortNavigationGraph::ResolveNatives()
         BuildBlockLinks = Calls.empty() ? 0 : Calls.front().second;
         BlockLinksAdd = BuildBlockLinks ? RsiDisplacement(BuildBlockLinks, BuildBlockLinks + 0x80, 0x03, 1) : 0;
         BlockCellsLoad = BuildBlockLinks ? RsiDisplacement(BuildBlockLinks, BuildBlockLinks + 0x100, 0x8B, 0) : 0;
+        if (BuildBlockLinks && !BlockLinksAdd && !BlockCellsLoad)
+        {
+            // 16.00 (CL-15685441 0x40D1F40) keeps `this` in r14.
+            BlockLinksAdd = RsiDisplacement(BuildBlockLinks, BuildBlockLinks + 0x80, 0x03, 1, 0x49);
+            BlockCellsLoad = RsiDisplacement(BuildBlockLinks, BuildBlockLinks + 0x100, 0x8B, 0, 0x49);
+        }
     }
 
     uintptr_t CellIndexBody = FindUnique({ 0x8B, 0x52, 0x08, 0x8B, 0x49, 0x38, 0xD3, 0xFA, 0x0F, 0xAF, 0x53, 0x1C });
@@ -317,6 +331,12 @@ bool AFortNavigationGraph::ResolveNatives()
         // 5.0+ loads the coordinates into other registers and allocates a missing block inline: mov ecx, [rcx+38h] (BlockShift
         // Z) ... sar r8d, cl; imul r8d, [rsi+1Ch] (Blocks Y) (5.30 0xAE7CE0).
         CellIndexBody = FindUnique({ 0x8B, 0x49, 0x38, -1, -1, -1, -1, -1, -1, -1, -1, 0xD3, -1, -1, 0x0F, 0xAF, -1, 0x1C });
+    }
+    if (!CellIndexBody)
+    {
+        // 16.00 (CL-15685441 0x40C1C38) has four functions that work a cell's index out; this one allocates a missing block:
+        // mov ecx, [rcx+38h]; mov rbp, [rbx+48h] (BlockCells); sar edx, cl; mov ecx, r9d; imul edx, [rbx+1Ch].
+        CellIndexBody = FindUnique({ 0x8B, 0x49, 0x38, 0x48, 0x8B, 0x6B, 0x48, 0xD3, 0xFA, 0x41, 0x8B, 0xC9, 0x0F, 0xAF, 0x53, 0x1C });
     }
     const std::initializer_list<int32_t> PathSearchPattern = { 0x48, 0x8D, 0x59, 0x08, 0x48, 0x89, 0x11, 0x33, 0xF6, 0x48, 0x8B, 0xF9, 0x48, 0x89, 0x33 };
     uintptr_t PathSearchBody = FindUnique(PathSearchPattern);
@@ -380,6 +400,24 @@ bool AFortNavigationGraph::ResolveNatives()
         {
             FloodFill = Function;
             PathSearchLoad = Load + 6;
+        }
+    }
+    if (!PathSearchBody && !bConstructPathSearch && PathSearchLoad)
+    {
+        // 16.00 (CL-15685441) has the constructor on its own again (0x40B5D88: lea rdi, [rcx+8]; mov [rcx], rdx; mov rbx, rcx;
+        // mov rcx, rdi; call the node pool's), and another search's of the same shape (0x40DDD74): take the one whose
+        // caller keeps the result as the path search (OnWorldInitialized 0x40CFB4E: call; ...; mov [rdi+540h], rax).
+        const std::initializer_list<int32_t> Constructor = { 0x48, 0x8D, 0x79, 0x08, 0x48, 0x89, 0x11, 0x48, 0x8B, 0xD9, 0x48, 0x8B, 0xCF, 0xE8 };
+        const int32_t PathSearchOffset = Displacement(PathSearchLoad);
+        for (uintptr_t Site = FindPattern(Finder::TextBegin(), Finder::TextEnd(), Constructor); Site && !PathSearchBody; Site = FindPattern(Site + 1, Finder::TextEnd(), Constructor))
+        {
+            for (const uintptr_t Call : Finder::CallsTo(Finder::FunctionStart(Site), false))
+            {
+                if (FindPattern(Call, Call + 0x20, { 0x48, 0x89, -1, PathSearchOffset & 0xFF, (PathSearchOffset >> 8) & 0xFF, 0x00, 0x00 }))
+                {
+                    PathSearchBody = Site;
+                }
+            }
         }
     }
     // Two functions log the full queue; RequestRegistration(this, NavData, bTriggerRegistrationProcessing) is the one that

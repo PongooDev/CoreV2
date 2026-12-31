@@ -239,7 +239,7 @@ bool ABuildingProp_AISpawner::RestoreNatives()
     // SpawnRift takes no parameters, so its exec only steps the code pointer and tail-jumps to the native: on 10.10 it
     // is a shared exec (0xB78920) whose jmp goes to nullsub_1.
     const uintptr_t Exec = reinterpret_cast<uintptr_t>(SpawnRiftFunction->GetNativeFunc());
-    bool bStripped = false;
+    bool bStripped = Finder::ExecHasNoBody(SpawnRiftFunction);
     for (uintptr_t Site = Exec; Exec && Site < Exec + 0x20 && !bStripped; ++Site)
     {
         const uint8_t Opcode = *reinterpret_cast<const uint8_t*>(Site);

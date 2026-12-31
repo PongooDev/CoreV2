@@ -18,6 +18,8 @@
 #include "Engine/Level.h"
 #include "Engine/LevelStreaming.h"
 #include "Engine/World.h"
+#include "EnvironmentQuery/EnvQueryInstanceBlueprintWrapper.h"
+#include "EnvironmentQuery/EnvQueryManager.h"
 #include "Finder.h"
 #include "GameFramework/Pawn.h"
 #include "HAL/PlatformTime.h"
@@ -30,6 +32,7 @@
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
+#include "UObject/UnrealType.h"
 
 #include "Logging/LogMacros.h"
 
@@ -41,6 +44,7 @@ static void (*BeginPlayOG)(UFortAthenaLivingWorldManager* This) = nullptr;
 static FNativeFuncPtr OnCurrentPlaylistLoadedOG = nullptr;
 static FWeakObjectPtr CurrentManager;
 static UClass* PointProviderInterfaceClass = nullptr;
+static UFunction* OnEQSRequestFinishedFunction = nullptr;
 // EventInstances (21.40's name), unreflected: 13.00 +0x268, four pointers past CachedGameState, five with 15.00's CachedWorld
 // (+0x270). CachedPlaylistContextTags
 // (13.00 +0x2C0, 14.00 +0x308) is where OnCurrentPlaylistLoaded keeps its tags, NextEventGenerationTime right before it
@@ -48,6 +52,13 @@ static UClass* PointProviderInterfaceClass = nullptr;
 static int32_t EventInstancesOffset = -1;
 static int32_t CachedPlaylistContextTagsOffset = -1;
 static bool bPatrolPathDelegateBound = false;
+
+// 21.40's FLivingWorldPendingEQSEventRequest: an event with a place, waiting for the points round it.
+struct FLivingWorldPendingEQSEventRequest
+{
+    FFortAthenaLivingWorldEventRequest Request;
+    FTransform DefaultPosition;
+};
 
 // The match's generation. The game's own is the component's tick (Initialize enables it), whose body is stripped; a
 // timer at the interval that tick waited for does the same.
@@ -65,7 +76,10 @@ struct FLivingWorldGeneration
     FTimerHandle RequestTimer;
     // Before 15.00, whose manager keeps both itself.
     TMap<const FFortAthenaLivingWorldEvent*, FFortAthenaLivingWorldEventRuntimeData> EventRuntimeDataMap;
-    TArray<FFortAthenaLivingWorldEventRequest> PendingEventRequests;
+    FScriptArray PendingEventRequests;
+    TArray<FLivingWorldPendingEQSEventRequest> PendingEQSRequests;
+    // The query of the first of them, while it runs.
+    FWeakObjectPtr RunningQuery;
     // The volumes on the ground, and the storm circle they were last asked for their points in.
     TArray<FWeakObjectPtr> GroundVolumes;
     int32_t GroundVolumesPhase = 0;
@@ -197,13 +211,66 @@ FFortAthenaLivingWorldEventRuntimeData& UFortAthenaLivingWorldManager::FindOrCre
     return Generation().EventRuntimeDataMap.FindOrAdd(Event);
 }
 
-TArray<FFortAthenaLivingWorldEventRequest>& UFortAthenaLivingWorldManager::GetPendingEventRequests() const
+FScriptArray& UFortAthenaLivingWorldManager::GetPendingEventRequestsArray() const
 {
     if (!Member_CachedWorld.IsAvailable())
     {
         return Generation().PendingEventRequests;
     }
-    return *reinterpret_cast<TArray<FFortAthenaLivingWorldEventRequest>*>(reinterpret_cast<uint8_t*>(const_cast<UFortAthenaLivingWorldManager*>(this)) + EventInstancesOffset - sizeof(FScriptArray));
+    return *reinterpret_cast<FScriptArray*>(reinterpret_cast<uint8_t*>(const_cast<UFortAthenaLivingWorldManager*>(this)) + EventInstancesOffset - sizeof(FScriptArray));
+}
+
+TArray<FFortAthenaLivingWorldEventRequest> UFortAthenaLivingWorldManager::GetPendingEventRequests() const
+{
+    FScriptArray& Array = GetPendingEventRequestsArray();
+    const int32_t Size = FFortAthenaLivingWorldEventRequest::GetSize();
+    TArray<FFortAthenaLivingWorldEventRequest> Requests;
+    for (int32_t Index = 0; Index < Array.Num(); ++Index)
+    {
+        FFortAthenaLivingWorldEventRequest Request;
+        FMemory::Memcpy(&Request, static_cast<const uint8_t*>(Array.GetData()) + static_cast<size_t>(Index) * Size, Size);
+        if (!FFortAthenaLivingWorldEventInstance::HasActorCount())
+        {
+            Request.ActorCountToSpawn = GetActorCountToSpawn(Request.Event);
+        }
+        Requests.Add(Request);
+    }
+    return Requests;
+}
+
+TArray<FFortAthenaLivingWorldEventRequest> UFortAthenaLivingWorldManager::GetOpenEventRequests() const
+{
+    TArray<FFortAthenaLivingWorldEventRequest> Requests = GetPendingEventRequests();
+    for (const FLivingWorldPendingEQSEventRequest& Pending : Generation().PendingEQSRequests)
+    {
+        Requests.Add(Pending.Request);
+    }
+    return Requests;
+}
+
+bool UFortAthenaLivingWorldManager::HasInterfacePointProviders()
+{
+    static const bool bInterfaces = []()
+    {
+        const UArrayProperty* const Property = StaticClass() ? static_cast<const UArrayProperty*>(StaticClass()->FindPropertyByName(FName(L"PointProviders", FNAME_Find))) : nullptr;
+        const UProperty* const Inner = Property ? static_cast<UProperty*>(Property->Inner) : nullptr;
+        return Inner && static_cast<int32_t>(Inner->ElementSize) == static_cast<int32_t>(sizeof(FScriptInterface));
+    }();
+    return bInterfaces;
+}
+
+TArray<AActor*> UFortAthenaLivingWorldManager::GetPointProviders() const
+{
+    if (!HasInterfacePointProviders())
+    {
+        return PointProviders;
+    }
+    TArray<AActor*> Actors;
+    for (const FScriptInterface& Provider : reinterpret_cast<const TArray<FScriptInterface>&>(static_cast<const TArray<AActor*>&>(PointProviders)))
+    {
+        Actors.Add(reinterpret_cast<AActor*>(Provider.GetObject()));
+    }
+    return Actors;
 }
 
 UFortAthenaLivingWorldEventData* UFortAthenaLivingWorldManager::GetEventData(const FFortAthenaLivingWorldEvent* Event) const
@@ -215,7 +282,26 @@ UFortAthenaLivingWorldEventData* UFortAthenaLivingWorldManager::GetEventData(con
 int32_t UFortAthenaLivingWorldManager::GetActorCountToSpawn(const FFortAthenaLivingWorldEvent* Event) const
 {
     UFortAthenaLivingWorldEventData* const EventData = Event ? GetEventData(Event) : nullptr;
-    return EventData ? EventData->ActorDescriptions.Num() : 0;
+    if (!EventData)
+    {
+        return 0;
+    }
+    const int32_t Descriptions = EventData->ActorDescriptions.Num();
+    const int32_t MaxCount = UFortAthenaLivingWorldEventData::HasActorCountToSpawn() ? static_cast<int32_t>(EventData->MaxActorCountToSpawn.GetValueAtLevel(0.0f)) : 0;
+    return MaxCount > 0 ? FMath::Min(MaxCount, Descriptions) : Descriptions;
+}
+
+int32_t UFortAthenaLivingWorldManager::GetMinActorCountToSpawn(const FFortAthenaLivingWorldEvent* Event) const
+{
+    const int32_t MaxCount = GetActorCountToSpawn(Event);
+    const int32_t MinCount = MaxCount > 0 && UFortAthenaLivingWorldEventData::HasActorCountToSpawn() ? static_cast<int32_t>(GetEventData(Event)->MinActorCountToSpawn.GetValueAtLevel(0.0f)) : 0;
+    return MinCount > 0 ? FMath::Min(MinCount, MaxCount) : MaxCount;
+}
+
+int32_t UFortAthenaLivingWorldManager::GetActorCount(int32_t EventInstanceIndex) const
+{
+    FFortAthenaLivingWorldEventInstance& Instance = GetEventInstance(EventInstanceIndex);
+    return FFortAthenaLivingWorldEventInstance::HasActorCount() ? Instance.GetActorCount() : GetActorCountToSpawn(Instance.Event);
 }
 
 float& UFortAthenaLivingWorldManager::GetNextEventGenerationTime() const
@@ -293,6 +379,7 @@ void UFortAthenaLivingWorldManager::StartGeneration()
         World->GetTimerManager().ClearTimer(Match.PassTimer);
         World->GetTimerManager().ClearTimer(Match.RequestTimer);
     }
+    Match.PendingEventRequests.Empty();
     Match = FLivingWorldGeneration();
     // Initialize sets the time of the first generation once it is enabled and has its config.
     if (!Config || GetNextEventGenerationTime() <= 0.0f)
@@ -462,20 +549,27 @@ void UFortAthenaLivingWorldManager::LivingWorldManagerRegisterPointProvider(UObj
 #if WITH_SERVER_CODE
     if (PointProvider && Natives::UObject_GetInterfaceAddress(PointProvider, PointProviderInterfaceClass))
     {
-        TArray<AActor*>& Providers = PointProviders;
         AActor* const Added = reinterpret_cast<AActor*>(PointProvider);
-        if (Providers.Contains(Added))
+        if (GetPointProviders().Contains(Added))
         {
             return;
         }
-        Providers.Add(Added);
+        TArray<AActor*>& Providers = PointProviders;
+        if (HasInterfacePointProviders())
+        {
+            reinterpret_cast<TArray<FScriptInterface>&>(Providers).Add(FScriptInterface(PointProvider, Natives::UObject_GetInterfaceAddress(PointProvider, PointProviderInterfaceClass)));
+        }
+        else
+        {
+            Providers.Add(Added);
+        }
         if (!AFortAthenaLivingWorldVolume::FindStaticFunction_OnPointProviderRegistered())
         {
             return;
         }
         // From 14.10 every provider hears of a new one (the interface's OnPointProviderRegistered, which only the volumes
         // answer). Epic's order is unknown: a new volume hears of those before it as well.
-        const TArray<AActor*> Registered = Providers;
+        const TArray<AActor*> Registered = GetPointProviders();
         AFortAthenaLivingWorldVolume* const AddedVolume = Cast<AFortAthenaLivingWorldVolume>(PointProvider);
         for (AActor* const Provider : Registered)
         {
@@ -484,7 +578,7 @@ void UFortAthenaLivingWorldManager::LivingWorldManagerRegisterPointProvider(UObj
             {
                 Volume->OnPointProviderRegistered(Added);
             }
-            if (AddedVolume && Provider != Added && Providers.Contains(Added))
+            if (AddedVolume && Provider != Added && GetPointProviders().Contains(Added))
             {
                 AddedVolume->OnPointProviderRegistered(Provider);
             }
@@ -562,6 +656,18 @@ void UFortAthenaLivingWorldManager::LivingWorldManagerUnregisterPointProvider(UO
 {
 #if WITH_SERVER_CODE
     TArray<AActor*>& Providers = PointProviders;
+    if (HasInterfacePointProviders())
+    {
+        TArray<FScriptInterface>& Interfaces = reinterpret_cast<TArray<FScriptInterface>&>(Providers);
+        for (int32_t Index = Interfaces.Num() - 1; Index >= 0; --Index)
+        {
+            if (Interfaces[Index].GetObject() == PointProvider)
+            {
+                Interfaces.RemoveAt(Index);
+            }
+        }
+        return;
+    }
     for (int32_t Index = Providers.Num() - 1; Index >= 0; --Index)
     {
         if (Providers[Index] == reinterpret_cast<AActor*>(PointProvider))
@@ -601,11 +707,11 @@ int32_t UFortAthenaLivingWorldManager::GetTotalActorCount() const
     for (int32_t Index = 0; Index < GetNumEventInstances(); ++Index)
     {
         const FFortAthenaLivingWorldEventInstance& Instance = GetEventInstance(Index);
-        Count += Instance.Category && Instance.Category->IsExcludedFromGlobalAIBudget() ? 0 : GetActorCountToSpawn(Instance.Event);
+        Count += Instance.Category && Instance.Category->IsExcludedFromGlobalAIBudget() ? 0 : GetActorCount(Index);
     }
-    for (const FFortAthenaLivingWorldEventRequest& Request : GetPendingEventRequests())
+    for (const FFortAthenaLivingWorldEventRequest& Request : GetOpenEventRequests())
     {
-        Count += Request.Category && Request.Category->IsExcludedFromGlobalAIBudget() ? 0 : GetActorCountToSpawn(Request.Event);
+        Count += Request.Category && Request.Category->IsExcludedFromGlobalAIBudget() ? 0 : Request.ActorCountToSpawn;
     }
     return Count;
 }
@@ -616,11 +722,11 @@ int32_t UFortAthenaLivingWorldManager::GetActorCount(const FFortAthenaLivingWorl
     for (int32_t Index = 0; Index < GetNumEventInstances(); ++Index)
     {
         const FFortAthenaLivingWorldEventInstance& Instance = GetEventInstance(Index);
-        Count += (!Category || Instance.Category == Category) && (!Event || Instance.Event == Event) ? GetActorCountToSpawn(Instance.Event) : 0;
+        Count += (!Category || Instance.Category == Category) && (!Event || Instance.Event == Event) ? GetActorCount(Index) : 0;
     }
-    for (const FFortAthenaLivingWorldEventRequest& Request : GetPendingEventRequests())
+    for (const FFortAthenaLivingWorldEventRequest& Request : GetOpenEventRequests())
     {
-        Count += (!Category || Request.Category == Category) && (!Event || Request.Event == Event) ? GetActorCountToSpawn(Request.Event) : 0;
+        Count += (!Category || Request.Category == Category) && (!Event || Request.Event == Event) ? Request.ActorCountToSpawn : 0;
     }
     return Count;
 }
@@ -632,18 +738,43 @@ bool UFortAthenaLivingWorldManager::HasRoomForActorDensity(const FVector& Locati
     {
         return true;
     }
-    const float Distance = Config->DensityComputationDistance.GetValueAtLevel(0.0f);
-    float ActorDensity = 0.0f;
-    for (AActor* const SpawnedPawn : static_cast<const TArray<AActor*>&>(SpawnedPawns))
+    // 16.00's volumes ask for hundreds of points at once, so the pawns are looked up once a frame, and again after each spawn.
+    struct FReach
     {
-        if (SpawnedPawn)
+        FVector Location;
+        float DistanceSquared;
+    };
+    static TArray<FReach> Reaches;
+    static const UFortAthenaLivingWorldManager* ReachesOwner = nullptr;
+    static float ReachesTime = -1.0f;
+    static int32_t ReachesPawns = -1;
+    static float MaxActorDensity = 0.0f;
+    const TArray<AActor*>& Pawns = SpawnedPawns;
+    const float Now = GetOwner()->GetWorld()->GetTimeSeconds();
+    if (ReachesOwner != this || ReachesTime != Now || ReachesPawns != Pawns.Num())
+    {
+        ReachesOwner = this;
+        ReachesTime = Now;
+        ReachesPawns = Pawns.Num();
+        MaxActorDensity = Config->MaxActorDensity.GetValueAtLevel(0.0f);
+        const float Distance = Config->DensityComputationDistance.GetValueAtLevel(0.0f);
+        Reaches.Empty();
+        for (AActor* const SpawnedPawn : Pawns)
         {
-            const FVector Offset = SpawnedPawn->GetTransform().GetLocation() - Location;
-            const float Reach = FMath::Sqrt(SpawnedPawn->NetCullDistanceSquared) + Distance;
-            ActorDensity += FMath::Sqrt(Offset.X * Offset.X + Offset.Y * Offset.Y) <= Reach ? 1.0f : 0.0f;
+            if (SpawnedPawn)
+            {
+                const float Reach = FMath::Sqrt(SpawnedPawn->NetCullDistanceSquared) + Distance;
+                Reaches.Add({ SpawnedPawn->GetTransform().GetLocation(), Reach * Reach });
+            }
         }
     }
-    return ActorDensity < Config->MaxActorDensity.GetValueAtLevel(0.0f);
+    float ActorDensity = 0.0f;
+    for (const FReach& Reach : Reaches)
+    {
+        const FVector Offset = Reach.Location - Location;
+        ActorDensity += Offset.X * Offset.X + Offset.Y * Offset.Y <= Reach.DistanceSquared ? 1.0f : 0.0f;
+    }
+    return ActorDensity < MaxActorDensity;
 }
 
 // A volume on the ground takes its points from the island's navmesh, which has no tiles yet as the playlist loads (Epic's
@@ -656,6 +787,15 @@ void UFortAthenaLivingWorldManager::OnNavigationGenerationFinished()
         Generation().bNavigationGenerationFinished = true;
         SearchGroundVolumes(false);
     }
+#endif
+}
+
+bool UFortAthenaLivingWorldManager::IsIslandNavigationPending()
+{
+#if WITH_SERVER_CODE
+    return IsGenerating() && !Generation().bNavigationGenerationFinished && GetSafeZonePhase() <= 0;
+#else
+    return false;
 #endif
 }
 
@@ -725,7 +865,7 @@ void UFortAthenaLivingWorldManager::GenerateEvents()
         }
         GenerateEventsFromCategories(Categories);
     }
-    if (GetPendingEventRequests().Num() > 0)
+    if (GetPendingEventRequestsArray().Num() > 0)
     {
         ProcessEventRequestsNextTick();
         return;
@@ -745,7 +885,7 @@ void UFortAthenaLivingWorldManager::GenerateEvents()
                 OnNavMesh += Creature && UNavigationSystem::K2_ProjectPointToNavigation(reinterpret_cast<UObject*>(Creature), Creature->GetTransform().GetLocation(), Projected, nullptr, FVector(500.0f, 500.0f, 500.0f)) ? 1 : 0;
             }
         }
-        UE_LOG(LogLivingWorld, Log, TEXT("Living world: %d areas placed (%d with water to spawn in), %d patrol paths, %d creatures spawned, %d of those there with navmesh by them"), Match.Places, PointProviders.Num(),
+        UE_LOG(LogLivingWorld, Log, TEXT("Living world: %d areas placed (%d with water to spawn in), %d patrol paths, %d creatures spawned, %d of those there with navmesh by them"), Match.Places, GetPointProviders().Num(),
             Member_RuntimePointProviderList.IsAvailable() ? RuntimePointProviderList.Num() : 0, Match.Spawned, OnNavMesh);
     }
 #endif
@@ -915,7 +1055,7 @@ AActor* UFortAthenaLivingWorldManager::GetRandomPointProviderFromEventData(UFort
 void UFortAthenaLivingWorldManager::GetPointProvidersFromTagQuery(const FGameplayTagQuery& TagQuery, TArray<AActor*>& OutPointProviders) const
 {
     // The registered ones, and the paths' that OnPatrolPathAdded made (14.00 never registers those).
-    TArray<AActor*> Providers = PointProviders;
+    TArray<AActor*> Providers = GetPointProviders();
     if (Member_RuntimePointProviderList.IsAvailable())
     {
         for (AActor* const Provider : static_cast<const TArray<AActor*>&>(RuntimePointProviderList))
@@ -994,8 +1134,10 @@ void UFortAthenaLivingWorldManager::GenerateEventRequests(const FFortAthenaLivin
         const FFortAthenaLivingWorldEvent* const Event = GetRandomEventFromEvents(ActiveEvents, ActiveEventsTotalWeight);
         UFortAthenaLivingWorldEventData* const EventData = GetEventData(Event);
         const FFortAthenaLivingWorldPointProviderFilterRules ProviderFilterRules{ Event->bOnlyInSafeZone, Event->bCheckForActorDensity };
-        const int32_t ActorCountToSpawn = GetActorCountToSpawn(Event);
         const int32_t EventBudget = FMath::Min(GetEventBudget(Event, FindOrCreateEventRuntimeData(Event), CurrentSafeZonePhase), RemainingBudget - ActorCount);
+        // What picks the number between the two is stripped: any of them, as far as the budget allows.
+        const int32_t MinActorCount = GetMinActorCountToSpawn(Event);
+        const int32_t ActorCountToSpawn = FMath::Max(MinActorCount, FMath::Min(EventBudget, FMath::RandRange(MinActorCount, GetActorCountToSpawn(Event))));
         bool bCanSpawn = ActorCountToSpawn > 0 && ActorCountToSpawn <= EventBudget;
         if (bCanSpawn)
         {
@@ -1044,7 +1186,11 @@ void UFortAthenaLivingWorldManager::GenerateEventRequests(const FFortAthenaLivin
         Request.Event = Event;
         Request.EventData = FWeakObjectPtr(reinterpret_cast<UObject*>(EventData));
         Request.PointProvider = FScriptInterface(reinterpret_cast<UObject*>(PointProvider), Natives::UObject_GetInterfaceAddress(reinterpret_cast<UObject*>(PointProvider), PointProviderInterfaceClass));
-        GetPendingEventRequests().Add(Request);
+        Request.ActorCountToSpawn = ActorCountToSpawn;
+        FScriptArray& PendingEventRequests = GetPendingEventRequestsArray();
+        const int32_t RequestSize = FFortAthenaLivingWorldEventRequest::GetSize();
+        const int32_t RequestIndex = PendingEventRequests.AddZeroed(1, RequestSize);
+        FMemory::Memcpy(static_cast<uint8_t*>(PendingEventRequests.GetData()) + static_cast<size_t>(RequestIndex) * RequestSize, &Request, RequestSize);
         FindOrCreateEventRuntimeData(Event).SpawnedCount += ActorCountToSpawn;
         ActorCount += ActorCountToSpawn;
     }
@@ -1073,18 +1219,15 @@ void UFortAthenaLivingWorldManager::ProcessEventRequests()
 {
 #if WITH_SERVER_CODE
     UFortAthenaLivingWorldConfigData* const Config = GetLagerConfig();
-    TArray<FFortAthenaLivingWorldEventRequest>& PendingEventRequests = GetPendingEventRequests();
-    const int32_t Count = FMath::Min(PendingEventRequests.Num(), Config ? FMath::Max(1, static_cast<int32_t>(Config->MaxEventSpawnPerTick.GetValueAtLevel(0.0f))) : 0);
+    // A copy: what spawns may ask for more, which comes after these.
+    const TArray<FFortAthenaLivingWorldEventRequest> Requests = GetPendingEventRequests();
+    const int32_t Count = FMath::Min(Requests.Num(), Config ? FMath::Max(1, static_cast<int32_t>(Config->MaxEventSpawnPerTick.GetValueAtLevel(0.0f))) : 0);
     for (int32_t Index = 0; Index < Count; ++Index)
     {
-        // A copy: what spawns may ask for more.
-        const FFortAthenaLivingWorldEventRequest Request = PendingEventRequests[Index];
-        CreateSpawnRequestFromEventRequest(Request);
+        CreateSpawnRequestFromEventRequest(Requests[Index]);
     }
-    for (int32_t Index = Count - 1; Index >= 0; --Index)
-    {
-        PendingEventRequests.RemoveAt(Index);
-    }
+    FScriptArray& PendingEventRequests = GetPendingEventRequestsArray();
+    PendingEventRequests.Remove(0, Count, FFortAthenaLivingWorldEventRequest::GetSize());
     if (Count > 0 && PendingEventRequests.Num() > 0)
     {
         ProcessEventRequestsNextTick();
@@ -1094,7 +1237,7 @@ void UFortAthenaLivingWorldManager::ProcessEventRequests()
 
 void UFortAthenaLivingWorldManager::CancelEventRequest(const FFortAthenaLivingWorldEventRequest& Request, AActor* PointProvider)
 {
-    const int32_t ActorCountToSpawn = GetActorCountToSpawn(Request.Event);
+    const int32_t ActorCountToSpawn = Request.ActorCountToSpawn;
     if (AFortAthenaPatrolPathPointProvider* const PathProvider = CastToPathProvider(PointProvider))
     {
         for (int32_t Index = 0; Index < ActorCountToSpawn; ++Index)
@@ -1110,27 +1253,139 @@ void UFortAthenaLivingWorldManager::CancelEventRequest(const FFortAthenaLivingWo
 void UFortAthenaLivingWorldManager::CreateSpawnRequestFromEventRequest(const FFortAthenaLivingWorldEventRequest& Request)
 {
 #if WITH_SERVER_CODE
-    AActor* const Owner = GetOwner();
     const FFortAthenaLivingWorldEvent* const Event = Request.Event;
-    UFortServerBotManagerAthena* const BotManager = UFortServerBotManagerAthena::GetServerBotManager(Owner);
     UFortAthenaLivingWorldEventData* const EventData = GetEventData(Event);
-    // The request isn't reflected, so its place may be gone, or switched off (an elevator that went down again).
-    TArray<AActor*> MatchingPointProviders;
-    if (EventData)
-    {
-        GetMatchingPointProviders(EventData, MatchingPointProviders);
-    }
-    AActor* const Requested = reinterpret_cast<AActor*>(Request.PointProvider.GetObject());
-    AActor* const PointProvider = MatchingPointProviders.Contains(Requested) ? Requested : nullptr;
-    if (!BotManager || !PointProvider)
+    AActor* const PointProvider = FindRequestedPointProvider(Request);
+    if (!UFortServerBotManagerAthena::GetServerBotManager(GetOwner()) || !PointProvider)
     {
         CancelEventRequest(Request, PointProvider);
         return;
     }
+    bool bAround = false;
+    TStructArray<FFortAthenaLivingWorldEventDataActorSpawnDescription>& Descriptions = EventData->ActorDescriptions;
+    for (int32_t Index = 0; Index < FMath::Min(Request.ActorCountToSpawn, Descriptions.Num()); ++Index)
+    {
+        bAround |= Descriptions[Index].IsSpawnedAroundDefaultPoint();
+    }
+    if (!bAround)
+    {
+        SpawnEventActors(Request, PointProvider, nullptr, TArray<FVector>());
+        return;
+    }
+    FVector Position;
+    FRotator Rotation;
+    if (!GetValidLocation(PointProvider, { Event->bOnlyInSafeZone, Event->bCheckForActorDensity }, Position, Rotation))
+    {
+        ReportRefusal(Event, EventData, NoLocation, GetSafeZonePhase());
+        CancelEventRequest(Request, PointProvider);
+        return;
+    }
+    FLivingWorldPendingEQSEventRequest Pending;
+    Pending.Request = Request;
+    Pending.DefaultPosition.Translation = Position;
+    Pending.DefaultPosition.Rotation = Rotation.Quaternion();
+    Generation().PendingEQSRequests.Add(Pending);
+    ProcessEQSRequests();
+#endif
+}
+
+// The request isn't reflected, so its place may be gone, or switched off (an elevator that went down again).
+AActor* UFortAthenaLivingWorldManager::FindRequestedPointProvider(const FFortAthenaLivingWorldEventRequest& Request) const
+{
+    TArray<AActor*> MatchingPointProviders;
+    if (UFortAthenaLivingWorldEventData* const EventData = GetEventData(Request.Event))
+    {
+        GetMatchingPointProviders(EventData, MatchingPointProviders);
+    }
+    AActor* const Requested = reinterpret_cast<AActor*>(Request.PointProvider.GetObject());
+    return MatchingPointProviders.Contains(Requested) ? Requested : nullptr;
+}
+
+// 21.40's (0x14484E910) runs from the tick and gives a query up after a while. Here the query's own end starts the next one.
+void UFortAthenaLivingWorldManager::ProcessEQSRequests()
+{
+#if WITH_SERVER_CODE
+    FLivingWorldGeneration& Match = Generation();
+    while (Match.PendingEQSRequests.Num() > 0 && !Match.RunningQuery.Get())
+    {
+        const FLivingWorldPendingEQSEventRequest Pending = Match.PendingEQSRequests[0];
+        UFortAthenaLivingWorldEventData* const EventData = GetEventData(Pending.Request.Event);
+        UEnvQuery* Query = nullptr;
+        if (EventData)
+        {
+            TStructArray<FFortAthenaLivingWorldEventDataActorSpawnDescription>& Descriptions = EventData->ActorDescriptions;
+            for (int32_t Index = 0; Index < Descriptions.Num() && !Query; ++Index)
+            {
+                Query = Descriptions[Index].IsSpawnedAroundDefaultPoint() ? static_cast<UEnvQuery*>(Descriptions[Index].SpawnAroundEnvironmentQuery) : nullptr;
+            }
+        }
+        AActor* const Helper = Member_EQSHelper.IsAvailable() ? static_cast<AActor*>(EQSHelper) : nullptr;
+        UEnvQueryInstanceBlueprintWrapper* Instance = nullptr;
+        if (Query && Helper && OnEQSRequestFinishedFunction && Helper->SetActorLocation(Pending.DefaultPosition.GetLocation()))
+        {
+            Instance = UEnvQueryManager::RunEQSQuery(reinterpret_cast<UObject*>(GetOwner()), Query, reinterpret_cast<UObject*>(Helper), EEnvQueryRunMode::AllMatching, nullptr);
+        }
+        if (!Instance || UEnvQueryManager::IsQueryRunning(Instance) == TOptional<bool>(false))
+        {
+            // Without the points they all come up at the place itself.
+            OnEQSRequestFinished(nullptr);
+            continue;
+        }
+        Match.RunningQuery = FWeakObjectPtr(Instance);
+        FMulticastScriptDelegate& Finished = Instance->OnQueryFinishedEvent;
+        Finished.AddUniqueDynamic(this, OnEQSRequestFinishedFunction->GetFName());
+    }
+#endif
+}
+
+void UFortAthenaLivingWorldManager::OnEQSRequestFinished(UEnvQueryInstanceBlueprintWrapper* QueryInstance)
+{
+#if WITH_SERVER_CODE
+    FLivingWorldGeneration& Match = Generation();
+    // One of an earlier match's.
+    if (Match.PendingEQSRequests.Num() == 0 || (QueryInstance && Match.RunningQuery.Get() != reinterpret_cast<UObject*>(QueryInstance)))
+    {
+        return;
+    }
+    Match.RunningQuery = FWeakObjectPtr();
+    const FLivingWorldPendingEQSEventRequest Pending = Match.PendingEQSRequests[0];
+    Match.PendingEQSRequests.RemoveAt(0);
+    AActor* const PointProvider = FindRequestedPointProvider(Pending.Request);
+    if (!PointProvider || !UFortServerBotManagerAthena::GetServerBotManager(GetOwner()))
+    {
+        CancelEventRequest(Pending.Request, PointProvider);
+        return;
+    }
+    SpawnEventActors(Pending.Request, PointProvider, &Pending.DefaultPosition, QueryInstance ? QueryInstance->GetResultsAsLocations() : TArray<FVector>());
+#endif
+}
+
+DEFINE_FUNCTION(UFortAthenaLivingWorldManager::execOnEQSRequestFinished)
+{
+    P_GET_OBJECT(UEnvQueryInstanceBlueprintWrapper, QueryInstance);
+    P_GET_PROPERTY(UByteProperty, QueryStatus);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    UFortAthenaLivingWorldManager* const Manager = static_cast<UFortAthenaLivingWorldManager*>(Context);
+    if (Manager->IsGenerating())
+    {
+        Manager->OnEQSRequestFinished(QueryInstance);
+        Manager->ProcessEQSRequests();
+    }
+    P_NATIVE_END;
+}
+
+void UFortAthenaLivingWorldManager::SpawnEventActors(const FFortAthenaLivingWorldEventRequest& Request, AActor* PointProvider, const FTransform* DefaultPosition, TArray<FVector> PointsAround)
+{
+#if WITH_SERVER_CODE
+    AActor* const Owner = GetOwner();
+    const FFortAthenaLivingWorldEvent* const Event = Request.Event;
+    UFortServerBotManagerAthena* const BotManager = UFortServerBotManagerAthena::GetServerBotManager(Owner);
+    UFortAthenaLivingWorldEventData* const EventData = GetEventData(Event);
     const FFortAthenaLivingWorldPointProviderFilterRules ProviderFilterRules{ Event->bOnlyInSafeZone, Event->bCheckForActorDensity };
     TArray<AActor*> SpawnedActors;
     TStructArray<FFortAthenaLivingWorldEventDataActorSpawnDescription>& Descriptions = EventData->ActorDescriptions;
-    for (int32_t Index = 0; Index < Descriptions.Num(); ++Index)
+    for (int32_t Index = 0; Index < FMath::Min(Request.ActorCountToSpawn, Descriptions.Num()); ++Index)
     {
         const FFortAthenaLivingWorldEventDataActorSpawnDescription& Description = Descriptions[Index];
         AActor* Place = PointProvider;
@@ -1148,7 +1403,18 @@ void UFortAthenaLivingWorldManager::CreateSpawnRequestFromEventRequest(const FFo
         }
         FVector SpawnLocation;
         FRotator SpawnRotation;
-        if (!Place || !GetValidLocation(Place, ProviderFilterRules, SpawnLocation, SpawnRotation))
+        if (DefaultPosition && Place == PointProvider && (Index == 0 || Description.IsSpawnedAroundDefaultPoint()))
+        {
+            SpawnLocation = DefaultPosition->GetLocation();
+            SpawnRotation = DefaultPosition->Rotation.Rotator();
+            if (Index > 0 && PointsAround.Num() > 0)
+            {
+                const int32_t Point = FMath::RandRange(0, PointsAround.Num() - 1);
+                SpawnLocation = PointsAround[Point];
+                PointsAround.RemoveAt(Point);
+            }
+        }
+        else if (!Place || !GetValidLocation(Place, ProviderFilterRules, SpawnLocation, SpawnRotation))
         {
             ReportRefusal(Event, EventData, NoLocation, GetSafeZonePhase());
             OnActorSpawned(nullptr, Place);
@@ -1254,7 +1520,8 @@ bool UFortAthenaLivingWorldManager::GetValidLocation(AActor* PointProvider, cons
         return false;
     }
     Reflection::FParams Params(Function, true);
-    FFortAthenaLivingWorldPointProviderFilterRules::Set(Params, { ProviderFilterRules.bOnlyInSafeZone, false });
+    const bool bCheckForActorDensity = ProviderFilterRules.bCheckForActorDensity && !CastToPathProvider(PointProvider) && AFortAthenaLivingWorldVolume::ChecksActorDensity();
+    FFortAthenaLivingWorldPointProviderFilterRules::Set(Params, { ProviderFilterRules.bOnlyInSafeZone, bCheckForActorDensity });
     if (!Function || !Params.Call(reinterpret_cast<UObject*>(PointProvider)) || !Params.Take<bool>(L"ReturnValue"))
     {
         return false;
@@ -1313,7 +1580,7 @@ void UFortAthenaLivingWorldManager::OnActorSpawned(AActor* SpawnedActor, AActor*
 void UFortAthenaLivingWorldManager::RegisterSpawnedEvent(const FFortAthenaLivingWorldEventRequest& Request, const TArray<AActor*>& SpawnedActors)
 {
 #if WITH_SERVER_CODE
-    FindOrCreateEventRuntimeData(Request.Event).SpawnedCount -= GetActorCountToSpawn(Request.Event) - SpawnedActors.Num();
+    FindOrCreateEventRuntimeData(Request.Event).SpawnedCount -= Request.ActorCountToSpawn - SpawnedActors.Num();
     if (SpawnedActors.Num() == 0)
     {
         return;
@@ -1323,6 +1590,10 @@ void UFortAthenaLivingWorldManager::RegisterSpawnedEvent(const FFortAthenaLiving
     Instance.Category = Request.Category;
     Instance.Event = Request.Event;
     Instance.EventData = Member_CachedWorld.IsAvailable() ? Request.EventData : FWeakObjectPtr();
+    if (FFortAthenaLivingWorldEventInstance::HasActorCount())
+    {
+        Instance.GetActorCount() = SpawnedActors.Num();
+    }
     for (AActor* const SpawnedActor : SpawnedActors)
     {
         Instance.GetSpawnedActors().Add(FWeakObjectPtr(reinterpret_cast<UObject*>(SpawnedActor)));
@@ -1413,13 +1684,27 @@ void UFortAthenaLivingWorldManager::HookVTables()
             }
         }
     }
-    CachedPlaylistContextTagsOffset = Expected + 0x58;
-    int32_t TagsTaken = bGrown ? 0 : 1;
-    for (const auto& [Site, Body] : Finder::DecodedDirectCalls(reinterpret_cast<uintptr_t>(PlaylistLoaded->GetNativeFunc())))
+    // 16.00 (0x397B960) has the instance's address in a register: movss [rsi+40h], xmm1.
+    const bool bRespawnTimeIndexed = RespawnTimeStores > 0;
+    for (const auto& [Site, Body] : Finder::DecodedDirectCalls(reinterpret_cast<uintptr_t>(ActorDestroyed->GetNativeFunc())))
     {
         const uintptr_t End = Finder::FunctionEnd(Body);
-        // The parameter's clean-up functions are called as well; the body is the short one that asks for LagerEnabled.
-        for (uintptr_t Code = Body; bGrown && End > Body && End - Body < 0x400 && Code + 7 <= End; ++Code)
+        for (uintptr_t Code = Body; !bRespawnTimeIndexed && End > Body && Code + 5 <= End; ++Code)
+        {
+            const uint8_t* const Bytes = reinterpret_cast<const uint8_t*>(Code);
+            if (Bytes[0] == 0xF3 && Bytes[1] == 0x0F && Bytes[2] == 0x11 && (Bytes[3] & 0xC0) == 0x40 && (Bytes[3] & 7) != 4 && (Bytes[3] & 7) != 5 && Bytes[4] == 0x40)
+            {
+                FFortAthenaLivingWorldEventInstance::NextRespawnTimeOffset = Bytes[4];
+                ++RespawnTimeStores;
+            }
+        }
+    }
+    CachedPlaylistContextTagsOffset = Expected + 0x58;
+    int32_t TagsTaken = bGrown ? 0 : 1;
+    const auto FindTagsTaken = [&TagsTaken, Expected, MembersEnd](uintptr_t Body)
+    {
+        const uintptr_t End = Finder::FunctionEnd(Body);
+        for (uintptr_t Code = Body; End > Body && End - Body < 0x400 && Code + 7 <= End; ++Code)
         {
             const uint8_t* const Bytes = reinterpret_cast<const uint8_t*>(Code);
             const int32_t Value = *reinterpret_cast<const int32_t*>(Bytes + 3);
@@ -1428,6 +1713,20 @@ void UFortAthenaLivingWorldManager::HookVTables()
                 CachedPlaylistContextTagsOffset = Value;
                 ++TagsTaken;
             }
+        }
+    };
+    const bool bBodyInExec = FFortAthenaLivingWorldEventInstance::HasActorCount();
+    if (bGrown && bBodyInExec)
+    {
+        // 16.00 has the body inlined in its exec (0x397ED68: lea rcx, [rdi+350h]).
+        FindTagsTaken(reinterpret_cast<uintptr_t>(PlaylistLoaded->GetNativeFunc()));
+    }
+    for (const auto& [Site, Body] : Finder::DecodedDirectCalls(reinterpret_cast<uintptr_t>(PlaylistLoaded->GetNativeFunc())))
+    {
+        // The parameter's clean-up functions are called as well; the body is the short one that asks for LagerEnabled.
+        if (bGrown && !bBodyInExec)
+        {
+            FindTagsTaken(Body);
         }
     }
     if (EventInstancesOffset < 0 || RespawnTimeStores != 1 || TagsTaken != 1 || CachedPlaylistContextTagsOffset > MembersEnd)
@@ -1462,6 +1761,13 @@ void UFortAthenaLivingWorldManager::HookVTables()
         }
         AFortAthenaPatrolPath::HookVTables();
         AFortAthenaPatrolPathPointProvider::HookNatives();
+    }
+    if (UFortAthenaLivingWorldEventData::HasActorCountToSpawn() && Finder::ResolveClassFunctionMap() && UEnvQueryInstanceBlueprintWrapper::HasOnQueryFinishedEvent())
+    {
+        if (const UFunction* const Signature = UEnvQueryInstanceBlueprintWrapper::GetQueryFinishedSignature())
+        {
+            OnEQSRequestFinishedFunction = StaticClass()->AddNativeFunction(L"OnEQSRequestFinished", &execOnEQSRequestFinished, Signature);
+        }
     }
     if (UFunction* const Request = FindStaticFunction_RequestEventGeneration())
     {

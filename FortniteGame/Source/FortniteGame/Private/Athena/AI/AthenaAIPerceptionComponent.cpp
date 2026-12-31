@@ -25,6 +25,37 @@ static uintptr_t ComparedStaticByte(uintptr_t Instruction)
     return 0;
 }
 
+// 16.00 (CL-15685441 0x1C06DB8) keeps the two tests in the constructor's cold piece (0x32B37BA), with one more static
+// between them: cmp byte ptr [rip+X], 0; jne; mov rax, [rbx+SensesConfig]; and qword ptr [rax], 0 (sight), then the
+// same with [rax+28h] (prediction).
+static bool FindColdSenseStatics(uintptr_t VTableStore, uintptr_t (&Flags)[2])
+{
+    if (!Finder::HasColdPieces())
+    {
+        return false;
+    }
+    for (const auto& [Begin, End] : Finder::FunctionChunks(Finder::FunctionStart(VTableStore)))
+    {
+        for (uintptr_t Address = Begin; Address + 0x15 <= End; ++Address)
+        {
+            const uint8_t* const Code = reinterpret_cast<const uint8_t*>(Address);
+            if (Code[0] != 0x80 || Code[1] != 0x3D || Code[6] != 0x00 || Code[7] != 0x75 || Code[9] != 0x48 || Code[10] != 0x8B || (Code[11] & 0xF8) != 0x80 || Code[16] != 0x48 || Code[17] != 0x83)
+            {
+                continue;
+            }
+            if (Code[18] == 0x20 && Code[19] == 0x00)
+            {
+                Flags[0] = ComparedStaticByte(Address);
+            }
+            else if (Code[18] == 0x60 && Code[19] == 0x28 && Code[20] == 0x00)
+            {
+                Flags[1] = ComparedStaticByte(Address);
+            }
+        }
+    }
+    return Flags[0] && Flags[1];
+}
+
 void UAthenaAIPerceptionComponent::EnableServerSenses()
 {
 #if WITH_SERVER_CODE
@@ -58,7 +89,11 @@ void UAthenaAIPerceptionComponent::EnableServerSenses()
         });
         if (Found != 2 || Flags[1] != Flags[0] + 1)
         {
-            continue;
+            Flags[0] = Flags[1] = 0;
+            if (!FindColdSenseStatics(VTableStore, Flags))
+            {
+                continue;
+            }
         }
         uint8_t* const Sight = reinterpret_cast<uint8_t*>(Flags[0]);
         uint8_t* const Prediction = reinterpret_cast<uint8_t*>(Flags[1]);

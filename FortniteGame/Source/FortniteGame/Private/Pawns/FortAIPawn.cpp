@@ -554,6 +554,15 @@ void AFortAIPawn::SetDisplayNameCall(UObject* This, const FText* Name)
     }
 }
 
+DEFINE_FUNCTION(AFortAIPawn::execRegisterAdditionalGameplayModifiers)
+{
+    P_GET_STRUCT(TArray<UFortGameplayModifierItemDefinition*>, Z_Param_ModifierDefinitions);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    RegisterAdditionalGameplayModifiersCall(Context, &Z_Param_ModifierDefinitions);
+    P_NATIVE_END;
+}
+
 DEFINE_FUNCTION(AFortAIPawn::execDropAllItems)
 {
     P_GET_UBOOL(Z_Param_bSpawnPickups);
@@ -585,11 +594,19 @@ void AFortAIPawn::HookNatives()
         }
     }
 
+    // 16.00 (CL-15685441 0x4C2E2CC): the empty body is inlined.
+    if (UFunction* const Register = FindStaticFunction_RegisterAdditionalGameplayModifiers(); Register && (Natives::FFrame_Step || Finder::ResolveScriptFrame()) && Finder::ExecHasNoBody(Register))
+    {
+        Register->SetNativeFunc(&execRegisterAdditionalGameplayModifiers);
+        UE_LOG(LogFortAI, Log, TEXT("Hook AFortAIPawn::RegisterAdditionalGameplayModifiers: native"));
+    }
+
     // Its exec is shared with other classes' natives (14.10's with 42 more), so the UFunction gets its own.
     if (UFunction* const Drop = FindStaticFunction_DropAllItems(); Drop && (Natives::FFrame_Step || Finder::ResolveScriptFrame()))
     {
+        // 16.00 (CL-15685441 0x3997D18): the empty body is inlined. Every animal's loot drops through here.
         const uint8_t* const Call = Finder::ImplementationCall(Drop);
-        if (Call && Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(Call), 1, 5)))
+        if (Finder::ExecHasNoBody(Drop) || (Call && Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(Call), 1, 5))))
         {
             Drop->SetNativeFunc(&execDropAllItems);
             UE_LOG(LogFortAI, Log, TEXT("Hook AFortAIPawn::DropAllItems: native"));
@@ -608,7 +625,7 @@ void AFortAIPawn::HookNatives()
         return;
     }
     uint8_t* NativeCall = Finder::ImplementationCall(Function);
-    if (!NativeCall || !Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5)))
+    if (!Finder::ExecHasNoBody(Function) && (!NativeCall || !Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5))))
     {
         UE_LOG(LogFortAI, Log, TEXT("Finder: AFortAIPawn::GiveAmmo is native in this build"));
         return;

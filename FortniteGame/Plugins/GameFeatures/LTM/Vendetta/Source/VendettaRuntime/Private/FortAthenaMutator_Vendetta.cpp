@@ -919,7 +919,8 @@ void AFortAthenaMutator_Vendetta::TrySpawnMasterHunter()
             Leader = PlayerState;
         }
     }
-    if (!Leader || static_cast<float>(GetTokensForPlayer(Leader)) < MasterHunterSpawnScoreThreshold.GetValueAtLevel(GetTeamSizeLevel()))
+    // Not by the level of the goal and the first credits (0 to 3): its row goes on to 4 (8000, 10000, 12500, 15000 from 1), the team size.
+    if (!Leader || static_cast<float>(GetTokensForPlayer(Leader)) < MasterHunterSpawnScoreThreshold.GetValueAtLevel(static_cast<float>(GetTeamSize())))
     {
         return;
     }

@@ -116,6 +116,7 @@ protected:
     // Core's: the level the settings by team size are read at, as the build's TokensToWin is (15.30 0x2336D80): 0 alone, 1 in
     // duos, 3 in trios, 2 in any other squad.
     float GetTeamSizeLevel() const;
+    int32_t GetTeamSize() const;
 
     // Set where IsPlayerSetupStripped.
     static inline int32_t CommonDeadPawnIndex = -1;

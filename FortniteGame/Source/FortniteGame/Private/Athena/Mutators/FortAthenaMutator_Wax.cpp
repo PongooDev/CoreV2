@@ -118,11 +118,16 @@ AFortPlayerStateAthena* AFortAthenaMutator_Wax::GetKillerOfDeadPlayerIfEnemy(AFo
 #endif
 }
 
-float AFortAthenaMutator_Wax::GetTeamSizeLevel() const
+int32_t AFortAthenaMutator_Wax::GetTeamSize() const
 {
     AFortGameStateAthena* const GameState = GetWorld() ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(GetWorld()->GetGameState())) : nullptr;
     const UFortPlaylistAthena* const Playlist = GameState && UFortPlaylistAthena::HasTeamSizes() ? GameState->GetCurrentPlaylist() : nullptr;
-    const int32_t TeamSize = Playlist ? static_cast<int32_t>(Playlist->MaxTeamSize) : 1;
+    return Playlist ? static_cast<int32_t>(Playlist->MaxTeamSize) : 1;
+}
+
+float AFortAthenaMutator_Wax::GetTeamSizeLevel() const
+{
+    const int32_t TeamSize = GetTeamSize();
     return TeamSize <= 1 ? 0.0f : TeamSize == 2 ? 1.0f : TeamSize == 3 ? 3.0f : 2.0f;
 }
 

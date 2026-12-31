@@ -322,6 +322,7 @@ private:
     void ReleaseInstances();
     int32_t GetSafeZonePhase() const;
     void RegisterPatrolPathProviders();
+    void RegisterWildlifeNavigationInvokers();
     void SearchGroundVolumes(bool bOnlyWithoutPoints);
 
     // The manager's own members from 15.00, Core's before.

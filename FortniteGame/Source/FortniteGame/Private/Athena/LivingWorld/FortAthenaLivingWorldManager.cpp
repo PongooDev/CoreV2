@@ -389,6 +389,7 @@ void UFortAthenaLivingWorldManager::StartGeneration()
     }
     Match.Manager = FWeakObjectPtr(this);
     PlaceVolumes(false);
+    RegisterWildlifeNavigationInvokers();
     const float Interval = FMath::Max(1.0f, Config->MinimumEventGenerationInterval.GetValueAtLevel(0.0f));
     World->GetTimerManager().SetTimer(Match.Timer, FTimerDelegate::CreateLambda([WeakManager = Match.Manager]()
     {
@@ -995,6 +996,42 @@ void UFortAthenaLivingWorldManager::GetSpawnerDatasFromTagQuery(const FGameplayT
 static AFortAthenaPatrolPathPointProvider* CastToPathProvider(AActor* PointProvider)
 {
     return AFortAthenaPatrolPathPointProvider::IsAvailable() ? Cast<AFortAthenaPatrolPathPointProvider>(reinterpret_cast<UObject*>(PointProvider)) : nullptr;
+}
+
+// Not Epic's: on Epic's servers the navmesh is there with the island, before any creature. Core builds its tiles in the match, and
+// 16.00's farm animals come to their coops and pens (Athena.AI.SpawnLocation.World.ChickenCoop, .FarmPen) seconds into the
+// warmup. So the tiles around those places are asked for before them.
+void UFortAthenaLivingWorldManager::RegisterWildlifeNavigationInvokers()
+{
+#if WITH_SERVER_CODE
+    if (!Member_RuntimePointProviderList.IsAvailable() || !AFortAthenaPatrolPathPointProvider::IsAvailable())
+    {
+        return;
+    }
+    int32_t Places = 0;
+    for (AActor* const Provider : TArray<AActor*>(RuntimePointProviderList))
+    {
+        AFortAthenaPatrolPathPointProvider* const PathProvider = Provider ? CastToPathProvider(Provider) : nullptr;
+        const bool bWildlife = PathProvider && PathProvider->FiltersTags.GameplayTags.ContainsByPredicate([](const FGameplayTag& Tag) { return Tag.TagName.ToString().Contains(L"SpawnLocation.World."); });
+        AFortAthenaPatrolPath* const Path = bWildlife ? PathProvider->GetPatrolPath() : nullptr;
+        if (!Path)
+        {
+            continue;
+        }
+        ++Places;
+        for (AActor* const Point : TArray<AActor*>(Path->PatrolPoints))
+        {
+            if (Point)
+            {
+                UAthenaNavSystem::RegisterPlayerBotNavigationInvoker(Point);
+            }
+        }
+    }
+    if (Places > 0)
+    {
+        UE_LOG(LogLivingWorld, Log, TEXT("Living world: the navmesh around %d places of the wildlife is built first"), Places);
+    }
+#endif
 }
 
 void UFortAthenaLivingWorldManager::GetMatchingPointProviders(UFortAthenaLivingWorldEventData* EventData, TArray<AActor*>& OutPointProviders) const

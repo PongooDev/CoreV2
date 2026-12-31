@@ -278,6 +278,8 @@ public:
     // quest on PlayerPawn's ability system: the alter ego styles' outfit challenges, "crouch near an enemy", "deal damage
     // after hiding", the Unfused carry/throw/destroy ones and the feats that need to know a recent bus jump or revive.
     void InitializeQuestAbilities(APawn* PlayerPawn);
+    // Server: as the quests are updated, the sets of the quests that came since the player's pawn was possessed (builds before 11.00).
+    void EquipNewQuestAbilities();
     // Server, the "giveathenaxp <XpAmount>" cheat (12.21+): XpAmount of match XP for the quest manager's player, as an XP
     // event's goes to the registered XP component (OnXpValueDeltasUpdate), so the match report sends it to the backend.
     void GiveAthenaXp(float XpAmount);
@@ -350,6 +352,7 @@ private:
     DECLARE_FUNCTION(execSendCustomStatEventDirect);
     // EquippedQuestAbilities, or Core's own list for 10.20 to 10.40, whose quest manager reflects none.
     TStructArray<FFortAbilitySetHandle>& GetEquippedQuestAbilities();
+    void EquipQuestAbilitySets(APawn* PlayerPawn, bool bNewOnly);
     void HandlePawnDidDamage(AActor* DamagedActor, float Damage, AActor* DamageCauser);
     DECLARE_FUNCTION(execHandlePawnDidDamage);
 

@@ -3695,6 +3695,7 @@ DEFINE_FUNCTION(UFortQuestManager::execHandleQuestsUpdated)
     QuestManager->UpdatePartyAssistedMemberData();
     RegisterCurrentQuests(QuestManager);
     RestoreAchievedCounts(QuestManager);
+    QuestManager->EquipNewQuestAbilities();
 #if WITH_SERVER_CODE
     UFortControllerComponent_MapDiscoverability::HandleQuestsReady(PlayerControllerOf(Cast<UFortRegisteredPlayerInfo>(QuestManager->GetOuter())));
 #endif
@@ -3752,6 +3753,39 @@ TStructArray<FFortAbilitySetHandle>& UFortQuestManager::GetEquippedQuestAbilitie
     return *AllEquipped[AllEquipped.Add(FEquippedQuestAbilities{ FWeakObjectPtr(this), new TStructArray<FFortAbilitySetHandle>() })].Handles;
 }
 
+// 21.40's UFortQuestManagerComponent_Athena::QuestGABindingData (QuestItems, AbilitySet), of which no build with a restored
+// InitializeQuestAbilities has a member: the pawn the manager's sets were equipped on and which sets those are.
+struct FQuestGABindingData
+{
+    FWeakObjectPtr QuestManager;
+    TWeakObjectPtr<APawn> Pawn;
+    TArray<FString> AbilitySets;
+};
+
+static FQuestGABindingData* FindQuestGABindingData(UFortQuestManager* QuestManager, bool bAdd)
+{
+    static TArray<FQuestGABindingData> QuestGABindingData;
+    for (int32_t Index = QuestGABindingData.Num() - 1; Index >= 0; --Index)
+    {
+        UObject* const Other = QuestGABindingData[Index].QuestManager.Get();
+        if (Other == QuestManager)
+        {
+            return &QuestGABindingData[Index];
+        }
+        if (!Other)
+        {
+            QuestGABindingData.RemoveAtSwap(Index);
+        }
+    }
+    if (!bAdd)
+    {
+        return nullptr;
+    }
+    const int32_t Added = QuestGABindingData.AddDefaulted();
+    QuestGABindingData[Added].QuestManager = FWeakObjectPtr(QuestManager);
+    return &QuestGABindingData[Added];
+}
+
 void UFortQuestManager::InitializeQuestAbilities(APawn* PlayerPawn)
 {
 #if WITH_SERVER_CODE
@@ -3781,7 +3815,40 @@ void UFortQuestManager::InitializeQuestAbilities(APawn* PlayerPawn)
         }
         Equipped.RemoveAt(Index);
     }
+    FQuestGABindingData* const BindingData = FindQuestGABindingData(this, true);
+    BindingData->Pawn = PlayerPawn;
+    BindingData->AbilitySets.Empty();
+    EquipQuestAbilitySets(PlayerPawn, false);
+#endif
+}
 
+// 10.40's InitQuests (0x1A37570), which every profile change with a quest in it runs (0x1A3D4E0), still gets the player's pawn after
+// the bind, but its call of the empty InitializeQuestAbilities is compiled out. OnQuestsUpdated comes right after it. Season
+// 10's missions open challenges as others are completed (missionbundle_s10_09's Quest_S10_W009_Q06 after three), and without its
+// set such a quest counted nothing until the player's next pawn. 🟡 Only the new sets: whether Epic's body gave all of them
+// anew isn't known, and that would restart the abilities that are counting.
+// Only where the progress is saved during the match: from 11.00 it is held until the player is out, so no quest opens before.
+void UFortQuestManager::EquipNewQuestAbilities()
+{
+#if WITH_SERVER_CODE
+    if (UFortPlayerControllerAthenaXPComponent::HoldsMatchQuestProgress())
+    {
+        return;
+    }
+    const FQuestGABindingData* const BindingData = FindQuestGABindingData(this, false);
+    APawn* const Pawn = BindingData ? BindingData->Pawn.Get() : nullptr;
+    AFortPlayerController* const PlayerController = Pawn ? PlayerControllerOf(Cast<UFortRegisteredPlayerInfo>(GetOuter())) : nullptr;
+    // Not on a pawn the player has left; the next possession equips them all.
+    if (PlayerController && PlayerController->GetPawn() == Pawn)
+    {
+        EquipQuestAbilitySets(Pawn, true);
+    }
+#endif
+}
+
+void UFortQuestManager::EquipQuestAbilitySets(APawn* PlayerPawn, bool bNewOnly)
+{
+#if WITH_SERVER_CODE
     static UClass* const AbilitySystemInterface = FindObject<UClass>(nullptr, L"/Script/GameplayAbilities.AbilitySystemInterface");
     UObject* const Pawn = reinterpret_cast<UObject*>(PlayerPawn);
     void* const Interface = Pawn && AbilitySystemInterface && Natives::UObject_GetInterfaceAddress ? Natives::UObject_GetInterfaceAddress(Pawn, AbilitySystemInterface) : nullptr;
@@ -3789,25 +3856,34 @@ void UFortQuestManager::InitializeQuestAbilities(APawn* PlayerPawn)
     {
         return;
     }
+    TStructArray<FFortAbilitySetHandle>& Equipped = GetEquippedQuestAbilities();
+    TArray<FString>& EquippedSets = FindQuestGABindingData(this, true)->AbilitySets;
     const TArray<UFortQuestItem*>& Quests = CurrentQuests;
-    TArray<UFortAbilitySet*> EquippedSets;
     TArray<UFortQuestItemDefinitionObjectives*> TransientQuests;
     for (int32_t QuestIndex = 0; QuestIndex < Quests.Num(); ++QuestIndex)
     {
         UFortQuestItem* Quest = Quests[QuestIndex];
         UFortQuestItemDefinitionObjectives* Definition = Quest && Quest->quest_state == EFortQuestState::GetActive() ? Cast<UFortQuestItemDefinitionObjectives>(Quest->GetQuestDefinition()) : nullptr;
-        UFortAbilitySet* AbilitySet = Definition ? Definition->QuestAbilitySet.LoadSynchronous() : nullptr;
-        if (!AbilitySet || EquippedSets.Contains(AbilitySet))
+        const FString AbilitySetPath = Definition ? Definition->QuestAbilitySet.ToStringReference().ToString() : FString();
+        if (AbilitySetPath.IsEmpty() || EquippedSets.Contains(AbilitySetPath))
         {
             continue;
         }
         if (Definition->IsAthenaTransientQuest() && UFortControllerComponent_TransientQuests::StaticClass())
         {
             // Its component gives and takes these. After the loop, as a bounty that failed leaves the current quests.
-            TransientQuests.AddUnique(Definition);
+            if (!bNewOnly)
+            {
+                TransientQuests.AddUnique(Definition);
+            }
             continue;
         }
-        EquippedSets.Add(AbilitySet);
+        UFortAbilitySet* const AbilitySet = Definition->QuestAbilitySet.LoadSynchronous();
+        if (!AbilitySet)
+        {
+            continue;
+        }
+        EquippedSets.Add(AbilitySetPath);
         // 🟡 The quest is the source object, so an ability can tell which quest gave it: the first of the set's.
         FFortAbilitySetHandle& Handle = Equipped.AddDefaulted();
         UFortKismetLibrary::EquipFortAbilitySet(TScriptInterface<IAbilitySystemInterface>(Pawn, static_cast<IAbilitySystemInterface*>(Interface)), AbilitySet, reinterpret_cast<UObject*>(Quest), Handle);
@@ -3821,7 +3897,7 @@ void UFortQuestManager::InitializeQuestAbilities(APawn* PlayerPawn)
             Component->RestoreQuestAbility(Definition, Definition->QuestAbilitySet.LoadSynchronous(), FortPawn->AbilitySystemComponent);
         }
     }
-    if (EquippedSets.Num() == 0)
+    if (!bNewOnly && EquippedSets.Num() == 0)
     {
         UE_LOG(LogFortQuest, Log, TEXT("Quests: %s has no active quest with an ability set for %s"), *GetName(), *Pawn->GetName());
     }

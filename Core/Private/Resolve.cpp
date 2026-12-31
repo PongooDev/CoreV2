@@ -26865,6 +26865,41 @@ uint8_t* Finder::EndGamePhaseForceReviveCall(ptrdiff_t IsDBNOOffset)
     return reinterpret_cast<uint8_t*>(StubCalls[0]);
 }
 
+std::vector<uint8_t*> Finder::EndGamePhaseSharedCalls(ptrdiff_t CanBeDamagedOffset, uint8_t CanBeDamagedMask, void*& OutFunction)
+{
+    // 16.00 (CL-15685441): StartEndGamePhase (0x42C1098) calls it at 0x42C1458. Its loop over AlivePlayers keeps the inlined
+    // SetCanBeDamaged(false) alone (0x4297C7F and byte ptr [rbx+5Ah], 0FEh); no other function StartEndGamePhase calls has one.
+    std::vector<uint8_t*> Calls;
+    OutFunction = nullptr;
+    const uintptr_t StartEndGamePhase = reinterpret_cast<uintptr_t>(Natives::AFortGameModeAthena_StartEndGamePhase);
+    if (!Finder::HasColdPieces() || !IsInText(StartEndGamePhase) || CanBeDamagedOffset <= 0 || CanBeDamagedOffset > 0x7F || !CanBeDamagedMask)
+    {
+        return Calls;
+    }
+    uintptr_t Shared = 0;
+    for (const auto& [Site, Callee] : Finder::DecodedDirectCalls(StartEndGamePhase))
+    {
+        const uintptr_t End = IsInText(Callee) && Finder::FunctionStart(Callee) == Callee ? Finder::FunctionEnd(Callee) : 0;
+        bool bClears = false;
+        for (uintptr_t Address = Callee; End && Address + 4 <= End && !bClears; ++Address)
+        {
+            bClears = Byte(Address) == 0x80 && (Byte(Address + 1) & 0xF8) == 0x60 && (Byte(Address + 1) & 0x07) != 0x04
+                && Byte(Address + 2) == CanBeDamagedOffset && Byte(Address + 3) == static_cast<uint8_t>(~CanBeDamagedMask);
+        }
+        if (bClears && Shared && Shared != Callee)
+        {
+            return Calls;
+        }
+        Shared = bClears ? Callee : Shared;
+    }
+    OutFunction = reinterpret_cast<void*>(Shared);
+    for (const uintptr_t Site : Shared ? Finder::CallsTo(Shared, true) : std::vector<uintptr_t>())
+    {
+        Calls.push_back(reinterpret_cast<uint8_t*>(Site));
+    }
+    return Calls;
+}
+
 uint8_t* Finder::ButterflyEventForceReviveCall(ptrdiff_t IsDBNOOffset)
 {
     // 6.21's Butterfly (CL-4526925). AFortAthenaMutator_ButterflyEvent::StartGatheringPawns (0xD3D950) runs

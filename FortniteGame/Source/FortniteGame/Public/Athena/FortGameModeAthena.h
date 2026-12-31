@@ -327,6 +327,8 @@ public:
     // waits on one at EndGame (HandleGamePhaseChanged).
     void CleanupLatePlayerRespawnAttempt(AFortPlayerControllerAthena* PC);
     static void CleanupLatePlayerRespawnAttemptCall(AFortGameModeAthena* GameMode, AFortPlayerControllerAthena* PC);
+    // 16.00 on: EndGamePhaseShared's revive of the winners who are down, where the build has no trace of it left.
+    static void HookEndGamePhaseSharedCalls();
     // Core's: the player's team is out and nobody can bring them back: each member's medals, before EndGame reaches their
     // client and it makes its end-of-match screen (UFortPlayerControllerAthenaXPComponent::SendEndOfMatchMedals).
     void SendTeamEndOfMatchMedals(const class AFortPlayerStateAthena* PlayerState);

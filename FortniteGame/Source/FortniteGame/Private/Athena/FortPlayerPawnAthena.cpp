@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Athena/FortPlayerPawnAthena.h"
+#include "Athena/FortGameModeAthena.h"
 #include "Abilities/FortAbilitySystemComponent.h"
 #include "AbilitySystemComponent.h"
 #include "Athena/FortAthenaMapInfo.h"
@@ -689,8 +690,9 @@ void AFortPlayerPawnAthena::HookNatives()
         if (Finder::ExecHasNoBody(ForceRevive))
         {
             // 16.00 (CL-15685441, exec 0x1C50790): the empty body is inlined, there and in the callers below, so only the
-            // UFunction's callers get Core's. The win's and the convert component's own calls are not restored.
+            // UFunction's callers and the win's get Core's. The convert component's own call is not restored.
             ForceRevive->SetNativeFunc(&execForceReviveFromDBNO);
+            AFortGameModeAthena::HookEndGamePhaseSharedCalls();
             UE_LOG(LogFortPlayerPawnAthena, Log, TEXT("Hook AFortPlayerPawnAthena::ForceReviveFromDBNO: native (the build's exec +0x%llX has no body)"), Exec - Finder::ImageBase());
         }
         else if (!ExecNative || !Finder::IsStubFunction(ExecNative))

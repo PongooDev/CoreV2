@@ -63,6 +63,8 @@ public:
     DefineBitfieldUProperty(bReplicateMovement)
     DefineBitfieldUProperty(bHidden)
     DefineBitfieldUProperty(bCanBeDamaged)
+    static ptrdiff_t CanBeDamagedOffset() { return Member_bCanBeDamaged.IsAvailable() ? Member_bCanBeDamaged.GetOffsetChecked() : -1; }
+    static uint8_t CanBeDamagedMask() { return Member_bCanBeDamaged.IsAvailable() ? Member_bCanBeDamaged.GetFieldMask() : 0; }
     DefineBitfieldUProperty(bActorEnableCollision)
     DefineBitfieldUProperty(bAllowReceiveTickEventOnDedicatedServer)
     // Set as DestroyActor begins, before EndPlay.

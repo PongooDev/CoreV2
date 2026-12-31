@@ -6537,6 +6537,37 @@ void AFortGameModeAthena::CleanupLatePlayerRespawnAttemptCall(AFortGameModeAthen
     }
 }
 
+static void (*EndGamePhaseSharedOG)(AFortGameModeAthena* This) = nullptr;
+
+// 16.00 (CL-15685441 0x4297BEC). Epic revives in the loop that makes the alive players' pawns undamageable, after the
+// EndGamePhaseStarted event (15.50 0x22F4659); no part of the check is left there, so the winners stand up right after it.
+static void EndGamePhaseSharedHK(AFortGameModeAthena* This)
+{
+    EndGamePhaseSharedOG(This);
+    const TArray<AFortPlayerControllerAthena*>& Alive = This->AlivePlayers;
+    for (int32_t Index = 0; Index < Alive.Num(); ++Index)
+    {
+        AFortPlayerPawnAthena* const Pawn = Alive[Index] ? Cast<AFortPlayerPawnAthena>(reinterpret_cast<UObject*>(Alive[Index]->GetPawn())) : nullptr;
+        if (Pawn && Pawn->bIsDBNO)
+        {
+            Pawn->ForceReviveFromDBNO();
+        }
+    }
+}
+
+void AFortGameModeAthena::HookEndGamePhaseSharedCalls()
+{
+#if WITH_SERVER_CODE
+    void* Shared = nullptr;
+    const std::vector<uint8_t*> Calls = Finder::EndGamePhaseSharedCalls(AActor::CanBeDamagedOffset(), AActor::CanBeDamagedMask(), Shared);
+    EndGamePhaseSharedOG = reinterpret_cast<decltype(EndGamePhaseSharedOG)>(Shared);
+    for (uint8_t* const Call : Calls)
+    {
+        Hooks::RedirectCall(L"AFortGameModeAthena::EndGamePhaseShared (ForceReviveFromDBNO)", Call, reinterpret_cast<void*>(&EndGamePhaseSharedHK));
+    }
+#endif
+}
+
 #if WITH_SERVER_CODE
 // 11.31 (CL-10800459) moved ServerBotManagerClass to the game mode and cut the manager's making out entirely: the bots
 // mutator's BeginPlay (11.31 0x16414A0, 13.00 0x1E97790) only reads the game mode's ServerBotManager (+0x12E8; 13.00

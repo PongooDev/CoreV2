@@ -1232,6 +1232,9 @@ namespace Finder
     // The win's revive: AFortGameModeAthena::EndGamePhaseShared's call to the stripped ForceReviveFromDBNO for each
     // downed player still alive (11.30 0x15199D5), found through StartEndGamePhase (Natives). Null on builds without it.
     uint8_t* EndGamePhaseForceReviveCall(ptrdiff_t IsDBNOOffset);
+    // 16.00 on (HasColdPieces), where the bIsDBNO check and that call are gone: EndGamePhaseShared itself and every call of it.
+    // Empty elsewhere.
+    std::vector<uint8_t*> EndGamePhaseSharedCalls(ptrdiff_t CanBeDamagedOffset, uint8_t CanBeDamagedMask, void*& OutFunction);
     // UFortGadgetItemDefinition::ApplyGadgetData's and RemoveGadgetData's calls to the stripped AFortPlayerPawn::
     // PushAnimBPOverride / PushFootstepBankOverride and PopAnimBPOverride / PopFootstepBankOverride (6.21: 0x1022025,
     // 0x1022045, 0x103D194, 0x103D1B3), each made with the gadget's GadgetPriority. Null where not found.

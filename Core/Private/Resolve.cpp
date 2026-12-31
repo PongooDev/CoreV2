@@ -29204,6 +29204,44 @@ bool Finder::ResolveAccountInventoryChangedLive()
     return false;
 }
 
+// 16.00 (CL-15685441): a sender (0x351900C) calls FDedicatedServerUrlContext's constructor, which every one of them had inlined before:
+// mov r9d, 1; lea r8, "McpDedicatedServerCommandUrl"; lea rdx, [the callback]; lea rcx, [the context]; call 0x1676D6C. That one has
+// the members: mov rbx, rcx; mov r14d, r9d; add rcx, 8 (the callback); ... lea rsi, [rbx+18h] (UrlConfigName); ... mov [rbx+28h],
+// r14d (ContextCredentials).
+static bool DecodeColdMcpCommandRequest()
+{
+    uintptr_t SenderEnd = 0;
+    const uintptr_t Sender = McpCommandSender(SenderEnd, [](uintptr_t Function, uintptr_t End) { return ColdDelegateInstanceVTable(Function, End) != 0; });
+    const uintptr_t VTable = Sender ? ColdDelegateInstanceVTable(Sender, SenderEnd) : 0;
+    uintptr_t Constructor = 0;
+    for (const uintptr_t Reference : VTable ? Finder::StringRefs(L"McpDedicatedServerCommandUrl") : std::vector<uintptr_t>())
+    {
+        const uintptr_t Call = Reference >= Sender && Reference < SenderEnd ? FindRawCall(Reference + 7, std::min(Reference + 0x20, SenderEnd)) : 0;
+        Constructor = Call ? Finder::RelativeTarget(Call, 1, 5) : Constructor;
+    }
+    const uintptr_t End = Constructor && Finder::FunctionStart(Constructor) == Constructor ? Finder::FunctionEnd(Constructor) : 0;
+    const uintptr_t Callback = End ? FindInstruction(Constructor, End, { 0x48, 0x83, 0xC1, -1 }) : 0;
+    const uintptr_t This = Callback ? FindInstruction(Constructor, Callback, { 0x48, 0x8B, 0xD9 }) : 0;
+    const uintptr_t Url = This ? FindInstruction(Callback, End, { 0x48, 0x8D, 0x73, -1 }) : 0;
+    const uintptr_t CredentialsCopy = This ? FindInstruction(Constructor, Callback, { 0x45, 0x8B, 0xF1 }) : 0;
+    const uintptr_t Credentials = CredentialsCopy && Url ? FindInstruction(Url, End, { 0x44, 0x89, 0x73, -1 }) : 0;
+    if (!Credentials || Byte(Url + 3) != Byte(Callback + 3) + 0x10)
+    {
+        Log::Error(L"Finder: the MCP command request's context not decoded (sender 0x{:X}, vtable {}, constructor 0x{:X}, callback {}, url {}, credentials {})",
+            Sender ? Sender - Finder::ImageBase() : 0, VTable != 0, Constructor ? Constructor - Finder::ImageBase() : 0, Callback != 0, Url != 0, Credentials != 0);
+        return false;
+    }
+    Natives::FBaseUrlContext_Delegate = Byte(Callback + 3);
+    Natives::FBaseUrlContext_UrlConfigName = Byte(Url + 3);
+    Natives::FBaseUrlContext_ContextCredentials = Byte(Credentials + 3);
+    Natives::McpRequestDelegateInstanceVTable = reinterpret_cast<void*>(VTable);
+    // The callback's FDelegateBase is Data and DelegateSize alone (FHeapAllocator), as from 4.2.
+    Natives::FBaseUrlContext_bHeapDelegate = true;
+    Log::Info(L"Finder: FBaseUrlContext delegate +0x{:X}, url config +0x{:X}, credentials +0x{:X}, from the context's constructor 0x{:X} (sender 0x{:X})", Natives::FBaseUrlContext_Delegate,
+        Natives::FBaseUrlContext_UrlConfigName, Natives::FBaseUrlContext_ContextCredentials, Constructor - Finder::ImageBase(), Sender - Finder::ImageBase());
+    return true;
+}
+
 bool Finder::ResolveOutpostMcpRequestLive()
 {
     // Set together on success (4.2 leaves FDelegateBase_Allocate null, see below).
@@ -29216,6 +29254,11 @@ bool Finder::ResolveOutpostMcpRequestLive()
         return bResolved;
     }
     bTried = true;
+    if (Finder::HasColdPieces())
+    {
+        bResolved = DecodeColdMcpCommandRequest();
+        return bResolved;
+    }
 
     uintptr_t AbortEnd = 0;
     bool bArgumentContext = false;

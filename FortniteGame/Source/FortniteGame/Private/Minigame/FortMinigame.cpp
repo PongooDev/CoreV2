@@ -26,6 +26,7 @@
 #include "Packed.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/Mutators/FortAthenaMutator.h"
+#include "Athena/Mutators/FortAthenaMutatorUtilities.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/FortPlayerPawnAthena.h"
@@ -224,11 +225,17 @@ static bool HasStrippedExec(UFunction* Function)
 // Epic's start of an island game respawned its players (#581): AFortGameModeAthena::RestartPlayer, whose last step
 // gives the new pawn the health and shield the island's mutators answer (My Island's starting health and shield).
 // Core moves the same pawn instead, so that step runs as each player reaches their start, and with it the effect the game's
-// mutators give a restarted player's pawn (15.10's Player Collision).
+// mutators give a restarted player's pawn (15.10's Player Collision) and what the respawned controller's change to Playing
+// applies (AFortPlayerControllerAthena::ChangeState, 15.20 0x2157680: ApplyMutatorsToPlayer), the class's ability set and
+// gravity among them.
 static bool ApplyStartingHealthAndShield(AFortMinigame* Minigame, AController* Controller)
 {
     UWorld* const World = Minigame ? Minigame->GetWorld() : nullptr;
     AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    if (Controller)
+    {
+        UFortAthenaMutatorUtilities::ApplyMutatorsToPlayer(Cast<AFortPlayerState>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState))));
+    }
     if (AFortGameModeAthena* const GameMode = Controller && AFortAthenaMutator_GameplayEffect::StaticClass() ? AFortGameModeAthena::GetCurrent(Minigame) : nullptr)
     {
         GameMode->TryToApplyGameplayEffect(Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(Controller->GetPawn())));
@@ -2172,8 +2179,10 @@ static bool ApplyClassSlotForPlayer(AFortMinigame* Minigame, AFortPlayerState* P
 #endif
 }
 
-// Stripped in every build (13.00 exec 0x2C1D870 -> 0x902840, 13.20 0x2CBB990 -> 0x906980, 21.40 empty too). Best guess from
-// its parameters and its one Blueprint caller: Trap_Floor_GameStartingInventory's On Player Changed Team, bound to the
+// Stripped in every build (13.00 exec 0x2C1D870 -> 0x902840, 13.20 0x2CBB990 -> 0x906980, 21.40 empty too). Its first part is
+// the build's own UFortAthenaMutatorUtilities::ApplyMutatorsToPlayer (in ApplyStartingHealthAndShield), which the minigame's
+// delayed team change calls after SetTeamForPlayer (15.20 0x28EABA0). The health and shield are a best guess from the
+// parameters and the one Blueprint caller: Trap_Floor_GameStartingInventory's On Player Changed Team, bound to the
 // minigame's PlayerChangedTeamDelegate (13.00: SetTeamForPlayer, 0x2516922), gives the player the new team's items and then
 // calls this with bResetCurrentVitals true.
 void AFortMinigame::ApplyMutatorsToPlayer(AFortPlayerState* PlayerState, bool bResetCurrentVitals)
@@ -3271,6 +3280,7 @@ void AFortMinigame::HookNatives()
         HookLapTimeNative();
         HookVoiceNatives();
         const bool bHealthAndShield = Finder::ResolveRestartHealthAndShieldLive();
+        UFortAthenaMutatorUtilities::ResolveApplyMutatorsToPlayer();
         // Its exec is shared with other stubs, so the UFunction gets its own native.
         if (UFunction* const ApplyMutators = FindStaticFunction_ApplyMutatorsToPlayer(); bHealthAndShield && ApplyMutators && Finder::ExecRunsStub(ApplyMutators)
             && ApplyMutators->FindPropertyByName(FName(L"bResetCurrentVitals", FNAME_Find)) && (Natives::FFrame_Step || Finder::ResolveScriptFrame()))

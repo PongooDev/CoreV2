@@ -2,6 +2,7 @@
 
 class AFortAthenaMutator;
 class AFortPlayerController;
+class AFortPlayerState;
 struct FGameplayTag;
 struct FVector;
 
@@ -20,4 +21,11 @@ public:
     // MaxRespawnHeight. Nothing until it has been resolved, by what it logs.
     static void AdjustRespawnLocationForGroundHeight(FVector& Location, float HeightAboveGround, const AFortAthenaMutator* Mutator);
     static bool ResolveAdjustRespawnLocationForGroundHeight();
+
+    // The build's own (21.40 0x1492186E0, 15.20 0x22E4B80, 13.00 0x1F334D0): what the player's mutators answer for it now, on
+    // the living pawn: the ability sets (a class's or team's Movement Multiplier), cosmetics, gravity, sliding and voice. The
+    // build calls it as a player controller's state becomes or leaves Playing (a respawn), as a player comes onto an island
+    // with mutators, and after a delayed team change. True when it was called.
+    static bool ApplyMutatorsToPlayer(AFortPlayerState* PlayerState);
+    static bool ResolveApplyMutatorsToPlayer();
 };

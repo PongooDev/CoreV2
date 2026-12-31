@@ -909,6 +909,7 @@ APlayerController* AFortGameModeZone::Login(UPlayer* NewPlayer, ENetRole InRemot
         if (AFortAthenaMutator_SpecialEvent* const SpecialEvent = AFortAthenaMutator_SpecialEvent::GetCurrent(GetWorld()))
         {
             SpecialEvent->FortGameStateAthena_OnLoggedIn(FortPlayerController);
+            SpecialEvent->HandleInitNewPlayer(reinterpret_cast<AController*>(FortPlayerController));
         }
     }
 
@@ -1549,6 +1550,35 @@ void AFortGameModeZone::HookVTables()
         }
     }
 
+    if (PostInitializeIndex < 0 && Finder::HasColdPieces() && ZoneVTable)
+    {
+        // 16.00 (CL-15685441, 0x468B838, slot 0x92) has the director's half out of line (call 0x4683F08) and keeps the goal
+        // manager's call: call qword ptr [rax+0CA0h], slot 0x194.
+        const int32_t Displacement = Natives::AFortGameModeZone_CreateAIGoalManagerIndex * static_cast<int32_t>(sizeof(void*));
+        for (int32_t Index = 0; Displacement > 0 && Index < 0x400 && PostInitializeIndex < 0; ++Index)
+        {
+            const uintptr_t Function = reinterpret_cast<uintptr_t>(ZoneVTable[Index]);
+            if (Function < Finder::TextBegin() || Function >= Finder::TextEnd())
+            {
+                break;
+            }
+            const uintptr_t FunctionEnd = Finder::FunctionEnd(Function);
+            if (FunctionEnd <= Function || FunctionEnd - Function >= 0x100)
+            {
+                continue;
+            }
+            for (uintptr_t Site = Function; Site + 6 <= FunctionEnd; ++Site)
+            {
+                const uint8_t* Bytes = reinterpret_cast<const uint8_t*>(Site);
+                if (Bytes[0] == 0xFF && Bytes[1] == 0x90 && *reinterpret_cast<const int32_t*>(Bytes + 2) == Displacement)
+                {
+                    PostInitializeIndex = Index;
+                    break;
+                }
+            }
+        }
+    }
+
     void* const ZonePostInitialize = PostInitializeIndex >= 0 ? ZoneVTable[PostInitializeIndex] : nullptr;
     if (!ZonePostInitialize)
     {
@@ -1600,12 +1630,40 @@ bool AFortGameModeZone::HookCreateAIDirector()
     {
         Hooks::RedirectCall(L"AFortGameModeAthena::CreateAIDirector -> AFortGameModeZone::CreateAIDirector", AthenaSuperCall, reinterpret_cast<void*>(&CreateAIDirectorHK));
     }
+    else if (Natives::UAthenaAISettings_bAllowAIDirectorOffset >= 0)
+    {
+        UObject* const AthenaDefault = AFortGameModeAthena::StaticClass()->GetDefaultObject(false);
+        void* const AthenaCreate = AthenaDefault ? (*reinterpret_cast<void***>(AthenaDefault))[DirectorIndex] : nullptr;
+        for (TObjectIterator<UClass> It; AthenaCreate && It; ++It)
+        {
+            UClass* Class = *It;
+            UObject* ClassDefault = Class->IsChildOf(AFortGameModeAthena::StaticClass()) ? Class->GetDefaultObject(false) : nullptr;
+            void** VTable = ClassDefault ? *reinterpret_cast<void***>(ClassDefault) : nullptr;
+            if (VTable && VTable[DirectorIndex] == AthenaCreate)
+            {
+                AthenaCreateAIDirectorOG = reinterpret_cast<decltype(AthenaCreateAIDirectorOG)>(AthenaCreate);
+                Hooks::SwapVTable(L"AFortGameModeAthena::CreateAIDirector", VTable, DirectorIndex, reinterpret_cast<void*>(&AthenaCreateAIDirectorHK));
+            }
+        }
+    }
     return true;
 }
 
 void AFortGameModeZone::CreateAIDirectorHK(AFortGameModeZone* This)
 {
     This->CreateAIDirector();
+}
+
+void AFortGameModeZone::AthenaCreateAIDirectorHK(AFortGameModeZone* This)
+{
+    AFortGameModeAthena* const Athena = static_cast<AFortGameModeAthena*>(This);
+    const uint8_t* const Settings = AFortGameModeAthena::HasAISettings() ? reinterpret_cast<const uint8_t*>(static_cast<UObject*>(Athena->AISettings)) : nullptr;
+    if (Settings && (Settings[Natives::UAthenaAISettings_bAllowAIDirectorOffset] & 1))
+    {
+        This->CreateAIDirector();
+    }
+    // The rest the build keeps: the director's MaxActiveAlive from the game mode's MaxActiveAIActors.
+    AthenaCreateAIDirectorOG(This);
 }
 
 void AFortGameModeZone::PostInitializeComponentsHK(AFortGameModeZone* This)

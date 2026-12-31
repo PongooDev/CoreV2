@@ -3495,6 +3495,8 @@ void AFortPlayerController::HookVTables()
             const uintptr_t Target = *reinterpret_cast<const uint8_t*>(Site) == 0xE9 ? Finder::RelativeTarget(Site, 1, 5) : 0;
             bStripped = Target && (Target < Exec || Target >= ExecEnd) && Finder::IsStubFunction(Target);
         }
+        // 16.00 (0x4E2FA7C) inlines the empty body: its exec only reads the parameters.
+        bStripped = bStripped || Finder::ExecHasNoBody(DropAllFunction);
         if (bStripped)
         {
             DropAllFunction->SetNativeFunc(&execDropAllItems);

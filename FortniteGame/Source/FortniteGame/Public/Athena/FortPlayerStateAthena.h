@@ -332,6 +332,7 @@ public:
     // How long the player has been alive in the match, which each caller stores in SecondsAlive. The game's own up to
     // 8.30; from 8.40 its count is compiled out, and Core's adds the time since the pawn's creation to the lives before.
     int32_t GetSecondsAlive();
+    static bool HasGetSecondsAlive() { return Natives::AFortPlayerStateAthena_GetSecondsAlive || Natives::AFortPlayerStateAthena_SecondsAliveStoreCalls[0]; }
     static void HookSecondsAliveCalls();
     // From 1.10, replicated to every client.
     DefineUStructProperty(FPlayerBannerInfo, Banner)

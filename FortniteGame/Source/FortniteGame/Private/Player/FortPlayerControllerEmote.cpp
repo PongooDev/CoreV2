@@ -659,7 +659,7 @@ void AFortPlayerController::HookToyNatives()
         return;
     }
     uint8_t* NativeCall = Finder::ImplementationCall(Function);
-    if (!NativeCall || !Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5)))
+    if (!Finder::ExecHasNoBody(Function) && (!NativeCall || !Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5))))
     {
         UE_LOG(LogFortPlayerController, Log, TEXT("Finder: AFortPlayerController::SpawnToyInstance is native in this build"));
         return;

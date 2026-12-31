@@ -261,7 +261,7 @@ void UFortVehicleSeatWeaponComponent::HookVTables()
     // without it, and their cannon gives its weapons from GA_ShipCannon_Enter (EquipAbilityWeapon).
     UFunction* const Equip = StaticClass() ? FindStaticFunction_EquipVehicleWeapon() : nullptr;
     const uintptr_t Exec = Equip ? reinterpret_cast<uintptr_t>(Equip->GetNativeFunc()) : 0;
-    bool bExecCallsStub = false;
+    bool bExecCallsStub = Finder::ExecHasNoBody(Equip);
     for (const auto& [Site, Target] : Exec ? Finder::DecodedDirectCalls(Exec) : std::vector<std::pair<uintptr_t, uintptr_t>>{})
     {
         bExecCallsStub = bExecCallsStub || Finder::IsStubFunction(Target);

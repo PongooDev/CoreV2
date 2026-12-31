@@ -539,6 +539,7 @@ public:
     DECLARE_FUNCTION(execGetInventorySpace);
     DECLARE_FUNCTION(execClearDroppableItems);
     DECLARE_FUNCTION(execRemoveDroppableItems);
+    DECLARE_FUNCTION(execHasItems);
     static bool HasItemsCall(AFortPlayerControllerAthena* This, const TArray<EFortItemType>& ExcludedItemTypes);
     static void HookDroppableItemNatives();
     // Core's (no Epic function by this name): what a Creative player's new pawn would not have carried over, where the

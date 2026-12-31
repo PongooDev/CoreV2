@@ -281,6 +281,7 @@ public:
     DefineUFunction(ServerCreateBuildingActor)
     DefineUFunction(ServerEditBuildingActor)
     DefineUFunction(ServerBeginEditingBuildingActor)
+    DefineUFunction(ServerClientPawnLoaded)
     DefineUFunction(ServerEndEditingBuildingActor)
     DefineUFunction(ServerRepairBuildingActor)
     DefineUFunction(ServerUpgradeBuildingActor)

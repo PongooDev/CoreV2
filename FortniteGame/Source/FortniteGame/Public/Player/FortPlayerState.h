@@ -130,6 +130,9 @@ class AFortPlayerState : public APlayerState
     DefineUnrealClass(AFortPlayerState, FortniteGame)
 
 public:
+    // Replicated (from 15.00): the player's client shows damage that isn't dealt, in a live event's endless warmup.
+    DefineUProperty(bool, bIsSimulatingDamage)
+    static bool HasIsSimulatingDamage() { return Member_bIsSimulatingDamage.IsAvailable(); }
     DefineUStructProperty(FReplicatedStatValues, ReplicatedStats_Campaign)
     DefineUStructProperty(FReplicatedStatValues, ReplicatedStats_Zone)
     DefineUProperty(UAbilitySystemComponent*, AbilitySystemComponent)

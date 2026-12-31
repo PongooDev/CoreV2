@@ -31,6 +31,7 @@ class AFortDagwoodVehicle : public AFortAthenaVehicle
 
 public:
     DefineUProperty(bool, bIsInoperable)
+    DefineOptionalUProperty(TArray<FName>, SeatToWindowShapeNames)
 
     void BeginPlay();
     float GetFuel() const;
@@ -54,4 +55,6 @@ private:
     // IFortInteractInterface's: This is the interface, not the actor.
     static bool ServerOnAttemptInteractHK(void* Interface, const void* InteractType);
     static void BreakDamageablePartCall(AFortDagwoodVehicle* This, const FName& ShapeName);
+    static inline bool (*IsPassengerLeaningOG)(void* Unused, AFortPlayerPawn* Pawn) = nullptr;
+    static bool IsPassengerLeaningCall(void* Unused, AFortPlayerPawn* Pawn);
 };

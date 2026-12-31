@@ -289,7 +289,7 @@ void UFortGameplayAbility::HookVehicleWeaponNative()
 #if WITH_SERVER_CODE
     UFunction* const Function = FindStaticFunction_EquipVehicleWeapon();
     const uintptr_t Exec = Function ? reinterpret_cast<uintptr_t>(Function->GetNativeFunc()) : 0;
-    bool bExecCallsStub = false;
+    bool bExecCallsStub = Finder::ExecHasNoBody(Function);
     for (const auto& [Site, Target] : Exec ? Finder::DecodedDirectCalls(Exec) : std::vector<std::pair<uintptr_t, uintptr_t>>{})
     {
         bExecCallsStub = bExecCallsStub || Finder::IsStubFunction(Target);

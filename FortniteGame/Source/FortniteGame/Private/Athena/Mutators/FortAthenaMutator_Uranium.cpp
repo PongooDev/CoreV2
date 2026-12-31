@@ -1568,7 +1568,7 @@ void AFortAthenaMutator_Uranium::OnGamePhaseChangedHK(AFortAthenaMutator_Uranium
 // OnAllAdditionalPlaylistLevelsVisible 0x752DE0: jmp to the shared nullsub; HandleRoundPhase 0x279C9C0: call 0x6879A0).
 static bool IsStrippedExec(UFunction* Function)
 {
-    if (Finder::StrippedBodyCall(Function, &Finder::IsStubFunction))
+    if (Finder::HasStrippedBody(Function))
     {
         return true;
     }
@@ -1614,7 +1614,7 @@ void AFortAthenaMutator_Uranium::HookVTables()
     const int32_t BeginPlayIndex = Natives::AFortAthenaMutator_BeginPlayIndex;
     const uintptr_t OwnBeginPlay = reinterpret_cast<uintptr_t>(VTable[BeginPlayIndex]);
     const uintptr_t OwnBeginPlayEnd = Finder::FunctionEnd(OwnBeginPlay);
-    if (!OwnBeginPlayEnd || OwnBeginPlayEnd - OwnBeginPlay > 0x60 || !Finder::StrippedBodyCall(Handler, &Finder::IsStubFunction))
+    if (!OwnBeginPlayEnd || OwnBeginPlayEnd - OwnBeginPlay > 0x60 || !Finder::HasStrippedBody(Handler))
     {
         UE_LOG(LogFortUranium, Log, TEXT("Finder: AFortAthenaMutator_Uranium's BeginPlay or OnPlaylistDataLoaded has a body in this build, left alone"));
         return;

@@ -53,4 +53,8 @@ private:
     void SetGameplayTimersFromAnimInfo(UGameplayAbility* AnimatingAbility, const FGameplayAbilityRepSharedAnim& SharedAnim);
 
     static float PlaySharedAnimHK(UFortAbilitySystemComponent* This, UGameplayAbility* AnimatingAbility, const FGameplayAbilityActivationInfo& ActivationInfo, const FGameplayAbilityRepSharedAnim& SharedAnim);
+
+    // Where the build has PlaySharedAnim inlined (16.00): the task's call right after it.
+    template <int32_t Index>
+    static void PlaySharedAnimInlinedHK(UObject* Task);
 };

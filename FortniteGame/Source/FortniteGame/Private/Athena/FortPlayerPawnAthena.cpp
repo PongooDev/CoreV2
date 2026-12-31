@@ -686,7 +686,14 @@ void AFortPlayerPawnAthena::HookNatives()
                 ExecNative = Target >= Finder::TextBegin() && Target < Finder::TextEnd() ? Target : 0;
             }
         }
-        if (!ExecNative || !Finder::IsStubFunction(ExecNative))
+        if (Finder::ExecHasNoBody(ForceRevive))
+        {
+            // 16.00 (CL-15685441, exec 0x1C50790): the empty body is inlined, there and in the callers below, so only the
+            // UFunction's callers get Core's. The win's and the convert component's own calls are not restored.
+            ForceRevive->SetNativeFunc(&execForceReviveFromDBNO);
+            UE_LOG(LogFortPlayerPawnAthena, Log, TEXT("Hook AFortPlayerPawnAthena::ForceReviveFromDBNO: native (the build's exec +0x%llX has no body)"), Exec - Finder::ImageBase());
+        }
+        else if (!ExecNative || !Finder::IsStubFunction(ExecNative))
         {
             UE_LOG(LogFortPlayerPawnAthena, Log, TEXT("Finder: AFortPlayerPawnAthena::ForceReviveFromDBNO is %s in this build (exec +0x%llX)"), ExecNative ? L"native" : L"not a tail jump",
                 Exec ? Exec - Finder::ImageBase() : 0);

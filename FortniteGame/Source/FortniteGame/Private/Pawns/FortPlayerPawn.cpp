@@ -1111,12 +1111,30 @@ static void LandscapeFailsafeKillCall(AFortPlayerPawn* Pawn, uint8_t UnderLandsc
     }
 }
 
+// 16.00: the pawn's IsDead, whose answer the tick no longer uses, then the kill it asked it for (2: 15.10's argument).
+static bool (*OriginalLandscapeFailsafeIsDead)(AFortPlayerPawn* Pawn) = nullptr;
+
+static bool LandscapeFailsafeIsDeadCall(AFortPlayerPawn* Pawn)
+{
+    const bool bIsDead = OriginalLandscapeFailsafeIsDead(Pawn);
+    if (!bIsDead)
+    {
+        LandscapeFailsafeKillCall(Pawn, 2);
+    }
+    return bIsDead;
+}
+
 void AFortPlayerPawn::HookCallSites()
 {
 #if WITH_SERVER_CODE
     if (uint8_t* const Call = Finder::LandscapeFailsafeKillCall())
     {
         Hooks::RedirectCall(L"AFortGameModeZone::LandscapeFailsafeKillTick -> AFortPlayerPawn::LandscapeFailsafeKill", Call, reinterpret_cast<void*>(&LandscapeFailsafeKillCall));
+    }
+    else if (uint8_t* const IsDeadCall = Finder::LandscapeFailsafeIsDeadCall())
+    {
+        OriginalLandscapeFailsafeIsDead = reinterpret_cast<bool (*)(AFortPlayerPawn*)>(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(IsDeadCall), 1, 5));
+        Hooks::RedirectCall(L"AFortGameModeZone::LandscapeFailsafeKillTick -> AFortPlayerPawn::LandscapeFailsafeKill", IsDeadCall, reinterpret_cast<void*>(&LandscapeFailsafeIsDeadCall));
     }
 #endif
 }
@@ -1498,14 +1516,14 @@ void AFortPlayerPawn::HookManualReviveNative()
             }
         }
     }
-    if (!ExecNative || !Finder::IsStubFunction(ExecNative))
+    if ((!ExecNative || !Finder::IsStubFunction(ExecNative)) && !Finder::ExecHasNoBody(Function))
     {
         UE_LOG(LogFortPlayerPawn, Log, TEXT("Finder: AFortPlayerPawn::ManualReviveFromDBNO is native in this build (exec +0x%llX)"), Exec ? Exec - Finder::ImageBase() : 0);
         return;
     }
     bManualReviveTakesEffect = Function->NumParms > 0;
     Function->SetNativeFunc(&execManualReviveFromDBNO);
-    UE_LOG(LogFortPlayerPawn, Log, TEXT("Hook AFortPlayerPawn::ManualReviveFromDBNO: native (the build's exec +0x%llX calls the stub +0x%llX)%s"), Exec - Finder::ImageBase(), ExecNative - Finder::ImageBase(),
+    UE_LOG(LogFortPlayerPawn, Log, TEXT("Hook AFortPlayerPawn::ManualReviveFromDBNO: native (the build's exec +0x%llX has no body)%s"), Exec - Finder::ImageBase(),
         bManualReviveTakesEffect ? L", with its revive effect override" : L"");
 }
 
@@ -1640,7 +1658,7 @@ void AFortPlayerPawn::HookGameStateModifiedGravityNative()
     }
     const uint8_t* const NativeCall = Finder::ImplementationCall(Function);
     const uintptr_t Native = NativeCall ? Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5) : 0;
-    if (!Finder::IsStubFunction(Native))
+    if (!Finder::IsStubFunction(Native) && !Finder::ExecHasNoBody(Function))
     {
         UE_LOG(LogFortPlayerPawn, Log, TEXT("Finder: AFortPlayerPawn::UpdateGameStateModifiedGravity is native in this build"));
         return;
@@ -1648,7 +1666,7 @@ void AFortPlayerPawn::HookGameStateModifiedGravityNative()
     Function->SetNativeFunc(&execUpdateGameStateModifiedGravity);
     // A scan of the whole code: here, as the server starts, not at a player's first leap in the middle of a match.
     Finder::ResolveGravityDataForPawnLive();
-    UE_LOG(LogFortPlayerPawn, Log, TEXT("Hook AFortPlayerPawn::UpdateGameStateModifiedGravity: native (the build's exec calls the stub +0x%llX)"), Native - Finder::ImageBase());
+    UE_LOG(LogFortPlayerPawn, Log, TEXT("Hook AFortPlayerPawn::UpdateGameStateModifiedGravity: native"));
 }
 
 void AFortPlayerPawn::ForceOpenParachuteAndOverrideGlider(const UAthenaGliderItemDefinition* InGliderOverride, bool bInResetGliderOverrideOnLanding, bool bForceIntoGliderRedeploy)
@@ -1755,13 +1773,13 @@ void AFortPlayerPawn::HookGroupEmoteNative()
     }
     const uint8_t* const NativeCall = Finder::ImplementationCall(Function);
     const uintptr_t Native = NativeCall ? Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5) : 0;
-    if (!Finder::IsStubFunction(Native))
+    if (!Finder::IsStubFunction(Native) && !Finder::ExecHasNoBody(Function))
     {
         UE_LOG(LogFortPlayerPawn, Log, TEXT("Finder: AFortPlayerPawn::PlayGroupEmote is native in this build"));
         return;
     }
     Function->SetNativeFunc(&execPlayGroupEmote);
-    UE_LOG(LogFortPlayerPawn, Log, TEXT("Hook AFortPlayerPawn::PlayGroupEmote: native (the build's exec calls the stub +0x%llX)"), Native - Finder::ImageBase());
+    UE_LOG(LogFortPlayerPawn, Log, TEXT("Hook AFortPlayerPawn::PlayGroupEmote: native"));
 }
 
 void AFortPlayerPawn::HookNatives()
@@ -1787,8 +1805,9 @@ void AFortPlayerPawn::HookNatives()
         const uintptr_t Target = NativeCall ? Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5) : 0;
         return Finder::IsStubFunction(Target) ? Target : 0;
     };
+    // 16.00 has the empty bodies inlined, in the execs and in the gadget data's functions: no stub, and no calls there.
     const uintptr_t Stub = StubOf(Push);
-    if (!Stub)
+    if (!Stub && !Finder::ExecHasNoBody(Push))
     {
         UE_LOG(LogFortPlayerPawn, Log, TEXT("Finder: AFortPlayerPawn::PushAnimBPOverride is native in this build"));
         return;
@@ -1799,7 +1818,7 @@ void AFortPlayerPawn::HookNatives()
              MakeTuple(FindStaticFunction_PushFootstepBankOverride(), &execPushFootstepBankOverride, L"AFortPlayerPawn::PushFootstepBankOverride"),
              MakeTuple(FindStaticFunction_PopFootstepBankOverride(), &execPopFootstepBankOverride, L"AFortPlayerPawn::PopFootstepBankOverride") })
     {
-        if (Function && StubOf(Function))
+        if (Function && (StubOf(Function) || Finder::ExecHasNoBody(Function)))
         {
             Function->SetNativeFunc(Native);
             UE_LOG(LogFortPlayerPawn, Log, TEXT("Hook %s: native"), Name);
@@ -1817,7 +1836,7 @@ void AFortPlayerPawn::HookNatives()
              MakeTuple(Calls.PopAnim, reinterpret_cast<void*>(&PopAnimBPOverrideHK), L"UFortGadgetItemDefinition::RemoveGadgetData -> AFortPlayerPawn::PopAnimBPOverride"),
              MakeTuple(Calls.PopFootstep, reinterpret_cast<void*>(&PopFootstepBankOverrideHK), L"UFortGadgetItemDefinition::RemoveGadgetData -> AFortPlayerPawn::PopFootstepBankOverride") })
     {
-        if (Site && Finder::RelativeTarget(reinterpret_cast<uintptr_t>(Site), 1, 5) == Stub)
+        if (Site && Stub && Finder::RelativeTarget(reinterpret_cast<uintptr_t>(Site), 1, 5) == Stub)
         {
             Hooks::RedirectCall(Name, Site, Destination);
         }

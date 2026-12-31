@@ -707,7 +707,7 @@ uint8_t AFortPlayerStateAthena::InlinedToDeathCause(const FGameplayTagContainer&
 int32_t AFortPlayerStateAthena::GetSecondsAlive()
 {
 #if WITH_SERVER_CODE
-    if (Natives::AFortPlayerStateAthena_StrippedGetSecondsAliveCalls[0] == nullptr || !HasTimeOfPawnCreation())
+    if ((!Natives::AFortPlayerStateAthena_StrippedGetSecondsAliveCalls[0] && !Natives::AFortPlayerStateAthena_SecondsAliveStoreCalls[0]) || !HasTimeOfPawnCreation())
     {
         return Natives::AFortPlayerStateAthena_GetSecondsAlive ? Natives::AFortPlayerStateAthena_GetSecondsAlive(this) : static_cast<int32_t>(SecondsAlive);
     }
@@ -751,6 +751,17 @@ int32_t AFortPlayerStateAthena::GetSecondsAliveCall(AFortPlayerStateAthena* This
     return This->GetSecondsAlive();
 }
 
+// 16.00: the win and the team placement store no time of their own, so it is stored with the place. Who is out already
+// keeps theirs (GetSecondsAlive).
+static void SetTeamPlaceAndSecondsAlive(AFortPlayerControllerAthena* Controller, int32_t Place)
+{
+    Natives::AFortPlayerControllerAthena_SetTeamPlace(Controller, Place);
+    if (AFortPlayerStateAthena* const PlayerState = Controller ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState))) : nullptr)
+    {
+        PlayerState->SecondsAlive = PlayerState->GetSecondsAlive();
+    }
+}
+
 void AFortPlayerStateAthena::HookSecondsAliveCalls()
 {
 #if WITH_SERVER_CODE
@@ -763,6 +774,13 @@ void AFortPlayerStateAthena::HookSecondsAliveCalls()
         if (Call)
         {
             Hooks::RedirectCall(L"AFortPlayerStateAthena::GetSecondsAlive", Call, reinterpret_cast<void*>(&GetSecondsAliveCall));
+        }
+    }
+    for (uint8_t* const Call : Natives::AFortPlayerStateAthena_SecondsAliveStoreCalls)
+    {
+        if (Call)
+        {
+            Hooks::RedirectCall(L"AFortPlayerControllerAthena::SetTeamPlace (SecondsAlive)", Call, reinterpret_cast<void*>(&SetTeamPlaceAndSecondsAlive));
         }
     }
 #endif

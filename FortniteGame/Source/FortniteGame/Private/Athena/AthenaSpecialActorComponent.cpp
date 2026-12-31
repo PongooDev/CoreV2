@@ -8,6 +8,8 @@
 #include "Hooks.h"
 #include "Logging/LogMacros.h"
 #include "Misc/CoreMiscDefines.h"
+#include "FortVisibilityComponent.h"
+#include "Natives.h"
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
 
@@ -138,10 +140,24 @@ void UAthenaSpecialActorComponent::HookVTables()
         }
         const uintptr_t Own = reinterpret_cast<uintptr_t>(VTable[Index]);
         const uintptr_t Super = reinterpret_cast<uintptr_t>(SuperVTable[Index]);
-        if (Own != Super && Finder::IsReadable(VTable[Index], 5) && *reinterpret_cast<const uint8_t*>(Own) == 0xE9 && Finder::RelativeTarget(Own, 1, 5) == Super)
+        if (Finder::OnlyCallsSuper(Own, Super))
         {
             Stripped.Add(Index);
         }
+    }
+    // 16.00 (CL-15685441) folds the stripped OnUnregister into UActorComponent's own (slot 0x5B). UFortVisibilityComponent's
+    // last override that only calls its Super has the same slot (kept where its own restoration has swapped it already).
+    UObject* const VisibilityDefault = Stripped.Num() == 2 && Finder::HasColdPieces() && UFortVisibilityComponent::StaticClass() ? UFortVisibilityComponent::StaticClass()->GetDefaultObject(false) : nullptr;
+    void** const VisibilityVTable = VisibilityDefault ? *reinterpret_cast<void***>(VisibilityDefault) : nullptr;
+    int32_t OnUnregisterIndex = Stripped.Num() == 2 && Finder::HasColdPieces() ? Natives::UActorComponent_OnUnregisterIndex : -1;
+    for (int32_t Index = 1; VisibilityVTable && Index < ActorComponentSlots; ++Index)
+    {
+        const uintptr_t Super = reinterpret_cast<uintptr_t>(SuperVTable[Index]);
+        OnUnregisterIndex = VTable[Index] == SuperVTable[Index] && Finder::OnlyCallsSuper(reinterpret_cast<uintptr_t>(VisibilityVTable[Index]), Super) ? Index : OnUnregisterIndex;
+    }
+    if (OnUnregisterIndex > 0)
+    {
+        Stripped.Add(OnUnregisterIndex);
     }
     UFunction* const ActivateFunction = UActorComponent::StaticClass()->FindFunctionByName(FName(L"Activate", FNAME_Find));
     const int32_t ActivateIndex = ActivateFunction ? Finder::ImplementationIndex(ActivateFunction) : -1;

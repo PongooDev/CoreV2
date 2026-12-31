@@ -78,4 +78,7 @@ private:
     static void SetTowhookAttachStateCall(AFortOctopusVehicle* This, const TWeakObjectPtr<UPrimitiveComponent>& Component, const FVector& WorldLocation, const FVector& WorldNormal);
     // 12.00 on: the projectile passes the TWeakObjectPtr by value (in rdx), not by reference.
     static void SetTowhookAttachStateCallByValue(AFortOctopusVehicle* This, TWeakObjectPtr<UPrimitiveComponent> Component, const FVector& WorldLocation, const FVector& WorldNormal);
+    // 16.00: the check before the attach, which is gone.
+    static void HookTowhookCheck();
+    static bool CanAttachTowhookCall(AFortOctopusVehicle* This, UPrimitiveComponent* Component);
 };

@@ -49,6 +49,19 @@ public:
     static ptrdiff_t FutureReplicatorOffset() { return Member_FutureReplicator.IsAvailable() ? Member_FutureReplicator.GetOffsetChecked() : -1; }
     // The game mode set NextNextCenter and NextNextRadius for a new phase (stripped).
     void RequestFutureReplication();
+    // A phase's times: the circle waits WaitTime and moves for ShrinkTime. Below 0 the zone is event driven (bSafezoneEventDriven, which
+    // the build sets) and has none. As 15.50 (CL-15526472 0x231FBE7 to 0x23200A0) passes them to the two setters.
+    void SetPhaseTimes(float WaitTime, float ShrinkTime);
+    // The build has the setters and no call to them. 16.00 (CL-15685441) inlines the empty functions, and what is left of the phase's
+    // times (0x42B7864) only sets bSafezoneEventDriven.
+    static inline bool bPhaseTimesMissing = false;
+    // The shrink begins now and takes ShrinkDuration seconds (Epic calls the two setters at each of these places).
+    void StartShrinkNow(float ShrinkDuration);
+    // What SKIPSHRINKSAFEZONE and the special event mutator's ShrinkSafeZone leave of a shrink (15.50 0x6CDBD38, 21.40 the same).
+    static constexpr float SkippedShrinkDuration = 0.2f;
+    // Whether the build still calls it. 16.00 (CL-15685441) inlines the empty function: its phase start (0x42C2B1C) has no call left
+    // after the circle is set (0x42B8490), so the game mode's OnSafeZoneUpdated, which it broadcasts right after, asks instead.
+    static inline bool bFutureReplicationRequested = false;
     static void HookCallSites();
     // 12.61 (CL-13498980): whether the storm is water. SafeZoneIndicator_C's replicated OceanActive, which its server side
     // sets to 1 when the calendar's FSGA01 is on (not in a special event or Creative). False where the Blueprint has none.

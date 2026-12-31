@@ -555,4 +555,7 @@ public:
     // movement to the active AI mutator before AFortGameState's own list; the mutator's two are stripped, and their
     // calls go to Core's (AFortAthenaMutator_AI). Left alone on builds without them or that keep the mutator's.
     static void HookCallSites();
+    // 16.00 (CL-15685441): the calls of SetSafeZoneTimerPaused, whose body (0x42DEE9C) lost its last line, the indicator's
+    // OnSafeZoneTimerPauseChanged, with the empty function. Only where AFortSafeZoneIndicator::bPhaseTimesMissing.
+    static void HookSafeZoneTimerPause();
 };

@@ -390,6 +390,8 @@ public:
     // MaxAmmoTypeDrops of the ammo ones and MaxResourceTypeDrops of the resource ones, picked at random, every other one)
     // at NumberToDrop each, all spawned at the pawn. Core's.
     void DropBotItemsOnDeath(AFortPawn* DeadPawn, const TMap<UFortItemDefinition*, int32_t>& Ammo) const;
+    // The same for a player, from their inventory's ammo: 16.00's drop (0x43E41F4), whose pickups are inlined away. Core's.
+    static void DropPlayerItemsOnDeath(AFortAthenaMutator_ItemDropOnDeath* This, AFortPawn* DeadPawn);
 };
 
 // A gravity mutator's movement values (FGravityMovementData; 0x14 bytes in every SDK from 6.01 to 8.00).

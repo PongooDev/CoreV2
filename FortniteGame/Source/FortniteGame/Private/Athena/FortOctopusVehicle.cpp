@@ -15,9 +15,12 @@
 #include "ObjectLayout.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
+#include "UObject/Class.h"
 #include "UObject/ObjectKey.h"
 #include "UObject/UObjectIterator.h"
+#include "UObject/UnrealType.h"
 
+#include <intrin.h>
 #include <type_traits>
 #include "Logging/LogMacros.h"
 
@@ -258,11 +261,69 @@ void AFortOctopusVehicle::HookCallSites()
     }
     if (Finder::ResolveOctopusTowhookLive())
     {
+        if (Natives::AFortOctopusTowhookAttachableProjectile_OnRep_ReplicatedAttachedInfo_CanAttachCall)
+        {
+            HookTowhookCheck();
+            return;
+        }
         Hooks::RedirectCall(L"AFortOctopusTowhookAttachableProjectile::OnRep_ReplicatedAttachedInfo -> AFortOctopusVehicle::SetTowhookAttachState",
             Natives::AFortOctopusTowhookAttachableProjectile_OnRep_ReplicatedAttachedInfo_SetTowhookAttachStateCall,
             Natives::AFortOctopusTowhookAttachableProjectile_OnRep_ReplicatedAttachedInfo_bComponentByValue
                 ? reinterpret_cast<void*>(&SetTowhookAttachStateCallByValue) : reinterpret_cast<void*>(&SetTowhookAttachStateCall));
     }
+}
+
+// Where the projectile keeps the hit (AttachedInfo.Hit) and its vehicle, from the build's reflection.
+static struct FTowhookProjectileOffsets
+{
+    ptrdiff_t OwningVehicle = -1;
+    ptrdiff_t Location = -1;
+    ptrdiff_t Normal = -1;
+} TowhookProjectileOffsets;
+static bool (*CanAttachTowhookOG)(AFortOctopusVehicle* This, UPrimitiveComponent* Component) = nullptr;
+
+bool AFortOctopusVehicle::CanAttachTowhookCall(AFortOctopusVehicle* This, UPrimitiveComponent* Component)
+{
+    const bool bCanAttach = CanAttachTowhookOG(This, Component);
+    CONTEXT Registers;
+    // The projectile is the caller's rbx (16.00 0x4BF6FAF).
+    if (bCanAttach && Hooks::CallerRegisters(_ReturnAddress(), Registers))
+    {
+        const uint8_t* const Projectile = reinterpret_cast<const uint8_t*>(Registers.Rbx);
+        if (Finder::IsReadable(Projectile + TowhookProjectileOffsets.OwningVehicle, sizeof(void*))
+            && *reinterpret_cast<AFortOctopusVehicle* const*>(Projectile + TowhookProjectileOffsets.OwningVehicle) == This)
+        {
+            This->SetTowhookAttachState(TWeakObjectPtr<UPrimitiveComponent>(Component), *reinterpret_cast<const FVector*>(Projectile + TowhookProjectileOffsets.Location),
+                *reinterpret_cast<const FVector*>(Projectile + TowhookProjectileOffsets.Normal));
+        }
+    }
+    return bCanAttach;
+}
+
+void AFortOctopusVehicle::HookTowhookCheck()
+{
+    UClass* const ProjectileClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortOctopusTowhookAttachableProjectile");
+    const auto StructMember = [](const UStruct* Struct, const wchar_t* Name) -> const UStructProperty*
+    {
+        const UProperty* const Property = Struct ? Struct->FindPropertyByName(FName(Name, FNAME_Find)) : nullptr;
+        return Property && Property->GetClass()->HasAnyCastFlag(CASTCLASS_UStructProperty) ? static_cast<const UStructProperty*>(Property) : nullptr;
+    };
+    const UProperty* const OwningVehicle = ProjectileClass ? ProjectileClass->FindPropertyByName(FName(L"OwningVehicle", FNAME_Find)) : nullptr;
+    const UStructProperty* const AttachedInfo = StructMember(ProjectileClass, L"AttachedInfo");
+    const UStructProperty* const Hit = AttachedInfo ? StructMember(AttachedInfo->Struct, L"Hit") : nullptr;
+    const UStructProperty* const Location = Hit ? StructMember(Hit->Struct, L"Location") : nullptr;
+    const UStructProperty* const Normal = Hit ? StructMember(Hit->Struct, L"Normal") : nullptr;
+    if (!OwningVehicle || !Location || !Normal)
+    {
+        UE_LOG(LogFortVehicle, Error, TEXT("Finder: AFortOctopusTowhookAttachableProjectile's AttachedInfo or OwningVehicle not found, the Baller's grapple attach is not restored"));
+        return;
+    }
+    const ptrdiff_t HitOffset = AttachedInfo->GetOffset_ForInternal() + Hit->GetOffset_ForInternal();
+    TowhookProjectileOffsets = { OwningVehicle->GetOffset_ForInternal(), HitOffset + Location->GetOffset_ForInternal(), HitOffset + Normal->GetOffset_ForInternal() };
+    uint8_t* const Site = Natives::AFortOctopusTowhookAttachableProjectile_OnRep_ReplicatedAttachedInfo_CanAttachCall;
+    CanAttachTowhookOG = reinterpret_cast<decltype(CanAttachTowhookOG)>(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(Site), 1, 5));
+    Hooks::RedirectCall(L"AFortOctopusTowhookAttachableProjectile::OnRep_ReplicatedAttachedInfo -> AFortOctopusVehicle::SetTowhookAttachState (behind its check)", Site,
+        reinterpret_cast<void*>(&CanAttachTowhookCall));
 }
 
 void AFortOctopusVehicle::SetTowhookAttachStateCall(AFortOctopusVehicle* This, const TWeakObjectPtr<UPrimitiveComponent>& Component, const FVector& WorldLocation, const FVector& WorldNormal)

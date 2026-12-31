@@ -118,6 +118,9 @@ public:
     DefineBitfieldUProperty(bPlayedDying)
     // Set on the server as the pawn dies (replicated: HandleIsDying).
     DefineBitfieldUProperty(bIsDying)
+    DefineBitfieldUProperty(bUseBaseChanged)
+    // 21.40's bAIIgnoreAll, unreflected: the bit before bUseBaseChanged (15.50 +0x538, mask 1).
+    bool IsIgnoredByAllAI() const { return Member_bUseBaseChanged.IsAvailable() && (*(reinterpret_cast<const uint8_t*>(this) + Member_bUseBaseChanged.GetOffsetChecked()) & 1) != 0; }
     // Not on 8.51, on 9.41: the pawn of a player who left the match, left standing for a minute.
     // AFortPlayerControllerAthena::PawnLeavingGame (9.41 0x11BF6A0) sets it as it gives the pawn to an AFortDisconnectedAIController.
     DefineBitfieldUProperty(bIsDisconnectedPawn)

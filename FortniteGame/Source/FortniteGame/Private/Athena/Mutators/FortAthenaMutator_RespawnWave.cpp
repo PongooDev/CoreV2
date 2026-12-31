@@ -406,7 +406,7 @@ void AFortAthenaMutator_RespawnWave::HookVTables()
     // member itself.
     UFunction* const LaunchedFunction = FindStaticFunction_OnWaveLaunched();
     const uintptr_t LaunchedTarget = LaunchedFunction ? Finder::ParameterlessExecTarget(reinterpret_cast<uintptr_t>(LaunchedFunction->GetNativeFunc())) : 0;
-    const bool bLaunchedStripped = LaunchedFunction && (Finder::StrippedBodyCall(LaunchedFunction, &Finder::IsStubFunction) || (LaunchedTarget && Finder::IsStubFunction(LaunchedTarget)));
+    const bool bLaunchedStripped = LaunchedFunction && (Finder::ExecHasNoBody(LaunchedFunction) || Finder::StrippedBodyCall(LaunchedFunction, &Finder::IsStubFunction) || (LaunchedTarget && Finder::IsStubFunction(LaunchedTarget)));
     if (bLaunchedStripped)
     {
         LaunchedFunction->SetNativeFunc(&execOnWaveLaunched);

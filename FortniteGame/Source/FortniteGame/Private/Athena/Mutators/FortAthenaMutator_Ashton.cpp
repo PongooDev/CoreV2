@@ -253,7 +253,7 @@ void AFortAthenaMutator_Ashton::HookNatives()
     // 9.20 (CL-6822798) binds the handler by name only, with no lea of its address (BeginPlay 0x11864C0): the exec
     // (0x1B46790) calling the stub (0x352C30) shows it stripped.
     UFunction* PickupSpawnedAndReady = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortAthenaMutator_Ashton:OnPickupSpawnedAndReady");
-    bool bPickupSpawnedAndReadyStripped = Sites.PickupSpawnedAndReadyLea != nullptr;
+    bool bPickupSpawnedAndReadyStripped = Sites.PickupSpawnedAndReadyLea != nullptr || Finder::ExecHasNoBody(PickupSpawnedAndReady);
     for (const auto& [Site, Target] : !bPickupSpawnedAndReadyStripped && PickupSpawnedAndReady && PickupSpawnedAndReady->GetNativeFunc()
         ? Finder::DecodedDirectCalls(reinterpret_cast<uintptr_t>(PickupSpawnedAndReady->GetNativeFunc())) : std::vector<std::pair<uintptr_t, uintptr_t>>{})
     {

@@ -8,6 +8,7 @@
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/FortPlayerStateAthena.h"
 #include "Athena/FortPlaylistAthena.h"
+#include "Athena/FortSafeZoneIndicator.h"
 #include "Athena/Mutators/FortAthenaMutator.h"
 #include "Athena/Mutators/FortAthenaMutator_AI.h"
 #include "Athena/Mutators/FortAthenaMutator_SpecialEvent.h"
@@ -1213,7 +1214,8 @@ void AFortGameStateAthena::AddPlayerStateToGameMemberInfo(AFortPlayerStateAthena
     // Royale from 7.40).
     if (Finder::ResolveGameMemberAddedLive(FGameMemberInfoArray::OwningGameStateOffset()) && static_cast<AFortGameStateAthena*>(MemberInfo.OwningGameState) == this)
     {
-        Natives::FGameMemberInfo_PostReplicatedAdd(&Member, &MemberInfo);
+        void* DeltaParams[2] = { nullptr, &MemberInfo };
+        Natives::FGameMemberInfo_PostReplicatedAdd(&Member, Natives::bGameMemberInfoTakesDeltaParams ? static_cast<void*>(DeltaParams) : &MemberInfo);
     }
     AddActiveTeamNum(TeamIndex);
     ForceNetUpdate();
@@ -1278,7 +1280,8 @@ void AFortGameStateAthena::RemovePlayerStateFromGameMemberInfo(AFortPlayerStateA
         {
             continue;
         }
-        Natives::FGameMemberInfo_PreReplicatedRemove(&Member, &MemberInfo);
+        void* DeltaParams[2] = { nullptr, &MemberInfo };
+        Natives::FGameMemberInfo_PreReplicatedRemove(&Member, Natives::bGameMemberInfoTakesDeltaParams ? static_cast<void*>(DeltaParams) : &MemberInfo);
         Members.RemoveAt(Index);
         ++Removed;
     }
@@ -1582,6 +1585,54 @@ void AFortGameStateAthena::HookCallSites()
         reinterpret_cast<void*>(&AFortAthenaMutator_AI::AddManagedCharacterMovementComponentHK));
     Hooks::RedirectCall(L"AFortGameStateAthena::RemoveManagedCharacterMovementComponent -> AFortAthenaMutator_AI::FortGameStateAthena_RemoveManagedCharacterMovementComponent", Sites.RemoveMutatorCall,
         reinterpret_cast<void*>(&AFortAthenaMutator_AI::RemoveManagedCharacterMovementComponentHK));
+#endif
+}
+
+static void (*SetSafeZoneTimerPausedNative)(AFortGameStateAthena* This, bool bShouldPause) = nullptr;
+
+// 21.40's AFortGameStateAthena::SetSafeZoneTimerPaused (0x14903A840): the build's own body, then the line it lost.
+static void SetSafeZoneTimerPausedCall(AFortGameStateAthena* GameState, bool bShouldPause)
+{
+    SetSafeZoneTimerPausedNative(GameState, bShouldPause);
+    if (AFortSafeZoneIndicator* const Indicator = GameState->SafeZoneIndicator)
+    {
+        Indicator->OnSafeZoneTimerPauseChanged(GameState->SafeZonePauseTime >= 0.0f);
+    }
+}
+
+void AFortGameStateAthena::HookSafeZoneTimerPause()
+{
+#if WITH_SERVER_CODE
+    if (!HasSafeZoneIndicator() || !Member_SafeZonePauseTime.IsAvailable() || !Member_PlaylistEndTime.IsAvailable())
+    {
+        return;
+    }
+    // 16.00: SafeZonePauseTime = -1 is mov dword ptr [reg+12B8h], 0BF800000h in two functions, this one (0x42DEF16) and
+    // EndPlay (0x3129241), which only its vtables hold. The game mode's SetSafeZonePaused (0x42B82A3) and its safe zone
+    // update at the playlist's last zone (0x42CA1FD) call this one.
+    const int32_t Offset = static_cast<int32_t>(Member_SafeZonePauseTime.GetOffsetChecked());
+    const int32_t Pattern[] = { 0xC7, -1, Offset & 0xFF, (Offset >> 8) & 0xFF, (Offset >> 16) & 0xFF, (Offset >> 24) & 0xFF, 0x00, 0x00, 0x80, 0xBF };
+    TArray<uintptr_t> Functions;
+    for (uintptr_t Site = Finder::FindBytes(Finder::TextBegin(), Finder::TextEnd(), Pattern, std::size(Pattern)); Site;
+         Site = Finder::FindBytes(Site + 1, Finder::TextEnd(), Pattern, std::size(Pattern)))
+    {
+        const uintptr_t Function = Finder::FunctionStart(Site);
+        if (Function && !Functions.Contains(Function) && Finder::ReadsMemberAt(Function, static_cast<int32_t>(Member_PlaylistEndTime.GetOffsetChecked()))
+            && Finder::ReadOnlySlotsHolding(Function).empty() && !Finder::CallsTo(Function, true).empty())
+        {
+            Functions.Add(Function);
+        }
+    }
+    if (Functions.Num() != 1)
+    {
+        UE_LOG(LogFortGameStateAthena, Warning, TEXT("Finder: AFortGameStateAthena::SetSafeZoneTimerPaused not found (%d functions fit), a paused storm goes on"), Functions.Num());
+        return;
+    }
+    SetSafeZoneTimerPausedNative = reinterpret_cast<decltype(SetSafeZoneTimerPausedNative)>(Functions[0]);
+    for (const uintptr_t Call : Finder::CallsTo(Functions[0], true))
+    {
+        Hooks::RedirectCall(L"AFortGameStateAthena::SetSafeZoneTimerPaused", reinterpret_cast<uint8_t*>(Call), reinterpret_cast<void*>(&SetSafeZoneTimerPausedCall));
+    }
 #endif
 }
 

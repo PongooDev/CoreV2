@@ -3,6 +3,7 @@
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortSafeZoneIndicatorFuture.h"
+#include "Athena/Mutators/FortAthenaMutator_SpecialEvent.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "Hooks.h"
@@ -75,6 +76,22 @@ void AFortSafeZoneIndicator::OnSafeZoneTimerPauseChanged(bool bPaused)
     TimeRemainingWhenPhasePaused = -1.0f;
 }
 
+void AFortSafeZoneIndicator::SetPhaseTimes(float WaitTime, float ShrinkTime)
+{
+    if (WaitTime < 0.0f)
+    {
+        return;
+    }
+    OffsetShrinkTimesFromServerTime(WaitTime);
+    SetShrinkDuration(ShrinkTime);
+}
+
+void AFortSafeZoneIndicator::StartShrinkNow(float ShrinkDuration)
+{
+    OffsetShrinkTimesFromServerTime(0.0f);
+    SetShrinkDuration(ShrinkDuration);
+}
+
 // Epic's body is in no build Core has. The client's half (AFortSafeZoneIndicatorFuture's PostNetReceive, 14.40 0x2183870)
 // copies the same two members back into the indicator.
 void AFortSafeZoneIndicator::RequestFutureReplication()
@@ -124,6 +141,10 @@ void AFortSafeZoneIndicator::HookCallSites()
     if (!Finder::ResolveFortSafeZoneIndicatorLive(AFortGameModeAthena::SafeZoneIndicatorOffset(), AFortGameStateAthena::SafeZoneIndicatorOffset(),
         bFutureReplicator ? Member_NextNextCenter.GetOffsetChecked() : -1, bFutureReplicator ? Member_NextNextRadius.GetOffsetChecked() : -1, Calls))
     {
+        bPhaseTimesMissing = true;
+        AFortGameModeAthena::HookSafeZoneCommands();
+        AFortGameStateAthena::HookSafeZoneTimerPause();
+        AFortAthenaMutator_SpecialEvent::HookShrinkSafeZone();
         return;
     }
     for (uint8_t* const Call : Calls.OffsetShrinkTimesFromServerTime)
@@ -141,6 +162,7 @@ void AFortSafeZoneIndicator::HookCallSites()
     for (uint8_t* const Call : Calls.RequestFutureReplication)
     {
         Hooks::RedirectCall(L"AFortSafeZoneIndicator::RequestFutureReplication", Call, reinterpret_cast<void*>(&RequestFutureReplicationCall));
+        bFutureReplicationRequested = true;
     }
 #endif
 }

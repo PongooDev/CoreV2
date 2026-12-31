@@ -1103,7 +1103,7 @@ void AFortPawn::HookEmoteNatives()
             ExecNative = Target >= Finder::TextBegin() && Target < Finder::TextEnd() ? Target : 0;
         }
     }
-    if (!ExecNative || !Finder::IsStubFunction(ExecNative))
+    if (!Finder::ExecHasNoBody(Function) && (!ExecNative || !Finder::IsStubFunction(ExecNative)))
     {
         UE_LOG(LogFort, Log, TEXT("Finder: AFortPawn::MovingEmoteStopped is %s in this build (exec +0x%llX)"), ExecNative ? L"native" : L"not a tail jump",
             Exec ? Exec - Finder::ImageBase() : 0);

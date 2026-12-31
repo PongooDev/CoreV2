@@ -239,10 +239,15 @@ void AFortAthenaMutator_Wax::HookPlayerSetup()
     TArray<uintptr_t> Seen;
     for (const auto& [Site, Target] : Finder::DecodedDirectCalls(Finder::Unthunk(reinterpret_cast<uintptr_t>(VTable[DeadPawnIndex]))))
     {
+        // 16.00 (CL 15685441, 0x43FF5C8) adds the eliminator's through a function of its own (0x43FD7B4): one call is left here
+        // (0x43FF92A, SetTokensForPlayer 0x4412BD0).
         if (!Seen.Contains(Target))
         {
             Seen.Add(Target);
-            continue;
+            if (!Finder::HasColdPieces())
+            {
+                continue;
+            }
         }
         bool bAsks = false;
         for (const int32_t Displacement : Target == Found ? std::vector<int32_t>() : Finder::DecodedVirtualCallDisplacements(Target))

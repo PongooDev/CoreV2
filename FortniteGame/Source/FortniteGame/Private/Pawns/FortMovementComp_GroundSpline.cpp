@@ -419,13 +419,13 @@ void UFortMovementComp_GroundSpline::HookNatives()
     if (HasSplineLocationData() && (Natives::FFrame_Step || Finder::ResolveScriptFrame()))
     {
         UFunction* const SetSplineFunction = FindStaticFunction_SetSpline();
-        if (SetSplineFunction && Finder::StrippedBodyCall(SetSplineFunction, &Finder::IsStubFunction))
+        if (SetSplineFunction && Finder::HasStrippedBody(SetSplineFunction))
         {
             SetSplineFunction->SetNativeFunc(&execSetSpline);
             UE_LOG(LogFortGroundSpline, Log, TEXT("Hook UFortMovementComp_GroundSpline::SetSpline: native"));
         }
         UFunction* const TeleportFunction = FindStaticFunction_TeleportToDistanceOnSpline();
-        if (TeleportFunction && Finder::StrippedBodyCall(TeleportFunction, &Finder::IsStubFunction))
+        if (TeleportFunction && Finder::HasStrippedBody(TeleportFunction))
         {
             TeleportFunction->SetNativeFunc(&execTeleportToDistanceOnSpline);
             UE_LOG(LogFortGroundSpline, Log, TEXT("Hook UFortMovementComp_GroundSpline::TeleportToDistanceOnSpline: native"));
@@ -440,7 +440,7 @@ void UFortMovementComp_GroundSpline::HookNatives()
     {
         return;
     }
-    if (!Finder::StrippedBodyCall(Function, &Finder::IsStubFunction))
+    if (!Finder::HasStrippedBody(Function))
     {
         UE_LOG(LogFortGroundSpline, Log, TEXT("Finder: UFortMovementComp_GroundSpline::SetTargetSpeeds has no stripped body in this build, left alone"));
         return;

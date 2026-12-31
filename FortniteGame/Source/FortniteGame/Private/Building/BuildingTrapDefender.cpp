@@ -317,7 +317,7 @@ void ABuildingTrapDefender::HookNatives()
              MakeTuple(FindStaticFunction_TakeWeaponAwayFromDefender(), &execTakeWeaponAwayFromDefender, L"ABuildingTrapDefender::TakeWeaponAwayFromDefender") })
     {
         uint8_t* NativeCall = Function ? Finder::ImplementationCall(Function) : nullptr;
-        if (!NativeCall || !Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5)))
+        if (!Finder::ExecHasNoBody(Function) && (!NativeCall || !Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(NativeCall), 1, 5))))
         {
             UE_LOG(LogFortTraps, Log, TEXT("Finder: %s is native in this build"), Name);
             continue;

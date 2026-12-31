@@ -18,6 +18,7 @@
 #include "Hooks.h"
 #include "Natives.h"
 #include "ObjectLayout.h"
+#include "Items/FortInventory.h"
 #include "Items/FortItem.h"
 #include "Items/FortItemDefinition.h"
 #include "Kismet/KismetSystemLibrary.h"
@@ -942,6 +943,28 @@ void AFortAthenaMutator_ItemDropOnDeath::DropBotItemsOnDeath(AFortPawn* DeadPawn
         UFortKismetLibrary::K2_SpawnPickupInWorld(reinterpret_cast<UObject*>(DeadPawn), Dropped[Index], DropCounts[Index], Location, Direction, 0, true, true, false);
     }
     UE_LOG(LogFort, Log, TEXT("ItemDropOnDeath: %s leaves %d stacks of ammo and items where it died"), *reinterpret_cast<UObject*>(DeadPawn)->GetName(), NumDrops);
+#endif
+}
+
+void AFortAthenaMutator_ItemDropOnDeath::DropPlayerItemsOnDeath(AFortAthenaMutator_ItemDropOnDeath* This, AFortPawn* DeadPawn)
+{
+#if WITH_SERVER_CODE
+    TMap<UFortItemDefinition*, int32_t> Ammo;
+    AFortPlayerController* const Controller = DeadPawn ? Cast<AFortPlayerController>(reinterpret_cast<UObject*>(static_cast<AController*>(DeadPawn->Controller))) : nullptr;
+    if (AFortInventory* const Inventory = Controller ? static_cast<AFortInventory*>(Controller->WorldInventory) : nullptr)
+    {
+        for (UFortWorldItem* Item : static_cast<FFortItemList&>(Inventory->Inventory).ItemInstances)
+        {
+            const FFortItemEntry* const Entry = Item ? &static_cast<FFortItemEntry&>(Item->ItemEntry) : nullptr;
+            UFortItemDefinition* const Definition = Entry ? static_cast<UFortItemDefinition*>(Entry->ItemDefinition) : nullptr;
+            const uint8_t ItemType = Definition ? static_cast<uint8_t>(Definition->ItemType) : Reflection::InvalidEnumValue;
+            if (ItemType != Reflection::InvalidEnumValue && ItemType == EFortItemType::GetAmmo() && Entry->Count > 0)
+            {
+                Ammo.FindOrAdd(Definition) += Entry->Count;
+            }
+        }
+    }
+    This->DropBotItemsOnDeath(DeadPawn, Ammo);
 #endif
 }
 

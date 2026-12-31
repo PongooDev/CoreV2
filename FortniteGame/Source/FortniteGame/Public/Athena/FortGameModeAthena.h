@@ -80,6 +80,8 @@ class AFortGameModeAthena : public AFortGameModeZone
 public:
     DefineUProperty(int32_t, SafeZonePhase)
     DefineUProperty(AFortSafeZoneIndicator*, SafeZoneIndicator)
+    // Seconds a Creative server gives its players as it shuts down.
+    DefineOptionalUProperty(int32_t, CreativeModeGracefulShutdownTime)
     static ptrdiff_t SafeZoneIndicatorOffset() { return Member_SafeZoneIndicator.IsAvailable() ? Member_SafeZoneIndicator.GetOffsetChecked() : -1; }
     // Each safe zone's center, picked when the storm starts (index: the phase).
     DefineUProperty(TArray<FVector>, SafeZoneLocations)
@@ -623,6 +625,9 @@ public:
 
     static void HookVTables();
     static void HookCallSites();
+    // 16.00 (CL-15685441), only where AFortSafeZoneIndicator::bPhaseTimesMissing: what lost the indicator's setters with the empty
+    // function, Exec's SKIPSHRINKSAFEZONE and STARTSHRINKSAFEZONE and GracefulShutdownInitiated's shrink.
+    static void HookSafeZoneCommands();
     static void HookBuildingVTables();
     // Restores OnGivenMatchAssignment in the Battle Royale game modes whose slot is the shared empty function (5.30).
     static void HookMatchAssignmentVTables();

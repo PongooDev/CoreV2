@@ -164,6 +164,9 @@ private:
     static void FinishWorldInitializationHK(AFortGameModeZone* This, AFortWorldManager* WorldManager);
     static void SubclassFinishWorldInitializationHK(AFortGameModeZone* This, AFortWorldManager* WorldManager);
     static void CreateAIDirectorHK(AFortGameModeZone* This);
+    // AFortGameModeAthena's own CreateAIDirector where the build has its Super:: call inlined away (16.00).
+    static inline void (*AthenaCreateAIDirectorOG)(AFortGameModeZone* This) = nullptr;
+    static void AthenaCreateAIDirectorHK(AFortGameModeZone* This);
     static inline void (*PostInitializeComponentsOG)(AFortGameModeZone* This) = nullptr;
     static void PostInitializeComponentsHK(AFortGameModeZone* This);
     static inline APlayerController* (*LoginOG)(AFortGameModeZone* This, UPlayer* NewPlayer, ENetRole InRemoteRole, const FString& Portal, const FString& Options, const FUniqueNetIdRepl& UniqueId, FString& ErrorMessage) = nullptr;

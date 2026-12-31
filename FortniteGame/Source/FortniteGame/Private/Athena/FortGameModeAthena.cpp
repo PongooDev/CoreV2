@@ -22,6 +22,7 @@
 #include "Athena/FortPlaylistAthena.h"
 #if WITH_SERVER_CODE
 #include "FortDagwoodVehicle.h"
+#include "FortGameStateComponent_Crafting.h"
 #endif
 #include "FortGameFeaturePluginManager.h"
 #include "FortGlobals.h"
@@ -65,6 +66,7 @@
 #include "Player/FortControllerComponent_InventoryService.h"
 #include "Misc/Char.h"
 #include "Misc/CommandLine.h"
+#include "Misc/OutputDevice.h"
 #include "Misc/Parse.h"
 #include "Athena/FortGameSessionDedicatedAthena.h"
 #include "Athena/FortGameStateAthena.h"
@@ -4718,6 +4720,7 @@ void AFortGameModeAthena::ApplyPlaylistDataTables()
     for (const UFortGameFeatureData* const FeatureData : GameFeatures)
     {
         FeatureData->ApplyPlaylistGameData(PlaylistTags);
+        FeatureData->ApplyPlaylistBaseTables(PlaylistTags);
     }
     UpdateNestedGameData(this);
     Natives::AFortGameModeAthena_ApplyPlaylistDataTables(this);
@@ -5016,6 +5019,14 @@ static void AfterCurrentPlaylistLoaded(AFortGameModeAthena* Athena)
     SpawnMapItemsFromPlaylist(Athena);
     SetUpFillFloors(Athena);
     UFortQuestManager::PrepareXPEventTable(Athena->GetWorld());
+#if WITH_SERVER_CODE
+    // 16.00+: where Epic's UFortAsyncAction_CurrentPlaylistReady would call it, with the playlist's loot tables in.
+    AFortGameStateAthena* const GameState = AthenaGameStateOf(Athena);
+    if (UFortGameStateComponent_Crafting* const Crafting = UFortGameStateComponent_Crafting::FindFor(GameState))
+    {
+        Crafting->OnPlaylistDataReady(GameState);
+    }
+#endif
 }
 
 namespace
@@ -5780,6 +5791,7 @@ static void RunGamePhase(AFortGameModeAthena* Athena)
         ClearGameModeTimer(Athena, Events.PlaylistTimer);
         SpawnWaitingVendingMachines(Athena, L"from the default tables: the bus is under way and the game state has no playlist");
         ABuildingContainer::InitializeWaitingFloorLoot(Athena->GetWorld(), L"from the default tables: the bus is under way and the game state has no playlist");
+        ABuildingContainer::LogChestsWithOwnLoot(Athena->GetWorld());
     }
     else if (Phase == EAthenaGamePhase::GetWarmup())
     {
@@ -6034,6 +6046,20 @@ void AFortGameModeAthena::HandleSafeZoneUpdated()
     {
         UpdateFloatingPlayers(this);
     }
+    // What 16.00's StartNewSafeZonePhase lost before it broadcasts this (AFortSafeZoneIndicator::bPhaseTimesMissing).
+    AFortSafeZoneIndicator* const Indicator = SafeZoneIndicator;
+    AFortGameStateAthena* const GameState = Indicator && AFortSafeZoneIndicator::bPhaseTimesMissing && AFortAthenaMapInfo::HasSafeZoneDefinition() ? AthenaGameStateOf(this) : nullptr;
+    AFortAthenaMapInfo* const MapInfo = GameState ? static_cast<AFortAthenaMapInfo*>(GameState->MapInfo) : nullptr;
+    if (MapInfo)
+    {
+        const FFortSafeZoneDefinition& Definition = MapInfo->SafeZoneDefinition;
+        const float Level = static_cast<float>(static_cast<int32_t>(SafeZonePhase));
+        Indicator->SetPhaseTimes(Definition.WaitTime.GetValueAtLevel(Level), Definition.ShrinkTime.GetValueAtLevel(Level));
+    }
+    if (Indicator && AFortSafeZoneIndicator::HasFutureReplicator() && !AFortSafeZoneIndicator::bFutureReplicationRequested)
+    {
+        Indicator->RequestFutureReplication();
+    }
     ReportGamePhaseStep(this, L"a new storm circle");
     // Food Fight (6.30): the storm has its circles now, which the restaurants stand around.
     AFortAthenaMutator_Barrier::ForEachBarrierMutator(this, [](AFortAthenaMutator_Barrier* Barrier, AFortGameModeAthena* GameMode, uint8_t) { Barrier->OnSafeZoneUpdated(GameMode); }, 0);
@@ -6223,7 +6249,7 @@ static void PlaceTeamAtEnd(AFortGameModeAthena* GameMode, uint8_t Team, int32_t 
             Natives::AFortPlayerControllerAthena_SetTeamPlace(Controller, Placement);
         }
         State->Place = Placement;
-        if (Natives::AFortPlayerStateAthena_GetSecondsAlive && static_cast<int32_t>(State->SecondsAlive) <= 0)
+        if (AFortPlayerStateAthena::HasGetSecondsAlive() && static_cast<int32_t>(State->SecondsAlive) <= 0)
         {
             State->SecondsAlive = State->GetSecondsAlive();
         }
@@ -8013,6 +8039,98 @@ void AFortGameModeAthena::HookCallSites()
         }
         UFortAthenaMutator_PlayerBotSpawningPolicyData::HookVTables();
     }
+}
+
+// FExec's one virtual after its destructor, in the game mode's second vtable; This is the FExec part (16.00 +0xA18).
+static bool (*ExecNative)(void* This, UWorld* World, const wchar_t* Cmd, FOutputDevice& Ar) = nullptr;
+
+// AFortGameModeAthena::Exec. The build's (16.00 0x16C9C74) still takes both commands and answers true.
+static bool ExecHK(void* This, UWorld* World, const wchar_t* Cmd, FOutputDevice& Ar)
+{
+    if (!ExecNative(This, World, Cmd, Ar))
+    {
+        return false;
+    }
+    AFortGameModeAthena* const GameMode = World && Cmd ? Cast<AFortGameModeAthena>(static_cast<UObject*>(World->GetAuthGameMode())) : nullptr;
+    AFortSafeZoneIndicator* const Indicator = GameMode ? GameMode->SafeZoneIndicator : nullptr;
+    AFortGameStateAthena* const GameState = Indicator ? AthenaGameStateOf(GameMode) : nullptr;
+    if (!GameState)
+    {
+        return true;
+    }
+    // 15.50 0x22F4AB6 and 0x22F4B01.
+    if (FParse::Command(&Cmd, TEXT("SKIPSHRINKSAFEZONE")))
+    {
+        Indicator->StartShrinkNow(AFortSafeZoneIndicator::SkippedShrinkDuration);
+    }
+    else if (FParse::Command(&Cmd, TEXT("STARTSHRINKSAFEZONE")) && GameState->GetServerWorldTimeSeconds() < Indicator->SafeZoneStartShrinkTime)
+    {
+        Indicator->OffsetShrinkTimesFromServerTime(0.0f);
+    }
+    return true;
+}
+
+static void (*GracefulShutdownInitiatedNative)(AFortGameModeAthena* This) = nullptr;
+
+// AFortGameModeAthena::GracefulShutdownInitiated, whose two arguments 16.00 (0x42A0FD8) dropped: a Creative playlist's storm that
+// hasn't begun to move does so now, for as long as the players have left (15.50 0x2301C2B to 0x2301CBB).
+static void GracefulShutdownInitiatedCall(AFortGameModeAthena* GameMode)
+{
+    GracefulShutdownInitiatedNative(GameMode);
+    AFortSafeZoneIndicator* const Indicator = GameMode->SafeZoneIndicator;
+    AFortGameStateAthena* const GameState = Indicator ? AthenaGameStateOf(GameMode) : nullptr;
+    UFortPlaylistAthena* const Playlist = GameState ? GameState->GetCurrentPlaylist() : nullptr;
+    const UFortGlobals* const Globals = Playlist ? UFortGlobals::Get() : nullptr;
+    if (Globals && Globals->bEnableCreativeMode && UFortPlaylistAthena::HasEnableCreativeMode() && Playlist->bEnableCreativeMode
+        && Indicator->SafeZoneStartShrinkTime > GameState->GetServerWorldTimeSeconds())
+    {
+        Indicator->StartShrinkNow(static_cast<float>(static_cast<int32_t>(GameMode->CreativeModeGracefulShutdownTime)));
+    }
+}
+
+void AFortGameModeAthena::HookSafeZoneCommands()
+{
+#if WITH_SERVER_CODE
+    uintptr_t Exec = 0;
+    for (const uintptr_t Site : Finder::StringRefs(L"SKIPSHRINKSAFEZONE"))
+    {
+        const uintptr_t Function = Finder::FunctionStart(Site);
+        Exec = Function && !Finder::ReadOnlySlotsHolding(Function).empty() ? Function : Exec;
+    }
+    if (!Exec)
+    {
+        UE_LOG(LogFortGameModeAthena, Warning, TEXT("Finder: AFortGameModeAthena::Exec not found, the storm's console commands do nothing"));
+        return;
+    }
+    for (void** const Slot : Finder::ReadOnlySlotsHolding(Exec))
+    {
+        Hooks::SwapVTable(L"AFortGameModeAthena::Exec", Slot, 0, reinterpret_cast<void*>(&ExecHK), reinterpret_cast<void**>(&ExecNative));
+    }
+
+    // FAKEGRACEFULSHUTDOWN's call in Exec (16.00 0x30FE1C5); the dedicated session's GracefulShutdown (0x483F97D) is the other.
+    if (!Member_CreativeModeGracefulShutdownTime.IsAvailable() || !Member_SafeZoneIndicator.IsAvailable())
+    {
+        return;
+    }
+    for (const std::pair<uintptr_t, uintptr_t>& Call : Finder::DecodedDirectCalls(Exec))
+    {
+        if (Finder::ReadsMemberAt(Call.second, static_cast<int32_t>(Member_CreativeModeGracefulShutdownTime.GetOffsetChecked()))
+            && Finder::ReadsMemberAt(Call.second, static_cast<int32_t>(Member_SafeZoneIndicator.GetOffsetChecked())))
+        {
+            GracefulShutdownInitiatedNative = reinterpret_cast<decltype(GracefulShutdownInitiatedNative)>(Call.second);
+            break;
+        }
+    }
+    if (!GracefulShutdownInitiatedNative)
+    {
+        UE_LOG(LogFortGameModeAthena, Warning, TEXT("Finder: AFortGameModeAthena::GracefulShutdownInitiated not found"));
+        return;
+    }
+    for (const uintptr_t Call : Finder::CallsTo(reinterpret_cast<uintptr_t>(GracefulShutdownInitiatedNative), true))
+    {
+        Hooks::RedirectCall(L"AFortGameModeAthena::GracefulShutdownInitiated", reinterpret_cast<uint8_t*>(Call), reinterpret_cast<void*>(&GracefulShutdownInitiatedCall));
+    }
+#endif
 }
 
 // The manager CreateServerBotManagerForPlaylist made, until CreateServerBotManager starts it. Core's, not a member of Epic's.

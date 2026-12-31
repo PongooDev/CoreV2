@@ -14,6 +14,9 @@
 #include "Pawns/FortPawn.h"
 #include "Templates/Casts.h"
 #include "TimerManager.h"
+#include "UObject/Class.h"
+#include "UObject/UObjectGlobals.h"
+#include "UObject/UnrealType.h"
 #include "UObject/WeakObjectPtr.h"
 #include "Logging/LogMacros.h"
 
@@ -166,6 +169,27 @@ float UFortAbilitySystemComponent::PlaySharedAnimHK(UFortAbilitySystemComponent*
     return This->PlaySharedAnim(AnimatingAbility, ActivationInfo, SharedAnim);
 }
 
+static void (*PlaySharedAnimInlinedOG[2])(UObject* Task) = {};
+
+template <int32_t Index>
+void UFortAbilitySystemComponent::PlaySharedAnimInlinedHK(UObject* Task)
+{
+#if WITH_SERVER_CODE
+    // The task has just set the system's RepSharedAnimInfo to its animation.
+    static UClass* const TaskClass = FindObject<UClass>(nullptr, L"/Script/GameplayAbilities.AbilityTask");
+    static UProperty* const AbilityProperty = TaskClass ? TaskClass->FindPropertyByName(FName(L"Ability", FNAME_Find)) : nullptr;
+    static UProperty* const SystemProperty = TaskClass ? TaskClass->FindPropertyByName(FName(L"AbilitySystemComponent", FNAME_Find)) : nullptr;
+    const uint8_t* const Memory = reinterpret_cast<const uint8_t*>(Task);
+    UGameplayAbility* const Ability = AbilityProperty ? *reinterpret_cast<UGameplayAbility* const*>(Memory + AbilityProperty->GetOffset_ForInternal()) : nullptr;
+    UFortAbilitySystemComponent* const System = SystemProperty ? *reinterpret_cast<UFortAbilitySystemComponent* const*>(Memory + SystemProperty->GetOffset_ForInternal()) : nullptr;
+    if (Ability && System)
+    {
+        System->SetGameplayTimersFromAnimInfo(Ability, System->RepSharedAnimInfo);
+    }
+#endif
+    PlaySharedAnimInlinedOG[Index](Task);
+}
+
 void UFortAbilitySystemComponent::HookCallSites()
 {
 #if WITH_SERVER_CODE
@@ -176,6 +200,16 @@ void UFortAbilitySystemComponent::HookCallSites()
     for (uint8_t* Call : Natives::UFortAbilitySystemComponent_PlaySharedAnimCalls)
     {
         Hooks::RedirectCall(L"UFortAbilityTask PlayAnim -> UFortAbilitySystemComponent::PlaySharedAnim", Call, reinterpret_cast<void*>(&PlaySharedAnimHK));
+    }
+    const std::vector<uint8_t*>& InlinedCalls = Natives::UFortAbilitySystemComponent_PlaySharedAnimInlinedCalls;
+    if (InlinedCalls.size() == 2)
+    {
+        void* const Replacements[] = { reinterpret_cast<void*>(&PlaySharedAnimInlinedHK<0>), reinterpret_cast<void*>(&PlaySharedAnimInlinedHK<1>) };
+        for (int32_t Index = 0; Index < 2; ++Index)
+        {
+            PlaySharedAnimInlinedOG[Index] = reinterpret_cast<void (*)(UObject*)>(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(InlinedCalls[Index]), 1, 5));
+            Hooks::RedirectCall(L"UFortAbilityTask PlayAnim: after the inlined PlaySharedAnim", InlinedCalls[Index], Replacements[Index]);
+        }
     }
 #endif
 }

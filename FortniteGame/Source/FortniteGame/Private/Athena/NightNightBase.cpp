@@ -104,6 +104,10 @@ void ANightNightBase::HookNatives()
     // Stripped when the exec's first call or tail jump goes to an empty function.
     auto IsStripped = [](UFunction* Function)
     {
+        if (Finder::ExecHasNoBody(Function))
+        {
+            return true;
+        }
         const uintptr_t Exec = reinterpret_cast<uintptr_t>(Function->GetNativeFunc());
         for (uintptr_t Site = Exec; Exec && Site < Exec + 0x40; ++Site)
         {

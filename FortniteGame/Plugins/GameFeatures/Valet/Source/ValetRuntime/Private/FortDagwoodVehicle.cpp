@@ -188,6 +188,24 @@ void AFortDagwoodVehicle::BreakDamageablePartCall(AFortDagwoodVehicle* This, con
     This->BreakDamageablePart(ShapeName);
 }
 
+// 16.00 (CL-15685441 0xF4743C) inlines that empty call away: what is left of it is the question before it, whether the
+// seat's rider leans out (0x2E1D73A, on the authority only; its first argument is unused and left unset).
+bool AFortDagwoodVehicle::IsPassengerLeaningCall(void* Unused, AFortPlayerPawn* Pawn)
+{
+    const bool bLeaning = IsPassengerLeaningOG(Unused, Pawn);
+    AFortDagwoodVehicle* const Car = bLeaning ? Cast<AFortDagwoodVehicle>(reinterpret_cast<UObject*>(Pawn->GetVehicleActor())) : nullptr;
+    const int32_t NumSeats = Car ? static_cast<const TArray<FName>&>(Car->SeatToWindowShapeNames).Num() : 0;
+    for (int32_t SeatIdx = 0; SeatIdx < NumSeats; ++SeatIdx)
+    {
+        if (reinterpret_cast<AFortPlayerPawn*>(Car->GetPawnAtSeat(SeatIdx)) == Pawn)
+        {
+            Car->BreakDamageablePart(static_cast<const TArray<FName>&>(Car->SeatToWindowShapeNames)[SeatIdx]);
+            break;
+        }
+    }
+    return bLeaning;
+}
+
 void AFortDagwoodVehicle::HookCallSites()
 {
 #if WITH_SERVER_CODE
@@ -201,6 +219,12 @@ void AFortDagwoodVehicle::HookCallSites()
         const uintptr_t Function = Finder::FunctionStart(Ref);
         uint8_t* const Site = Function ? Finder::StrippedCallIn(Function, &Finder::IsStubFunction) : nullptr;
         Call = Call ? Call : Site;
+    }
+    if (uint8_t* const LeaningCall = !Call && Member_SeatToWindowShapeNames.IsAvailable() && HasGetPawnAtSeat() ? Finder::PassengerLeaningCall() : nullptr)
+    {
+        IsPassengerLeaningOG = reinterpret_cast<decltype(IsPassengerLeaningOG)>(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(LeaningCall), 1, 5));
+        Hooks::RedirectCall(L"AFortDagwoodVehicle::UpdatePassengersLeaning -> BreakDamageablePart", LeaningCall, reinterpret_cast<void*>(&IsPassengerLeaningCall));
+        return;
     }
     if (!Call)
     {

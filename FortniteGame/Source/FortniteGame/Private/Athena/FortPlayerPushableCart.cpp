@@ -515,7 +515,7 @@ void AFortPlayerPushableCart::HookNatives()
     UFunction* const Add = FindStaticFunction_AddPlayerToPushArea();
     UFunction* const Remove = FindStaticFunction_RemovePlayerFromPushArea();
     UFunction* const Near = FindStaticFunction_SetNearCheckpoint();
-    if (!Finder::StrippedBodyCall(Add, &Finder::IsStubFunction) || !Finder::StrippedBodyCall(Remove, &Finder::IsStubFunction))
+    if (!Finder::HasStrippedBody(Add) || !Finder::HasStrippedBody(Remove))
     {
         UE_LOG(LogFortPushableCart, Log, TEXT("Finder: AFortPlayerPushableCart's AddPlayerToPushArea or RemovePlayerFromPushArea has a body in this build, left alone"));
         return;
@@ -527,7 +527,7 @@ void AFortPlayerPushableCart::HookNatives()
     }
     Add->SetNativeFunc(&execAddPlayerToPushArea);
     Remove->SetNativeFunc(&execRemovePlayerFromPushArea);
-    const bool bNearStripped = Finder::StrippedBodyCall(Near, &Finder::IsStubFunction) != nullptr;
+    const bool bNearStripped = Finder::HasStrippedBody(Near);
     if (bNearStripped)
     {
         Near->SetNativeFunc(&execSetNearCheckpoint);

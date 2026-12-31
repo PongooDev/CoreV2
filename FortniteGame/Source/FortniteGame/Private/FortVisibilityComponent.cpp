@@ -73,7 +73,7 @@ void UFortVisibilityComponent::HookVTables()
         {
             break;
         }
-        if (Entry != Base && *reinterpret_cast<const uint8_t*>(Entry) == 0xE9 && Finder::RelativeTarget(Entry, 1, 5) == Base)
+        if (Finder::OnlyCallsSuper(Entry, Base))
         {
             SuperOnlySlots.Add(Index);
         }
@@ -84,6 +84,7 @@ void UFortVisibilityComponent::HookVTables()
         UE_LOG(LogFortPlayerVisibility, Error, TEXT("Finder: UFortVisibilityComponent BeginPlay/EndPlay slots not found (%d candidates)"), SuperOnlySlots.Num());
         return;
     }
+    Natives::UActorComponent_OnUnregisterIndex = SuperOnlySlots[1];
 
     const struct
     {

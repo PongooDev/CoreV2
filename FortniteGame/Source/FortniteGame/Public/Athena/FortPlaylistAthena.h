@@ -123,6 +123,9 @@ public:
     // Playlist_Playground: 4 teams of up to 4, MaxPlayers 4). Battle Royale's player bots fill no further (CoreV2 #374).
     DefineUProperty(int32_t, MaxPlayers)
     static bool HasMaxPlayers() { return Member_MaxPlayers.IsAvailable(); }
+    // Players may join the running match (15.50: Party Royale's, Battle Lab's and Creative's playlists, no Battle Royale one).
+    DefineUProperty(bool, bAllowJoinInProgress)
+    static bool HasAllowJoinInProgress() { return Member_bAllowJoinInProgress.IsAvailable(); }
     // The options the playlist's players set in the lobby (from 6.01; Playlist_Playground's Playgrounds_UserKnobsV1),
     // none on most playlists.
     DefineUProperty(UPlaylistUserOptions*, UserOptions)
@@ -213,6 +216,9 @@ public:
     // 11.31 still asks only the session's bAllowJoinInProgress).
     DefineUProperty(bool, bAllowBackfill)
     static bool HasAllowBackfill() { return Member_bAllowBackfill.IsAvailable(); }
+    // The match has no warmup: it runs from its players' first spawn.
+    DefineUProperty(bool, bSkipWarmup)
+    static bool HasSkipWarmup() { return Member_bSkipWarmup.IsAvailable(); }
     // The AI of the playlist's match (UAthenaAISettings), which the game mode takes as its AISettings; Battle Royale's
     // own playlists have none.
     DefineUProperty(UObject*, AISettings)

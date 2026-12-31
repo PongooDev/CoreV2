@@ -2543,6 +2543,8 @@ void AFortGameModeAthena::StartMatchResults()
 // has no way to tell the server (no connection of its own to it), so the server has to ask: the next report is set
 // when the last one is answered, and a phase change reports at once.
 static constexpr float WarmupAskInterval = 30.0f;
+// A running match's own (Core-Backend takes it as gone after 15 s without one).
+static constexpr float JoinInProgressReportInterval = 5.0f;
 static constexpr float WarmupReportInterval = 1.0f;
 // How often a late player's reservation is looked at between their login and their joining the game.
 static constexpr float LatePlayerInterval = 0.1f;
@@ -3144,6 +3146,30 @@ static void ApplyWarmupLength(AFortGameModeAthena* GameMode, AFortGameStateAthen
     }
 }
 
+// The players a running match takes in progress, or 0: its playlist has bAllowJoinInProgress and bSkipWarmup (Party
+// Royale's, 12.50+: its MaxPlayers 48 on one team), so it has no warmup to be opened in (on 15.50 its game phase stays None).
+// Creative's own match is OpenCreativeMatch's. Epic's service added such players over the server's backfill connection
+// (BackfillMatch, AFortGameSessionDedicatedAthena::OnMatchmakingSessionBackfillMatchRequestV2, 15.50 0x2C2674B, which places
+// them on the beacon); Core's backend sends them by the warmup reports instead, as it does a warmup's late players, so the
+// match goes on with those.
+static int32_t JoinInProgressRoom(AFortGameModeAthena* GameMode)
+{
+    if (!UFortPlaylistAthena::HasAllowJoinInProgress() || !UFortPlaylistAthena::HasSkipWarmup() || !UFortPlaylistAthena::HasMaxPlayers()
+        || !AFortGameStateAthena::HasCurrentPlaylist() || AFortPlayerControllerAthena::IsCreativeMatch(GameMode))
+    {
+        return 0;
+    }
+    AFortGameStateAthena* GameState = AthenaGameStateOf(GameMode);
+    UFortPlaylistAthena* Playlist = GameState && GameState->GamePhase < EAthenaGamePhase::GetEndGame() ? GameState->GetCurrentPlaylist() : nullptr;
+    if (!Playlist || !Playlist->bAllowJoinInProgress || !Playlist->bSkipWarmup)
+    {
+        return 0;
+    }
+    const int32_t Capacity = MatchCapacity(GameMode);
+    const int32_t PlaylistRoom = Playlist->MaxPlayers;
+    return Capacity > 0 ? FMath::Min(PlaylistRoom, Capacity) : PlaylistRoom;
+}
+
 // Late joining: the match lets in as many players as the backend gives it room for. The game mode lets in only the
 // assigned players (OnGivenMatchAssignment, 1.9 0x42D2B0, sets MaxPlayerCount and the game session's MaxPlayers
 // from the beacon's reservations), PreLogin turning anyone else away ("Match is full", 0x4319F0) until the bus
@@ -3170,7 +3196,8 @@ static void OpenMatch(AFortGameModeAthena* GameMode, FWarmupWatch& Watch)
     }
     if (Room > GameMode->MaxPlayerCount || Room > Session->MaxPlayers)
     {
-        UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the match takes late players during its warmup, up to %d (MaxPlayerCount was %d, the session's MaxPlayers %d)"), Room, GameMode->MaxPlayerCount, Session->MaxPlayers);
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the match takes late players %s, up to %d (MaxPlayerCount was %d, the session's MaxPlayers %d)"),
+            JoinInProgressRoom(GameMode) > 0 ? L"while it runs" : L"during its warmup", Room, GameMode->MaxPlayerCount, Session->MaxPlayers);
         GameMode->MaxPlayerCount = FMath::Max(GameMode->MaxPlayerCount, Room);
         Session->MaxPlayers = FMath::Max(Session->MaxPlayers, Room);
     }
@@ -3269,6 +3296,7 @@ static bool PlaceLatePlayerInSquad(AFortGameModeAthena* GameMode, FWarmupWatch& 
 
     const TArray<FString>* const Party = SquadmatesOf(Watch, Id);
     TSet<uint8_t> Used;
+    TSet<uint8_t> Taken;
     TSet<uint8_t> OtherTeams;
     for (const uint8_t LateSquad : Watch.LateSquads)
     {
@@ -3290,6 +3318,7 @@ static bool PlaceLatePlayerInSquad(AFortGameModeAthena* GameMode, FWarmupWatch& 
             continue;
         }
         Used.Add(OtherSquad);
+        Taken.Add(OtherSquad);
         if (Other->TeamIndex != State->TeamIndex)
         {
             OtherTeams.Add(OtherSquad);
@@ -3319,6 +3348,11 @@ static bool PlaceLatePlayerInSquad(AFortGameModeAthena* GameMode, FWarmupWatch& 
     for (uint32_t Candidate = 255; Squad == 0 && Candidate > 0; --Candidate)
     {
         Squad = Used.Contains(static_cast<uint8_t>(Candidate)) ? 0 : static_cast<uint8_t>(Candidate);
+    }
+    // A match joined in progress goes on for more late squads than there are numbers: those whose players have all left are free.
+    for (uint32_t Candidate = 255; Squad == 0 && Candidate > 0; --Candidate)
+    {
+        Squad = Taken.Contains(static_cast<uint8_t>(Candidate)) ? 0 : static_cast<uint8_t>(Candidate);
     }
     if (Squad == 0)
     {
@@ -3550,7 +3584,7 @@ static void ReserveLatePlayers(AFortGameModeAthena* GameMode, FWarmupWatch& Watc
         }
         FPartyReservation& Reservation = Reservations[Index];
         ReservationOf.FindOrAdd(Id) = Index;
-        UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %s joins in the warmup on HumanPvP_Team%d (beacon team %d, %d of its party there)"), *Id, Reservation.TeamNum + 1, Reservation.TeamNum,
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %s joins late on HumanPvP_Team%d (beacon team %d, %d of its party there)"), *Id, Reservation.TeamNum + 1, Reservation.TeamNum,
             Reservation.GetMember_PartyMembers().Num());
     }
 }
@@ -3649,6 +3683,7 @@ static void UpdateWarmup(AFortGameModeAthena* GameMode, FWarmupWatch& Watch)
     }
     const uint8_t Phase = GameState->GamePhase;
     const bool bWarmup = Phase == EAthenaGamePhase::GetWarmup();
+    const bool bInProgress = JoinInProgressRoom(GameMode) > 0;
 
     KeepSessionRoom(GameMode, Watch, Phase);
     if (Phase <= EAthenaGamePhase::GetWarmup())
@@ -3659,7 +3694,7 @@ static void UpdateWarmup(AFortGameModeAthena* GameMode, FWarmupWatch& Watch)
     {
         OpenCreativeMatch(GameMode);
     }
-    if (bWarmup && Watch.bOpen && !Watch.bMovieWarmup)
+    if (Watch.bOpen && (bInProgress || (bWarmup && !Watch.bMovieWarmup)))
     {
         OpenMatch(GameMode, Watch);
     }
@@ -3670,7 +3705,7 @@ static void UpdateWarmup(AFortGameModeAthena* GameMode, FWarmupWatch& Watch)
     }
     // The look at the warmup's end takes the players who came since the last report too: PreLogin let them in, and the
     // game puts one who is ready while the bus flies on it (OnReadyToStartMatch, 13.00 0x1DDBB40).
-    ReserveLatePlayers(GameMode, Watch, bWarmup || Watch.bWarmupLook);
+    ReserveLatePlayers(GameMode, Watch, bInProgress || bWarmup || Watch.bWarmupLook);
     Watch.bWarmupLook = bWarmup;
     // A late player is reserved a place as soon as a report sees their connection, and has to keep it until PickTeam
     // has given them its team: their Login, after they have loaded the map. Where the game mode's Login runs Core's
@@ -3679,7 +3714,7 @@ static void UpdateWarmup(AFortGameModeAthena* GameMode, FWarmupWatch& Watch)
     // read so far; AGameModeBase's PreLogin and PostLogin events, FGameModeEvents, are static native
     // delegates Core can't bind) the reservations are looked at every LatePlayerInterval from the report that saw
     // them, up to the storm: everyone who came during the warmup is in the game by then.
-    if (HasUnsettledLatePlayers(Watch) && Phase <= EAthenaGamePhase::GetAircraft() && !Watch.LatePlayersTimer.IsValid()
+    if (HasUnsettledLatePlayers(Watch) && (bInProgress || Phase <= EAthenaGamePhase::GetAircraft()) && !Watch.LatePlayersTimer.IsValid()
         && (!AFortGameModeZone::LoginReachesCore(GameMode) || HasJoinedUnsettledLatePlayers(GameMode, Watch)))
     {
         SetGameModeTimer(GameMode, Watch.LatePlayersTimer, LatePlayerInterval, &UpdateLatePlayers);
@@ -3707,17 +3742,19 @@ void AFortGameModeAthena::UpdateLatePlayersOnLogin()
     TSharedPtr<FWarmupWatch, ESPMode::ThreadSafe> Watch = WarmupOf(this);
     AFortGameStateAthena* const GameState = Watch && (Watch->bOpened || (Watch->Squads.Num() > 0 && UNetConnection::HasPlayerID())) ? AthenaGameStateOf(this) : nullptr;
     const uint8_t Phase = GameState ? static_cast<uint8_t>(GameState->GamePhase) : 0xFF;
-    if (!GameState || Phase > EAthenaGamePhase::GetAircraft())
+    const bool bInProgress = GameState && JoinInProgressRoom(this) > 0;
+    if (!GameState || (!bInProgress && Phase > EAthenaGamePhase::GetAircraft()))
     {
         return;
     }
-    ReserveLatePlayers(this, *Watch, Phase == EAthenaGamePhase::GetWarmup());
+    ReserveLatePlayers(this, *Watch, bInProgress || Phase == EAthenaGamePhase::GetWarmup());
     SetGameModeTimer(this, Watch->LatePlayersTimer, NextTickDelay, &UpdateLatePlayers);
 #endif
 }
 
 // Every 30 seconds before the warmup (the settings), every second during it (the match's players and time left),
-// once after.
+// once after. A match the backend sends players to in progress reports its players every JoinInProgressReportInterval, to
+// its end.
 static void ReportWarmupNow(AFortGameModeAthena* GameMode)
 {
     TSharedPtr<FWarmupWatch, ESPMode::ThreadSafe> Watch = WarmupOf(GameMode);
@@ -3730,7 +3767,8 @@ static void ReportWarmupNow(AFortGameModeAthena* GameMode)
     ClearGameModeTimer(GameMode, Watch->ReportTimer);
     const uint8_t Phase = GameState->GamePhase;
     const bool bWarmup = Phase == EAthenaGamePhase::GetWarmup();
-    const bool bAfter = Phase > EAthenaGamePhase::GetWarmup();
+    const int32_t InProgressRoom = JoinInProgressRoom(GameMode);
+    const bool bAfter = Phase > EAthenaGamePhase::GetWarmup() && InProgressRoom <= 0;
     Watch->bReportedEnd = bAfter;
     float SecondsLeft = 0.0f;
     if (bWarmup && AFortGameStateAthena::HasWarmupCountdown())
@@ -3763,7 +3801,9 @@ static void ReportWarmupNow(AFortGameModeAthena* GameMode)
     {
         Backfill = Playlist->bAllowBackfill ? TEXT(",\"allowBackfill\":true") : TEXT(",\"allowBackfill\":false");
     }
-    ReportWarmup(Watch, FString(GameState->GamePhase.ToString()), Accounts, SecondsLeft, ReportedPlaylist(GameMode) + Backfill + AFortGameModeAthena::MatchSourceJson(), Watch->bMatchPlaylist);
+    // The players the match takes while it runs: the backend then sends it parties at any time, with late joining off too.
+    const FString InProgress = InProgressRoom > 0 ? FString::Printf(TEXT(",\"joinInProgress\":true,\"playlistMaxPlayers\":%d"), InProgressRoom) : FString();
+    ReportWarmup(Watch, FString(GameState->GamePhase.ToString()), Accounts, SecondsLeft, ReportedPlaylist(GameMode) + Backfill + InProgress + AFortGameModeAthena::MatchSourceJson(), Watch->bMatchPlaylist);
 }
 
 // The match's playlist is in: its mode's settings are asked for at once (a report that is out was made without it, so
@@ -3872,7 +3912,8 @@ static void WarmupAnswered(const TSharedPtr<FWarmupWatch, ESPMode::ThreadSafe>& 
         return;
     }
     const bool bWarmup = GameState->GamePhase == EAthenaGamePhase::GetWarmup();
-    SetGameModeTimer(GameMode, Watch->ReportTimer, bWarmup ? WarmupReportInterval : WarmupAskInterval, &ReportWarmupOnTimer);
+    const bool bInProgress = Watch->bOpen && JoinInProgressRoom(GameMode) > 0;
+    SetGameModeTimer(GameMode, Watch->ReportTimer, bWarmup ? WarmupReportInterval : bInProgress ? JoinInProgressReportInterval : WarmupAskInterval, &ReportWarmupOnTimer);
 }
 
 // Testing only (-CoreBotMatch, a headless bots-only match) with Epic's own bots: at the countdown's end

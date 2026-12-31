@@ -19,6 +19,8 @@ public:
     TMap<FName, uint8_t*>& GetRowMap() const;
     uint8_t* FindRowUnchecked(FName RowName) const;
     uint8_t* AddRow(FName RowName);
+    // InTable's row struct and copies of its rows in place of this one's; the problems. Nothing where the build's isn't found.
+    TArray<FString> CreateTableFromOtherTable(const UDataTable* InTable);
 
     template <class T>
     T* FindRow(FName RowName, const wchar_t* ContextString, bool bWarnIfRowMissing = true) const

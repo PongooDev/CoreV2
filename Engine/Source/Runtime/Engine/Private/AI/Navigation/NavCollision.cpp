@@ -1,12 +1,17 @@
 #include "pch.h"
 #include "AI/Navigation/NavCollision.h"
+#include "Containers/Array.h"
+#include "Containers/Set.h"
 #include "Engine/StaticMesh.h"
 #include "Finder.h"
 #include "HAL/PlatformTime.h"
 #include "Hooks.h"
 #include "Logging/LogMacros.h"
+#include "Natives.h"
 #include "Packed.h"
+#include "Templates/Tuple.h"
 #include "UObject/Class.h"
+#include "UObject/UObjectArray.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
 
@@ -135,6 +140,68 @@ bool UNavCollision::HookGetCookedData(UNavCollision* Default)
     return Hooks::RedirectCall(L"UNavCollision::Setup -> GetCookedData", reinterpret_cast<uint8_t*>(GetCookedDataSite), reinterpret_cast<void*>(&GetCookedDataCall));
 }
 
+// The garbage collector doesn't scan the objects of the disregard-for-GC pool, nor those of a cluster (a level's static
+// actors with their meshes): what one of them references has to be there before the pool closes or the cluster is made, as a
+// collision made in PostLoad is. One made here is kept by the root set instead. A freed one is still called by
+// UStaticMeshComponent::GetNavigationData (16.00 0x5C2EEDB: a match ended there, at a river's spline mesh).
+static void CreateNavCollisionFor(UStaticMesh* Mesh)
+{
+    Mesh->CreateNavCollision();
+    if (UNavCollisionBase* const Collision = Mesh->NavCollision)
+    {
+        Collision->AddToRoot();
+    }
+}
+
+void UNavCollision::ReplaceCollected()
+{
+    if (!bCreatedOnServer)
+    {
+        return;
+    }
+    // The meshes first: a mesh that loads meanwhile has a collision made after the walk below began.
+    TArray<TPair<UStaticMesh*, UNavCollisionBase*>> Meshes;
+    for (TObjectIterator<UStaticMesh> It; It; ++It)
+    {
+        if (UNavCollisionBase* const Collision = It->NavCollision)
+        {
+            Meshes.Emplace(*It, Collision);
+        }
+    }
+    TSet<UNavCollisionBase*> Alive;
+    for (TObjectIterator<UNavCollisionBase> It; It; ++It)
+    {
+        Alive.Add(*It);
+    }
+    int32_t Collected = 0;
+    int32_t InPool = 0;
+    int32_t InCluster = 0;
+    FString First;
+    for (const TPair<UStaticMesh*, UNavCollisionBase*>& Entry : Meshes)
+    {
+        if (Alive.Contains(Entry.Value))
+        {
+            continue;
+        }
+        UStaticMesh* const Mesh = Entry.Key;
+        const int32_t Index = static_cast<int32_t>(Mesh->GetUniqueID());
+        const FUObjectItem* const Item = Natives::GUObjectArray->IndexToObject(Index);
+        InPool += Natives::GUObjectArray->IsDisregardForGC(Index) ? 1 : 0;
+        InCluster += Item && Item->ClusterRootIndex != 0 ? 1 : 0;
+        First = Collected++ ? First : Mesh->GetName();
+        Mesh->NavCollision = nullptr;
+        CreateNavCollisionFor(Mesh);
+    }
+    if (Collected)
+    {
+        UE_LOG(LogNavigation, Warning, TEXT("UNavCollision: %d of %d static meshes' navigation collision had been garbage collected, they got new ones (first %s; %d meshes in the disregard-for-GC pool, %d in a cluster)"), Collected, Meshes.Num(), *First, InPool, InCluster);
+    }
+    else
+    {
+        UE_LOG(LogNavigation, Log, TEXT("UNavCollision: %d static meshes have their navigation collision, none was garbage collected"), Meshes.Num());
+    }
+}
+
 void UNavCollision::CreateOnServer()
 {
     // Once: Save the World and 8.30+ Battle Royale at boot, older Creative once its playlist has loaded.
@@ -188,6 +255,8 @@ void UNavCollision::CreateOnServer()
     int32_t Meshes = 0;
     int32_t Had = 0;
     int32_t Created = 0;
+    int32_t InPool = 0;
+    int32_t InCluster = 0;
     for (TObjectIterator<UStaticMesh> It; It; ++It)
     {
         UStaticMesh* Mesh = *It;
@@ -201,11 +270,18 @@ void UNavCollision::CreateOnServer()
             ++Had;
             continue;
         }
-        Mesh->CreateNavCollision();
-        Created += Mesh->NavCollision ? 1 : 0;
+        CreateNavCollisionFor(Mesh);
+        if (Mesh->NavCollision)
+        {
+            const int32_t Index = static_cast<int32_t>(Mesh->GetUniqueID());
+            const FUObjectItem* const Item = Natives::GUObjectArray->IndexToObject(Index);
+            ++Created;
+            InPool += Natives::GUObjectArray->IsDisregardForGC(Index) ? 1 : 0;
+            InCluster += Item && Item->ClusterRootIndex != 0 ? 1 : 0;
+        }
     }
     bCreatedOnServer = true;
-    UE_LOG(LogNavigation, Log, TEXT("UNavCollision: static meshes get their navigation collision on this server (bCreateOnClient %s); of the %d loaded, %d had one, %d got one now (%s, %.0f ms)"),
+    UE_LOG(LogNavigation, Log, TEXT("UNavCollision: static meshes get their navigation collision on this server (bCreateOnClient %s); of the %d loaded, %d had one, %d got one now (%s, %.0f ms), kept from the garbage collector, which doesn't look into %d of the meshes in its pool and %d in clusters"),
         bWasCreateOnClient ? TEXT("was on") : TEXT("turned on and the class default's PostInitProperties run again"), Meshes, Had, Created,
-        bGatheredOnServer ? TEXT("with its geometry") : TEXT("empty"), (FPlatformTime::Seconds() - GatherStart) * 1000.0);
+        bGatheredOnServer ? TEXT("with its geometry") : TEXT("empty"), (FPlatformTime::Seconds() - GatherStart) * 1000.0, InPool, InCluster);
 }

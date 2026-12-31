@@ -9,4 +9,8 @@ void FApp::Hook()
     {
         Hooks::SkipBranch(L"FApp::ShouldUseThreadingForPerformance IsRunningDedicatedServer", OneThread);
     }
+    for (uint8_t* Check : Sites::ShouldUseThreadingForPerformanceInlinedChecks)
+    {
+        Hooks::SkipBranch(L"FApp::ShouldUseThreadingForPerformance IsRunningDedicatedServer (inlined)", Check);
+    }
 }

@@ -114,6 +114,14 @@ void FDedicatedServerUrlContext::Bind(UObject* Object, void (*Completed)(UObject
     }
     FMemory::Memzero(Instance, 0x30);
     *reinterpret_cast<void**>(Instance) = Natives::McpRequestDelegateInstanceVTable;
+    if (DelegateInstance::UsesDestructorFirstLayout())
+    {
+        // 16.00 (CL 15685441, 0xBC459C and 0x35190F4): the handle comes before the object and the method.
+        *reinterpret_cast<FDelegateHandle*>(Instance + 0x10) = FDelegateHandle(FDelegateHandle::GenerateNewHandle);
+        *reinterpret_cast<FWeakObjectPtr*>(Instance + 0x18) = Object;
+        *reinterpret_cast<void**>(Instance + 0x20) = reinterpret_cast<void*>(Completed);
+        return;
+    }
     *reinterpret_cast<FWeakObjectPtr*>(Instance + 0x08) = Object;
     *reinterpret_cast<void**>(Instance + 0x10) = reinterpret_cast<void*>(Completed);
     *reinterpret_cast<uint64_t*>(Instance + 0x28) = Natives::FDelegateHandle_GenerateNewID();

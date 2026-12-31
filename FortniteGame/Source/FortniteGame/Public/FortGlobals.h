@@ -21,6 +21,7 @@ class UFortGlobals : public UObject
     DefineUFunction(IsBROnly)
 
 public:
+    DefineOptionalUProperty(bool, bEnableCreativeMode)
     // From 12.00.
     DefineOptionalUProperty(UFortGameFeaturePluginManager*, GameFeaturePluginManager)
     // UEngine::GameSingleton; null before the engine has made it.

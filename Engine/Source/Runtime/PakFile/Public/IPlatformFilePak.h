@@ -43,7 +43,15 @@ public:
     // when the engine hasn't made its allocator yet, so the caller tries again once it has.
     static bool TakeOverPakSigning();
 
+    // 16.00+: called while the packer's stub is still decrypting the code (Finder::WaitForDecryptedCode), as often as it
+    // reads it. Takes the OpenRead slot as soon as it can, and the engine's first OpenRead waits for TakeOverPakSigning.
+    static void HoldFirstOpenRead();
+
     // The body the OpenRead thunk runs once, on the first read routed through the pak platform file (right after
     // it becomes active): turns bSigned off for good on this instance and mounts Core's paks that PreInit rejected.
     static void TurnOffSigningAndRemount(FPakPlatformFile* This);
+
+private:
+    // TakeOverPakSigning's finders and vtable swaps.
+    static bool SwapPakSigningSlots();
 };

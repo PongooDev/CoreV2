@@ -4,6 +4,7 @@
 #include "Containers/ScriptMap.h"
 #include "GameplayTagContainer.h"
 #include "Reflection.h"
+#include "StructArray.h"
 #include "UObject/AssetPtr.h"
 #include "UObject/Object.h"
 
@@ -18,6 +19,21 @@ struct FFortGameFeatureLootTableData
     DefineUProperty(TAssetPtr<UDataTable>, LootPackageData)
 };
 
+// A table and what replaces it, by a tag of the playlist's (TMap<FGameplayTag, TSoftObjectPtr<table>>).
+struct FFortGameFeatureDataBaseDataTableOverrides
+{
+    DefineUnrealStruct(FFortGameFeatureDataBaseDataTableOverrides, FortniteGame)
+    DefineUProperty(TAssetPtr<UDataTable>, BaseTable)
+    DefineUProperty(FScriptMap, PlaylistToOverrideTableMap)
+};
+
+struct FFortGameFeatureDataBaseCurveTableOverrides
+{
+    DefineUnrealStruct(FFortGameFeatureDataBaseCurveTableOverrides, FortniteGame)
+    DefineUProperty(TAssetPtr<UCurveTable>, BaseTable)
+    DefineUProperty(FScriptMap, PlaylistToOverrideTableMap)
+};
+
 // A GameFeatures plugin's data asset (/HighTower/GameFeatureData).
 class UFortGameFeatureData : public UObject
 {
@@ -29,6 +45,10 @@ class UFortGameFeatureData : public UObject
     // TSoftObjectPtr<UCurveTable>>) the table that replaces them.
     DefineUProperty(TAssetPtr<UCurveTable>, DefaultGameData)
     DefineUProperty(FScriptMap, PlaylistOverrideGameData)
+    // 15.21 and 16.00 have them, 14.20 doesn't: other tables a playlist replaces (16.00: the characters' services, sales and
+    // quests, Arena's crafting formulas and bar prices).
+    DefineUStructArrayProperty(FFortGameFeatureDataBaseDataTableOverrides, PlaylistBaseDataTableOverrides)
+    DefineUStructArrayProperty(FFortGameFeatureDataBaseCurveTableOverrides, PlaylistBaseCurveTableOverrides)
 
 public:
     // 14.00+. 13.20 to 13.40 have the loot tables without the curves, and are left as they are: 13.40's plugin rows all
@@ -44,6 +64,8 @@ public:
     // Copies the playlist's override over DefaultGameData, as ApplyPlaylistDataTables does with the playlist's own GameData;
     // without one DefaultGameData has its own rows back.
     void ApplyPlaylistGameData(const FGameplayTagContainer& PlaylistTags) const;
+    // Core's name: the same for PlaylistBaseDataTableOverrides and PlaylistBaseCurveTableOverrides.
+    void ApplyPlaylistBaseTables(const FGameplayTagContainer& PlaylistTags) const;
 };
 
 struct FGameFeaturePluginStateMachineProperties
@@ -78,4 +100,6 @@ public:
     static void Hook();
     // The pass of the plugins that aren't hotfixable, where it still waits after the code patches Hook() asked for were held.
     static void LoadBuiltInGameFeaturePluginsMissed();
+    // Before the engine's Start loads the map: a start map (-CoreMap) in a game feature plugin needs the plugin registered.
+    static void LoadBuiltInGameFeaturePluginsForStartMap();
 };

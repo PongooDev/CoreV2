@@ -52,6 +52,8 @@ public:
     // (UStaticMesh::CreateNavCollision). Meshes loaded from then on get theirs in their own PostLoad. Nothing on builds
     // without bCreateOnClient (before 4.2). Creative servers (#602) run it once their playlist has loaded.
     static void CreateOnServer();
+    // Before the island's tiles are built: a mesh whose collision isn't a live object any more gets a new one.
+    static void ReplaceCollected();
     // UNavCollision::GatherCollision, the build's own: clears the collision, then fills it from the mesh's body setup when
     // bGatherConvexGeometry is on, as the cook does (13.40 0x506F300, 14.00 0x517C970).
     void GatherCollision();

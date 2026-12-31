@@ -153,6 +153,29 @@ static TArray<uintptr_t> CallingFunctions(uintptr_t Target)
     return Functions;
 }
 
+// 16.00's (CL-15685441) RegisterTickFunction (0xE83608) calls IsTickFunctionRegistered (0xC20D2C) for the test: mov rdx,
+// [rcx+20h] (InternalData); test rdx, rdx; jne; xor al, al; ret; mov al, 1; test byte ptr [rdx], al.
+static TOptional<FRegisteredFlag> FlagTestOf(uintptr_t Function, uintptr_t End)
+{
+    TOptional<FRegisteredFlag> Tested = FlagTestAt(Function);
+    if (!Tested && Finder::HasColdPieces())
+    {
+        const TArray<uintptr_t> Targets = CallTargets(Function, End);
+        const uintptr_t Test = Targets.Num() > 0 ? Targets[0] : 0;
+        if (Test && Byte(Test) == 0x48 && Byte(Test + 1) == 0x8B && Byte(Test + 2) == 0x51)
+        {
+            for (uintptr_t Site = Test + 4; Site < Test + 0x14 && !Tested; ++Site)
+            {
+                if (Byte(Site) == 0xB0 && IsSingleBit(Byte(Site + 1)) && Byte(Site + 2) == 0x84 && Byte(Site + 3) == 0x02)
+                {
+                    Tested = FRegisteredFlag{ 0, Byte(Site + 1), Byte(Test + 3) };
+                }
+            }
+        }
+    }
+    return Tested;
+}
+
 // Core's tick functions' vtable: the build's FTickFunction vtable with Core's ExecuteTick and DiagnosticMessage.
 // Four slots are copied: the build's three (destructor, ExecuteTick, DiagnosticMessage), and a later engine's
 // DiagnosticContext where there is one.
@@ -218,7 +241,7 @@ bool FTickFunction::ResolveNatives()
         for (const uintptr_t Function : CallingFunctions(Get))
         {
             const uintptr_t End = Finder::FunctionEnd(Function);
-            const TOptional<FRegisteredFlag> Tested = End ? FlagTestAt(Function) : TOptional<FRegisteredFlag>();
+            const TOptional<FRegisteredFlag> Tested = End ? FlagTestOf(Function, End) : TOptional<FRegisteredFlag>();
             if (!Tested)
             {
                 continue;
@@ -242,7 +265,7 @@ bool FTickFunction::ResolveNatives()
     TArray<uintptr_t> OtherFlags;
     for (const uintptr_t Function : Registers)
     {
-        if (!Flag || FlagTestAt(Function) != Flag)
+        if (!Flag || FlagTestOf(Function, Finder::FunctionEnd(Function)) != Flag)
         {
             OtherFlags.Add(Function);
         }

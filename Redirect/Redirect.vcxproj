@@ -140,6 +140,7 @@
     <ClInclude Include="..\Engine\Source\Runtime\AIModule\Classes\EnvironmentQuery\EnvQueryInstanceBlueprintWrapper.h" />
     <ClInclude Include="..\Engine\Source\Runtime\AIModule\Classes\EnvironmentQuery\EnvQueryManager.h" />
     <ClInclude Include="..\Engine\Source\Runtime\AIModule\Classes\EnvironmentQuery\EnvQueryTypes.h" />
+    <ClInclude Include="..\Engine\Source\Runtime\AIModule\Classes\Perception\AIPerceptionTypes.h" />
     <ClInclude Include="..\Engine\Source\Runtime\AIModule\Classes\Perception\AISense_Hearing.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\CoreGlobals.h" />
     <ClInclude Include="..\Engine\Source\Runtime\Core\Public\Containers\Array.h" />

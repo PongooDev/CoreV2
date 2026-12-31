@@ -156,8 +156,17 @@ void UEngine::Hook()
         const uint8_t AlwaysSleep[] = { 0x90, 0x90 };
         const uint8_t FullWait[] = { 0x0F, 0x1F, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00 };
         const uint8_t NoSpin[] = { 0xEB };
+        const uint8_t NoSpinBack[] = { 0x90, 0x90 };
         Hooks::WriteBytes(L"UEngine::UpdateTimeAndHandleMaxTickRate IsRunningDedicatedServer", Sites::MaxTickRateWait.SleepThreshold, AlwaysSleep);
         Hooks::WriteBytes(L"UEngine::UpdateTimeAndHandleMaxTickRate IsRunningDedicatedServer", Sites::MaxTickRateWait.SleepSlack, FullWait);
-        Hooks::WriteBytes(L"UEngine::UpdateTimeAndHandleMaxTickRate IsRunningDedicatedServer", Sites::MaxTickRateWait.SpinLoop, NoSpin);
+        if (Sites::MaxTickRateWait.SpinLoop[0] == 0x72)
+        {
+            // 16.00 (0x10135A8) tests at the loop's end: jb back to its body.
+            Hooks::WriteBytes(L"UEngine::UpdateTimeAndHandleMaxTickRate IsRunningDedicatedServer", Sites::MaxTickRateWait.SpinLoop, NoSpinBack);
+        }
+        else
+        {
+            Hooks::WriteBytes(L"UEngine::UpdateTimeAndHandleMaxTickRate IsRunningDedicatedServer", Sites::MaxTickRateWait.SpinLoop, NoSpin);
+        }
     }
 }

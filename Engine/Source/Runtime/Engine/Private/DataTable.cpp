@@ -3,6 +3,7 @@
 #include "HAL/UnrealMemory.h"
 #include "Log.h"
 #include "Logging/LogMacros.h"
+#include "Natives.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogDataTable, Log, All);
 
@@ -10,6 +11,16 @@ TMap<FName, uint8_t*>& UDataTable::GetRowMap() const
 {
     // RowMap is the native member right after RowStruct.
     return *reinterpret_cast<TMap<FName, uint8_t*>*>(reinterpret_cast<uintptr_t>(&GetMember_RowStruct()) + sizeof(UScriptStruct*));
+}
+
+TArray<FString> UDataTable::CreateTableFromOtherTable(const UDataTable* InTable)
+{
+    TArray<FString> Problems;
+    if (Natives::UDataTable_CreateTableFromOtherTable)
+    {
+        Natives::UDataTable_CreateTableFromOtherTable(this, &Problems, InTable);
+    }
+    return Problems;
 }
 
 uint8_t* UDataTable::FindRowUnchecked(FName RowName) const

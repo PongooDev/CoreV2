@@ -2,6 +2,7 @@
 #include "Engine/GameInstance.h"
 #include "CoreGlobals.h"
 #include "Engine/Engine.h"
+#include "Finder.h"
 #include "HAL/UnrealMemory.h"
 #include "Hooks.h"
 #include "Natives.h"
@@ -71,6 +72,14 @@ TSharedPtr<const FUniqueNetId> UGameInstance::GetGameSessionId() const
 
 void UGameInstance::Hook()
 {
+    if (Natives::UGameInstance_IsDedicatedServerInstance && Finder::HasColdPieces() && IsRunningDedicatedServer())
+    {
+        // 16.00's link-time code generation knows which registers this leaf (0x14DD0B0) leaves alone, and callers keep rcx
+        // and r8 over the call (0x1001F54), which a C++ detour doesn't. Its answer on a server is always true: mov al, 1; ret.
+        const uint8_t ReturnTrue[] = { 0xB0, 0x01, 0xC3 };
+        Hooks::WriteBytes(L"UGameInstance::IsDedicatedServerInstance", reinterpret_cast<void*>(Natives::UGameInstance_IsDedicatedServerInstance), ReturnTrue);
+        return;
+    }
     Hooks::Detour(L"UGameInstance::IsDedicatedServerInstance", reinterpret_cast<void*>(Natives::UGameInstance_IsDedicatedServerInstance), &IsDedicatedServerInstanceHK, nullptr);
 }
 

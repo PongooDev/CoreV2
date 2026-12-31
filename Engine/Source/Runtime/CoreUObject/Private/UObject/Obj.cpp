@@ -96,5 +96,11 @@ bool UObject::CanCreateInCurrentContext(UObject* Template)
 
 void UObject::Hook()
 {
+    if (uint8_t* InlinedCall = Sites::SpawnActorCanCreateInCurrentContextCall)
+    {
+        // The virtual call passes the template in rcx, this function's own argument.
+        Hooks::RedirectCall(L"UObject::CanCreateInCurrentContext (inlined into UWorld::SpawnActor)", InlinedCall, reinterpret_cast<void*>(&CanCreateInCurrentContext));
+        return;
+    }
     Hooks::Detour(L"UObject::CanCreateInCurrentContext", reinterpret_cast<void*>(Natives::UObject_CanCreateInCurrentContext), &CanCreateInCurrentContext, nullptr);
 }

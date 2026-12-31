@@ -49,6 +49,24 @@ bool GetSaveTheWorldPluginPath(const wchar_t* Path, FString& OutPath);
 
 UObject* StaticFindObject(UClass* Class, UObject* InOuter, const wchar_t* Name, bool ExactClass = false);
 UObject* StaticLoadObject(UClass* Class, UObject* InOuter, const wchar_t* Name, const wchar_t* Filename = nullptr, uint32_t LoadFlags = LOAD_None, void* Sandbox = nullptr, bool bAllowObjectReconciliation = true, const FLinkerInstancingContext* InstancingContext = nullptr);
+// 16.00 (CL-15685441) on: what StaticConstructObject_Internal takes in place of its arguments, as NewObject (0xD26ED8) fills it.
+struct FStaticConstructObjectParameters
+{
+    const UClass* Class;
+    UObject* Outer = nullptr;
+    FName Name;
+    EObjectFlags SetFlags = RF_NoFlags;
+    EInternalObjectFlags InternalSetFlags = EInternalObjectFlags::None;
+    bool bCopyTransientsFromClassDefaults = false;
+    bool bAssumeTemplateIsArchetype = false;
+    UObject* Template = nullptr;
+    void* InstanceGraph = nullptr;
+    UObject* ExternalPackage = nullptr;
+
+    explicit FStaticConstructObjectParameters(const UClass* InClass) : Class(InClass) {}
+};
+static_assert(offsetof(FStaticConstructObjectParameters, SetFlags) == 0x18 && offsetof(FStaticConstructObjectParameters, Template) == 0x28 && offsetof(FStaticConstructObjectParameters, ExternalPackage) == 0x38);
+
 UObject* StaticConstructObject_Internal(UClass* Class, UObject* InOuter = nullptr, FName Name = FName(), EObjectFlags SetFlags = RF_NoFlags, EInternalObjectFlags InternalSetFlags = EInternalObjectFlags::None, UObject* Template = nullptr, bool bCopyTransientsFromClassDefaults = false, void* InstanceGraph = nullptr, bool bAssumeTemplateIsArchetype = false);
 
 template <class T>

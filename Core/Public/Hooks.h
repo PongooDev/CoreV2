@@ -4,6 +4,8 @@
 #include <span>
 #include <string_view>
 
+struct _CONTEXT;
+
 namespace Hooks
 {
     /// <summary>Goes in with EnableAll, or at once when that has run.</summary>
@@ -16,6 +18,13 @@ namespace Hooks
     /// jump stub near the site when Destination is out of rel32 reach.
     /// </summary>
     bool RedirectAddress(std::wstring_view Name, uint8_t* LeaSite, void* Destination);
+    // Writes a call to Destination over Site, for a stripped function the build inlined into nothing: the ArgumentBytes at
+    // Arguments, the call, and a jump to Return. Site has room for ArgumentBytes + 10 bytes that nothing else jumps into.
+    bool InsertCall(std::wstring_view Name, uint8_t* Site, const uint8_t* Arguments, size_t ArgumentBytes, void* Destination, uint8_t* Return);
+    // The registers of the game function a call of InsertCall's or RedirectCall's was written into, for what is called there to
+    // take the function's values from: only those a call keeps (rbx, rbp, rsp, rsi, rdi, r12 to r15, xmm6 to xmm15) are the
+    // function's own. ReturnAddress is the address after that call (_ReturnAddress() in what it calls).
+    bool CallerRegisters(const void* ReturnAddress, _CONTEXT& OutRegisters);
     bool WriteBytes(std::wstring_view Name, void* Address, std::span<const uint8_t> Bytes);
     bool SkipBranch(std::wstring_view Name, uint8_t* Branch);
     bool EnableAll();

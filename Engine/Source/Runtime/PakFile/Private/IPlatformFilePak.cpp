@@ -536,6 +536,10 @@ static void LogConfigPakIni(FPakPlatformFile* This)
     Log::Info(L"Pak signing: {} is readable through the pak file", ConfigPakIni);
 }
 
+// 16.00 (HoldFirstOpenRead): set once TakeOverPakSigning is through, and whether it found what OpenReadThunk needs.
+static HANDLE GTakeOverFinished = nullptr;
+static std::atomic<bool> bTakeOverReady = false;
+
 // Owner-approved exception (2026-11-24). Runs on the first OpenRead the engine routes through the pak platform file,
 // right after SetPlatformFile makes it the top platform file -- after PreInit's signed mount of the chain, and as the
 // config system starts reading the inis. It turns signing off (once) and mounts the paks PreInit rejected (the config
@@ -546,6 +550,15 @@ static void LogConfigPakIni(FPakPlatformFile* This)
 // invalid" for Core's paks still appears in the log, then they mount here).
 static void* OpenReadThunk(FPakPlatformFile* This, const wchar_t* Filename, bool bAllowWrite)
 {
+    if (GTakeOverFinished)
+    {
+        constexpr DWORD MaxHoldMs = 60000;
+        WaitForSingleObject(GTakeOverFinished, MaxHoldMs);
+        if (!bTakeOverReady)
+        {
+            return OriginalOpenRead(This, Filename, bAllowWrite);
+        }
+    }
     // The swap goes in at the stub handover, possibly before PreInit has made this the active platform file; only
     // an OpenRead through the active chain means PreInit's mounts are done.
     if (!bPakSigningTurnedOff && reinterpret_cast<FPakPlatformFile*>(FPlatformFileManager::Get().FindPlatformFile(FPakPlatformFile::GetTypeName())) == This)
@@ -790,7 +803,40 @@ void FPakPlatformFile::TurnOffSigningAndRemount(FPakPlatformFile* This)
     }
 }
 
+// 16.00 (CL-15685441) hands over with a third of its code still encrypted, and the engine opens its log and reads its inis up
+// to a second before Finder::WaitForDecryptedCode is sure of the rest (seen in its server starts). So the OpenRead slot is
+// swapped as soon as the vtable can be read, and the engine's first OpenRead through it waits in OpenReadThunk for
+// TakeOverPakSigning: the paks are mounted before the first ini read, as on 15.x.
+void FPakPlatformFile::HoldFirstOpenRead()
+{
+    if (GTakeOverFinished || !Finder::ResolvePakPlatformFileVTableEarly())
+    {
+        return;
+    }
+    GTakeOverFinished = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (GTakeOverFinished)
+    {
+        Hooks::SwapVTable(L"FPakPlatformFile::OpenRead (held)", Natives::FPakPlatformFile_VTable, OpenReadSlot,
+            reinterpret_cast<void*>(&OpenReadThunk), reinterpret_cast<void**>(&OriginalOpenRead));
+    }
+}
+
 bool FPakPlatformFile::TakeOverPakSigning()
+{
+    const bool bAnswer = SwapPakSigningSlots();
+    if (GTakeOverFinished)
+    {
+        if (!bTakeOverReady)
+        {
+            Hooks::SwapVTable(L"FPakPlatformFile::OpenRead (restore)", Natives::FPakPlatformFile_VTable, OpenReadSlot,
+                reinterpret_cast<void*>(OriginalOpenRead), nullptr);
+        }
+        SetEvent(GTakeOverFinished);
+    }
+    return bAnswer;
+}
+
+bool FPakPlatformFile::SwapPakSigningSlots()
 {
     if (Packed::Changelist() < FirstRejectingMasterSignatureChangelist)
     {
@@ -835,8 +881,12 @@ bool FPakPlatformFile::TakeOverPakSigning()
     // CVar" at 22.209, the swap at 21.589 had missed the ini reads), so the config pak mounted after GConfig was built and
     // its NoRedist [EpicPurchaseFlow] Prod never applied (Epic's launcher-website-prod07 purchase page). The slot is put
     // back inside the thunk's one-shot, leaving the vtable pristine for the packer's later code check.
-    Hooks::SwapVTable(L"FPakPlatformFile::OpenRead", Natives::FPakPlatformFile_VTable, OpenReadSlot,
-        reinterpret_cast<void*>(&OpenReadThunk), reinterpret_cast<void**>(&OriginalOpenRead));
+    if (!GTakeOverFinished)  // else it is in place, and held
+    {
+        Hooks::SwapVTable(L"FPakPlatformFile::OpenRead", Natives::FPakPlatformFile_VTable, OpenReadSlot,
+            reinterpret_cast<void*>(&OpenReadThunk), reinterpret_cast<void**>(&OriginalOpenRead));
+    }
+    bTakeOverReady = true;
 
     // 9.00+ (same exception): the precacher InitializeNewAsyncIO makes would still check signatures; the thunk clears its
     // signing key once it exists and puts the slot back. Builds that read .sig files the 8.51 way skip this.

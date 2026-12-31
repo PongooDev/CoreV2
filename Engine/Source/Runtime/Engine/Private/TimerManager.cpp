@@ -141,7 +141,21 @@ bool FTimerManager::ResolveNatives()
     ptrdiff_t GameInstanceTimerManager = -1;
     ptrdiff_t WorldTimerManager = -1;
     uintptr_t AfterLoads = 0;
-    for (uintptr_t Site = Function; OwningGameInstance > 0 && Site + 7 <= End && !AfterLoads; ++Site)
+    // 16.00 (CL-15685441) has UWorld::GetTimerManager out of line (0xEDA148, called at 0xDA7805): the same loads are at its start.
+    uintptr_t LoadsBegin = Function;
+    uintptr_t LoadsEnd = End;
+    uintptr_t GetterCall = 0;
+    for (const auto& [Call, Target] : Finder::HasColdPieces() && End && OwningGameInstance > 0 ? Finder::DirectCalls(Function, End) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+    {
+        const TOptional<FLoad> First = Finder::IsReadable(reinterpret_cast<const void*>(Target), 0x20) ? LoadAt(Target) : TOptional<FLoad>();
+        if (!GetterCall && First && First->Displacement == OwningGameInstance)
+        {
+            GetterCall = Call;
+            LoadsBegin = Target;
+            LoadsEnd = Target + 0x20;
+        }
+    }
+    for (uintptr_t Site = LoadsBegin; OwningGameInstance > 0 && Site + 7 <= LoadsEnd && !AfterLoads; ++Site)
     {
         const TOptional<FLoad> GameInstance = LoadAt(Site);
         if (!GameInstance || GameInstance->Displacement != OwningGameInstance)
@@ -149,7 +163,7 @@ bool FTimerManager::ResolveNatives()
             continue;
         }
         TOptional<FLoad> FromGameInstance;
-        for (uintptr_t Next = Site + 7; Next + 7 <= Site + 0x30 && Next + 7 <= End; ++Next)
+        for (uintptr_t Next = Site + 7; Next + 7 <= Site + 0x30 && Next + 7 <= LoadsEnd; ++Next)
         {
             const TOptional<FLoad> Load = LoadAt(Next);
             if (!Load)
@@ -165,7 +179,7 @@ bool FTimerManager::ResolveNatives()
             {
                 GameInstanceTimerManager = FromGameInstance->Displacement;
                 WorldTimerManager = Load->Displacement;
-                AfterLoads = Next + 7;
+                AfterLoads = GetterCall ? GetterCall + 5 : Next + 7;
                 break;
             }
         }

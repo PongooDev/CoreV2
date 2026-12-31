@@ -49,6 +49,7 @@ public:
 
     // Whether no step waits (the game's own; a step that is running has left the queue). False where it wasn't found.
     bool IsEmpty() const;
+    static bool HasIsEmpty();
 
     // UAsyncTaskQueue::CurrentTask's offset (-1 without it), for the finder of Start.
     static int32_t CurrentTaskOffset();

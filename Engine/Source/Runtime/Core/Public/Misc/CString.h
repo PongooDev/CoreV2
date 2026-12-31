@@ -41,6 +41,11 @@ struct TCString
         return wcsncmp(String1, String2, Count);
     }
 
+    static int32_t Strnicmp(const T* String1, const T* String2, size_t Count)
+    {
+        return _wcsnicmp(String1, String2, Count);
+    }
+
     static int32_t Atoi(const T* String)
     {
         return _wtoi(String);

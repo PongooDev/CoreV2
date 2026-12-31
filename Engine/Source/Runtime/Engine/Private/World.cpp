@@ -219,7 +219,15 @@ bool UWorld::ResolveOnActorSpawned()
     {
         // 1.9.1's moved code starts with a jump to the body.
         const uintptr_t SpawnActor = Natives::UWorld_SpawnActor ? Finder::Unthunk(reinterpret_cast<uintptr_t>(Natives::UWorld_SpawnActor)) : 0;
-        const ptrdiff_t Offset = SpawnActor ? Finder::LastBroadcastDelegateOffset(SpawnActor) : -1;
+        ptrdiff_t Offset = SpawnActor ? Finder::LastBroadcastDelegateOffset(SpawnActor) : -1;
+        if (SpawnActor && Finder::HasColdPieces())
+        {
+            // 16.00 (CL-15685441, 0xDE4F80) has the broadcast out of line again, then adds the actor to the network:
+            // lea rcx, [r15+358h]; mov rdx, rbx; call 0xDE5418; mov rdx, rbx; mov rcx, r15; call 0xE85374.
+            static constexpr int32_t BroadcastThenNetwork[] = { 0x49, 0x8D, -1, -1, -1, -1, -1, 0x48, 0x8B, -1, 0xE8, -1, -1, -1, -1, 0x48, 0x8B, -1, 0x49, 0x8B, -1, 0xE8 };
+            const uintptr_t Broadcast = Finder::FindBytes(SpawnActor, Finder::FunctionEnd(SpawnActor), BroadcastThenNetwork, std::size(BroadcastThenNetwork));
+            Offset = Broadcast ? *reinterpret_cast<const int32_t*>(Broadcast + 3) : Offset;
+        }
         const int32_t WorldSize = StaticClass() ? StaticClass()->GetPropertiesSize() : 0;
         // The world's default object has it as Epic's constructor left it.
         UObject* WorldDefault = StaticClass() ? StaticClass()->GetDefaultObject(false) : nullptr;
@@ -333,5 +341,15 @@ void UWorld::Hook()
         Hooks::WriteBytes(L"UWorld::InternalGetNetMode inlined driver", NetMode.DemoNetDriverDisplacement, Displacement);
     }
 
-    Hooks::RedirectCall(L"UWorld::Listen", Sites::LoadMapListenCall, reinterpret_cast<void*>(&ListenHK));
+    if (Sites::LoadMapListenArguments)
+    {
+        // 16.00 (CL 15685441) has no call left: `if (!WorldContext.World()->Listen(URL))` became the log alone. The call goes over
+        // the log's verbosity test, with the World and URL AGameInstance's SetGameMode call gets just before (10 bytes);
+        // UWorld::Listen reports its failures itself.
+        Hooks::InsertCall(L"UWorld::Listen", Sites::LoadMapListenCall, Sites::LoadMapListenArguments, 10, reinterpret_cast<void*>(&ListenHK), Sites::LoadMapListenReturn);
+    }
+    else
+    {
+        Hooks::RedirectCall(L"UWorld::Listen", Sites::LoadMapListenCall, reinterpret_cast<void*>(&ListenHK));
+    }
 }

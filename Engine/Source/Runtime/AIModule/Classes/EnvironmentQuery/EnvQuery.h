@@ -29,6 +29,22 @@ public:
     DefineOptionalUProperty(float, DefaultValue)
 };
 
+struct FAIDataProviderBoolValue
+{
+    DefineUnrealStruct(FAIDataProviderBoolValue, AIModule)
+    DefineUProperty(bool, DefaultValue)
+};
+
+class UEnvQueryTest : public UObject
+{
+    DefineUnrealClass(UEnvQueryTest, AIModule)
+
+public:
+    // EEnvTestFilterType.
+    DefineUProperty(uint8_t, FilterType)
+    DefineUStructProperty(FAIDataProviderBoolValue, BoolValue)
+};
+
 class UEnvQueryGenerator_SimpleGrid : public UObject
 {
     DefineUnrealClass(UEnvQueryGenerator_SimpleGrid, AIModule)

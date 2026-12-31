@@ -194,6 +194,15 @@ void AActor::SetActorRelativeLocation(const FVector& NewRelativeLocation, bool b
     Params.Call(this);
 }
 
+void AActor::SetActorRelativeRotation(const FRotator& NewRelativeRotation, bool bSweep, bool bTeleport)
+{
+    Reflection::FParams Params(StaticFunction_K2_SetActorRelativeRotation(), true);
+    Params.Set(L"NewRelativeRotation", NewRelativeRotation);
+    Params.Set(L"bSweep", bSweep);
+    Params.Set(L"bTeleport", bTeleport);
+    Params.Call(this);
+}
+
 void AActor::DetachFromActor(EAttachmentRule LocationRule, EAttachmentRule RotationRule, EAttachmentRule ScaleRule)
 {
     Reflection::FParams Params(StaticFunction_K2_DetachFromActor(), true);
@@ -293,6 +302,21 @@ void AActor::Hook()
     {
         Hooks::RedirectCall(L"AActor::Tick IsRunningDedicatedServer", Sites::ActorTickReceiveTick, reinterpret_cast<void*>(&TickReceiveTickHK));
     }
+    else if (Sites::ActorTickWorldSettings)
+    {
+        // 16.00 (CL 15685441): the call gets the actor (rdi) for the world, xor edx, edx; mov rcx, rax -> mov rcx, rdi; nop.
+        const uint8_t Actor[] = { 0x48, 0x8B, 0xCF, 0x66, 0x90 };
+        if (Hooks::RedirectCall(L"AActor::Tick IsRunningDedicatedServer", Sites::ActorTickWorldSettings + sizeof(Actor), reinterpret_cast<void*>(&TickWorldSettingsHK)))
+        {
+            Hooks::WriteBytes(L"AActor::Tick IsRunningDedicatedServer (argument)", Sites::ActorTickWorldSettings, Actor);
+        }
+    }
+}
+
+// AActor::Tick's `WorldSettings != NULL && (bAllowReceiveTickEventOnDedicatedServer || !IsRunningDedicatedServer())`.
+AWorldSettings* AActor::TickWorldSettingsHK(AActor* This)
+{
+    return This->bAllowReceiveTickEventOnDedicatedServer || !IsRunningDedicatedServer() ? This->GetWorld()->GetWorldSettings() : nullptr;
 }
 
 void AActor::TickReceiveTickHK(AActor* This, float DeltaSeconds)

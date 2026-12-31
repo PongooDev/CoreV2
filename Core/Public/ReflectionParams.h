@@ -3,6 +3,7 @@
 #include "Log.h"
 #include "UObject/Class.h"
 #include "UObject/Object.h"
+#include "UObject/Stack.h"
 #include "UObject/UnrealType.h"
 
 #include <cstdint>
@@ -121,6 +122,40 @@ namespace Reflection
             return true;
         }
 
+        // For a native of the function: steps its parameters off the script stack into this (initialized) storage, as Epic's
+        // P_GET macros and P_FINISH do. GetSteppedAddress then has each one.
+        void Step(void* TheStack)
+        {
+            for (UProperty* Property = Function && bInitialized ? Function->GetChildProperties() : nullptr; Property; Property = Property->Next)
+            {
+                if ((Property->PropertyFlags & (CPF_Parm | CPF_ReturnParm)) == CPF_Parm)
+                {
+                    P_STACK.MostRecentPropertyAddress = nullptr;
+                    P_STACK.StepCompiledIn<UProperty>(Buffer.data() + Property->GetOffset_ForInternal());
+                    // A native caller's reference isn't copied into Buffer (FFrame::StepExplicitProperty), it is only named here.
+                    if (Property->PropertyFlags & CPF_OutParm)
+                    {
+                        OutAddresses.emplace_back(Property, P_STACK.MostRecentPropertyAddress);
+                    }
+                }
+            }
+            P_FINISH;
+        }
+
+        // The caller's variable for a reference Step stepped (P_GET_..._REF); the storage here for a value or a constant.
+        void* GetSteppedAddress(const wchar_t* Name)
+        {
+            UProperty* Property = FindProperty(Name);
+            for (const auto& [Stepped, Address] : OutAddresses)
+            {
+                if (Stepped == Property && Address)
+                {
+                    return Address;
+                }
+            }
+            return Property ? Buffer.data() + Property->GetOffset_ForInternal() : nullptr;
+        }
+
         // The parameter struct, for a delegate whose signature is the function (ProcessMulticastDelegate).
         void* GetData()
         {
@@ -164,5 +199,6 @@ namespace Reflection
         bool bInitialized = false;
         std::vector<uint8_t> Buffer;
         std::vector<std::function<void()>> Destructors;
+        std::vector<std::pair<UProperty*, uint8_t*>> OutAddresses;
     };
 }

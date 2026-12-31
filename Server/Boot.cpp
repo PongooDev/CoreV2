@@ -138,6 +138,7 @@
 #include "Online/FortHotfixManager.h"
 #include "Online/FortMcpProfileWorld.h"
 #include "AI/FortAIBuddy.h"
+#include "AI/FortAIDirector.h"
 #include "AI/FortAIGoalManager.h"
 #include "Building/BGAConsumableSpawner.h"
 #include "Building/BuildingActor.h"
@@ -457,6 +458,11 @@ static void Start()
     // its voice interface there, as a dedicated server's only when IsDedicated already says so and the config has voice
     // on. The config part goes in on the engine's thread as the subsystem first asks whether it is dedicated. (The
     // config finder reads FOnlineVoiceImpl::Init, so before its slot is swapped.)
+    // 16.00 (CL 15685441): 17 s after the handover the engine is at its Init, and its code is whole after 11. Held first, then.
+    if (Packed::IsPacked() && Finder::HasColdPieces() && Finder::ResolveEngineInit())
+    {
+        Packed::HoldEngineInitInImage();
+    }
     if (Packed::IsPacked())
     {
         if (Finder::ResolveConfigCombine())
@@ -710,6 +716,7 @@ static void InstallHooks()
                 UFortAssetManager::StartInitialLoadingMissed();
             }
             UFortGameFeaturePluginManager::LoadBuiltInGameFeaturePluginsMissed();
+            UFortGameFeaturePluginManager::LoadBuiltInGameFeaturePluginsForStartMap();
         };
         if (!Packed::RunBeforeEngineStart(AtStart))
         {

@@ -97,6 +97,27 @@ void UFortAssetManager::StartInitialLoadingHK(UFortAssetManager* This)
     This->StartInitialLoading();
 }
 
+void UFortAssetManager::FinishInitialLoading()
+{
+#if WITH_SERVER_CODE
+    // StartInitialLoading has the DedicatedServer feature Loaded at once, which makes the phase GameStartupFinished: the
+    // build's would return without the engine's part, and the initial scan would never end.
+    constexpr uint8_t GameStartupFinished = 4;
+    if (reinterpret_cast<const uint8_t*>(this)[StartupPhaseOffset] == GameStartupFinished)
+    {
+        FinishInitialLoadingSuper(this);
+        UE_LOG(LogAssetManager, Log, TEXT("UFortAssetManager::FinishInitialLoading: the initial asset scan is completed on this server"));
+        return;
+    }
+#endif
+    FinishInitialLoadingOG(this);
+}
+
+void UFortAssetManager::FinishInitialLoadingHK(UFortAssetManager* This)
+{
+    This->FinishInitialLoading();
+}
+
 void UFortAssetManager::StartInitialLoadingMissed()
 {
 #if WITH_SERVER_CODE
@@ -172,4 +193,30 @@ void UFortAssetManager::Hook()
     }
     StartInitialLoadingOG = reinterpret_cast<decltype(StartInitialLoadingOG)>(VTable[Index]);
     Hooks::SwapVTable(L"UFortAssetManager::StartInitialLoading", VTable, Index, reinterpret_cast<void*>(&StartInitialLoadingHK));
+
+    // 16.00 (CL-15685441) on, where crafting's formulas come from a data registry. 15.50 (0x286ED10) stops at the same check,
+    // but nothing seen there waits for the scan, so older builds stay as they are.
+    if (!Finder::HasColdPieces())
+    {
+        return;
+    }
+    // FinishInitialLoading is the next slot (0x12869C0): cmp byte ptr [rcx+7A5h], 3 (GameStartupLoading), then Super's (0x12857C8).
+    UClass* const SuperClass = FindObject<UClass>(nullptr, L"/Script/Engine.AssetManager");
+    UObject* const SuperDefault = SuperClass ? SuperClass->GetDefaultObject(false) : nullptr;
+    const uint8_t* const Code = static_cast<const uint8_t*>(VTable[Index + 1]);
+    for (int32_t Byte = 0; Byte < 0x30 && StartupPhaseOffset < 0; ++Byte)
+    {
+        if (Code[Byte] == 0x80 && Code[Byte + 1] == 0xB9 && Code[Byte + 6] == 3)
+        {
+            StartupPhaseOffset = *reinterpret_cast<const int32_t*>(Code + Byte + 2);
+        }
+    }
+    if (!SuperDefault || StartupPhaseOffset < 0)
+    {
+        UE_LOG(LogAssetManager, Error, TEXT("Finder: UFortAssetManager::FinishInitialLoading isn't as expected (slot 0x%X): the initial asset scan never ends, so the data registries stay empty (no crafting)"), Index + 1);
+        return;
+    }
+    FinishInitialLoadingOG = reinterpret_cast<decltype(FinishInitialLoadingOG)>(VTable[Index + 1]);
+    FinishInitialLoadingSuper = reinterpret_cast<decltype(FinishInitialLoadingSuper)>((*reinterpret_cast<void***>(SuperDefault))[Index + 1]);
+    Hooks::SwapVTable(L"UFortAssetManager::FinishInitialLoading", VTable, Index + 1, reinterpret_cast<void*>(&FinishInitialLoadingHK));
 }

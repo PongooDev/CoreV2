@@ -45,6 +45,10 @@ public:
     // StartInitialLoading (0x11A4B30) readies only the Frontend (its server branch is compiled out), so the server
     // never browsed to its map: Core's StartInitialLoading readies DedicatedServer on the server.
     void StartInitialLoading();
+    // The end of UEngine::Init: UAssetManager's ends the initial asset scan (PostInitialAssetScan broadcasts
+    // OnCompletedInitialScan), which the data registries wait for. The build's own goes on only in the GameStartupLoading
+    // phase, and its server branch is compiled out.
+    void FinishInitialLoading();
     // The build's setter of a feature's state in FeatureInfos (8.30 0x11871F0, 21.40 0x149CC6320), which broadcasts it.
     // bUpdateFeature: the features that wait for it are updated too.
     void ChangeGameFeatureState(uint8_t Feature, uint8_t TargetState, bool bUpdateFeature);
@@ -61,5 +65,10 @@ private:
     static bool HasSplitGameDataGetters();
     static inline void (*StartInitialLoadingOG)(UFortAssetManager* This) = nullptr;
     static void StartInitialLoadingHK(UFortAssetManager* This);
+    static inline void (*FinishInitialLoadingOG)(UFortAssetManager* This) = nullptr;
+    static inline void (*FinishInitialLoadingSuper)(UFortAssetManager* This) = nullptr;
+    // StartupPhase (EFortStartupPhase, not reflected), as the build's FinishInitialLoading reads it.
+    static inline int32_t StartupPhaseOffset = -1;
+    static void FinishInitialLoadingHK(UFortAssetManager* This);
     static inline bool bStartedInitialLoading = false;
 };

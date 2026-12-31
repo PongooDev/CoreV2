@@ -29,6 +29,10 @@ struct alignas(8) FName
         {
             Natives::FName_FromEName(this, N);
         }
+        else if (Natives::FNamePool_ENameToEntry && N != NAME_None && Natives::bNamePoolInitialized && *Natives::bNamePoolInitialized)
+        {
+            ComparisonIndex = Natives::FNamePool_ENameToEntry[N];
+        }
     }
 
     FName(const wchar_t* Name, EFindName FindType = FNAME_Add);

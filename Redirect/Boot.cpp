@@ -39,7 +39,7 @@ void Boot::Initialize()
 
     // On a packed build the image is still ciphertext at this point and the stub would overwrite anything patched
     // into it, so hand the rest over to a watcher that runs once the stub has finished.
-    if (Packed::RunAfterStub(&Start))
+    if (Packed::RunAfterStub(&Start, &FPakPlatformFile::HoldFirstOpenRead))
     {
         return;
     }

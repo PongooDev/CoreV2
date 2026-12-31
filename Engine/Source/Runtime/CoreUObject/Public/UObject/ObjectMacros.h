@@ -145,4 +145,5 @@ enum EClassCastFlags : uint64_t
 };
 
 #define CPF_Parm 0x0000000000000080ull
+#define CPF_OutParm 0x0000000000000100ull
 #define CPF_ReturnParm 0x0000000000000400ull

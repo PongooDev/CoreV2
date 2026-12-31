@@ -146,6 +146,30 @@ struct FGameplayTagQuery
         return Query;
     }
 
+    // For the flat queries the game's data carries (token stream: version, has-root, the expression type, the tag count, each
+    // tag's dictionary index): AnyTagsMatch (1), AllTagsMatch (2), NoTagsMatch (3). Nested expressions match nothing.
+    bool Matches(const FGameplayTagContainer& Tags) const
+    {
+        const TArray<uint8_t>& Stream = QueryTokenStream;
+        if (Stream.Num() < 4 || Stream[1] == 0)
+        {
+            return false;
+        }
+        const uint8_t ExprType = Stream[2];
+        const int32_t Count = Stream[3];
+        if (ExprType < 1 || ExprType > 3 || Stream.Num() < 4 + Count)
+        {
+            return false;
+        }
+        int32_t Matched = 0;
+        for (int32_t Index = 0; Index < Count; ++Index)
+        {
+            const int32_t TagIndex = Stream[4 + Index];
+            Matched += TagIndex < TagDictionary.Num() && Tags.HasTag(TagDictionary[TagIndex]) ? 1 : 0;
+        }
+        return ExprType == 1 ? Matched > 0 : ExprType == 2 ? Matched == Count : Matched == 0;
+    }
+
     int32_t TokenStreamVersion;
     TArray<FGameplayTag> TagDictionary;
     TArray<uint8_t> QueryTokenStream;

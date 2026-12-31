@@ -55,6 +55,11 @@ private:
         {
             return Natives::FDelegateHandle_GenerateNewID();
         }
+        if (Natives::GNextDelegateHandleID)
+        {
+            const int64_t NewID = InterlockedIncrement64(Natives::GNextDelegateHandleID);
+            return static_cast<uint64_t>(NewID ? NewID : InterlockedIncrement64(Natives::GNextDelegateHandleID));
+        }
         static std::atomic<uint64_t> NextID = 1;
         uint64_t Result = NextID++;
         if (Result == 0)
@@ -133,6 +138,18 @@ namespace DelegateInstance
     inline constexpr int32_t SlotsWithProgramCounter[] = { 1, 3, 4, 5, 6, 7, 8, 9, 10 };
     static_assert(std::size(SlotsWithProgramCounter) == static_cast<size_t>(EDelegateInstanceSlot::Num));
 
+    // 16.00 (CL 15685441) puts the destructor first and the bound function after GetObjectForTimerManager: its UObject method
+    // instance vtable (0x829E398) is the destructor, GetUObject, GetObjectForTimerManager, the bound function, HasSameObject,
+    // IsCompactable, IsSafeToExecute, GetHandle (slot 7), CreateCopy, Execute, ExecuteIfSafe. The instance's handle is at
+    // +0x10 now (the payload before it), the object at +0x18 and the method at +0x20.
+    inline constexpr int32_t SlotsWithDestructorFirst[] = { 1, 4, 5, 6, 7, 0, 8, 9, 10 };
+    static_assert(std::size(SlotsWithDestructorFirst) == static_cast<size_t>(EDelegateInstanceSlot::Num));
+
+    inline bool UsesDestructorFirstLayout()
+    {
+        return Natives::IDelegateInstance_GetHandleIndex == SlotsWithDestructorFirst[static_cast<int32_t>(EDelegateInstanceSlot::GetHandle)];
+    }
+
     inline bool UsesTimerManagerObjectLayout()
     {
         return Natives::IDelegateInstance_GetHandleIndex == SlotsWithTimerManagerObject[static_cast<int32_t>(EDelegateInstanceSlot::GetHandle)];
@@ -146,11 +163,15 @@ namespace DelegateInstance
     // 4.20's order, with or without GetObjectForTimerManager: Core builds its instances' vtables in the build's order.
     inline bool UsesLayout420()
     {
-        return Natives::IDelegateInstance_GetHandleIndex == static_cast<int32_t>(EDelegateInstanceSlot::GetHandle) || UsesTimerManagerObjectLayout() || UsesProgramCounterLayout();
+        return Natives::IDelegateInstance_GetHandleIndex == static_cast<int32_t>(EDelegateInstanceSlot::GetHandle) || UsesTimerManagerObjectLayout() || UsesProgramCounterLayout() || UsesDestructorFirstLayout();
     }
 
     inline int32_t Slot(EDelegateInstanceSlot Function)
     {
+        if (UsesDestructorFirstLayout())
+        {
+            return SlotsWithDestructorFirst[static_cast<int32_t>(Function)];
+        }
         if (UsesProgramCounterLayout())
         {
             return SlotsWithProgramCounter[static_cast<int32_t>(Function)];
@@ -177,11 +198,12 @@ namespace DelegateInstance
         static void* VTable[static_cast<size_t>(EDelegateInstanceSlot::Num) + 2] = {};
         static const bool bBuilt = [CompiledVTable]
         {
-            const bool bProgramCounter = UsesProgramCounterLayout();
+            const bool bDestructorFirst = UsesDestructorFirstLayout();
+            const bool bProgramCounter = UsesProgramCounterLayout() || bDestructorFirst;
             const bool bTimerManagerObject = UsesTimerManagerObjectLayout();
             for (size_t Index = 0; Index < static_cast<size_t>(EDelegateInstanceSlot::Num); ++Index)
             {
-                const int32_t To = bProgramCounter ? SlotsWithProgramCounter[Index] : bTimerManagerObject ? SlotsWithTimerManagerObject[Index] : static_cast<int32_t>(Index);
+                const int32_t To = bDestructorFirst ? SlotsWithDestructorFirst[Index] : bProgramCounter ? SlotsWithProgramCounter[Index] : bTimerManagerObject ? SlotsWithTimerManagerObject[Index] : static_cast<int32_t>(Index);
                 VTable[To] = CompiledVTable[SlotsBefore420[Index]];
             }
             if (bProgramCounter || bTimerManagerObject)
@@ -190,7 +212,7 @@ namespace DelegateInstance
             }
             if (bProgramCounter)
             {
-                VTable[GetBoundProgramCounterForTimerManagerSlot] = reinterpret_cast<void*>(&GetBoundProgramCounterForTimerManager);
+                VTable[bDestructorFirst ? Slot(EDelegateInstanceSlot::GetUObject) + 2 : GetBoundProgramCounterForTimerManagerSlot] = reinterpret_cast<void*>(&GetBoundProgramCounterForTimerManager);
             }
             return true;
         }();

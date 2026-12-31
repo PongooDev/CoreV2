@@ -11,8 +11,12 @@ namespace Packed
     /// returns true, also when the stub already ran before Core loaded (9.40's TLS callback). On an ordinary build it
     /// returns false and the caller runs <paramref name="Start"/> itself.
     /// </para>
+    /// <para>
+    /// <paramref name="WhileDecrypting"/> is called between the reads of Finder::WaitForDecryptedCode, on the builds that
+    /// hand over with code still encrypted.
+    /// </para>
     /// </summary>
-    bool RunAfterStub(void (*Start)());
+    bool RunAfterStub(void (*Start)(), void (*WhileDecrypting)() = nullptr);
 
     /// <summary>Whether the exe is packed: a second .text section, the stub's own. Ordinary builds have one.</summary>
     bool IsPacked();
@@ -49,6 +53,12 @@ namespace Packed
     /// <para>Returns false when the engine got there first; its Start is held then (3.5 on).</para>
     /// </summary>
     bool HoldEngineInit(const wchar_t* EngineDefaultObject);
+
+    /// <summary>
+    /// The part of HoldEngineInit that needs only GEngine and Init's slot: the vtables in the exe. For 16.00, whose stub
+    /// decrypts for 11 s after its handover, which leaves too little time for the other finders before the engine's Init.
+    /// </summary>
+    bool HoldEngineInitInImage();
 
     /// <summary>
     /// Whether the exe is packed and its packer checks the code on the engine's first ticks: 3.5 (CL-4000805) on. A

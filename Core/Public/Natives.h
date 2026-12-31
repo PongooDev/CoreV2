@@ -165,6 +165,7 @@ struct FLogCategoryBase;
 enum class ELevelCollectionType;
 enum class ESetChannelActorFlags : uint32_t;
 struct FName;
+struct FAIStimulus;
 struct FURL;
 struct FWorldContext;
 
@@ -193,6 +194,8 @@ namespace Natives
     // The pool's lazy-init flag, set once its constructor is done.
     inline const uint8_t* bNamePoolInitialized = nullptr;
     inline FName* (*FName_FromEName)(FName* This, int32_t Name) = nullptr;
+    // 16.00 (CL-15685441) inlines FName(EName): the pool's handles of the hardcoded names, by EName.
+    inline const int32_t* FNamePool_ENameToEntry = nullptr;
     inline FString* (*FName_ToString)(const FName* This, FString* Out) = nullptr;
     // From 8.20 (UE 4.23's sparse delegates; Finder::ResolveSparseDelegateStorageLive): FSparseDelegateStorage::Add (8.20
     // 0x1CC06D0; Delegate is the FScriptDelegate passed by value, the caller's copy) and Remove (0x1CD5DF0). Each
@@ -226,6 +229,8 @@ namespace Natives
     // 8.40+ (Finder::ResolvePakPlatformFileMount): FPlatformFileManager::Get and FindPlatformFile (8.40 0x21466B0,
     // 0x2144A70), FPakPlatformFile::Mount (0x2883A10) and the offset of FPakPlatformFile::bSigned (+0x30), which Mount
     // hands to every FPakFile it makes.
+    // 16.00 has the first two inlined everywhere: there only the manager itself is found.
+    inline FPlatformFileManager* FPlatformFileManager_Instance = nullptr;
     inline FPlatformFileManager& (*FPlatformFileManager_Get)() = nullptr;
     inline IPlatformFile* (*FPlatformFileManager_FindPlatformFile)(FPlatformFileManager* This, const wchar_t* Name) = nullptr;
     // UE 4.25's signature, with bLoadIndex (11.00 CL-9603448 Mount 0x2FC2EA0 hands its fifth argument, from the stack, to
@@ -274,6 +279,8 @@ namespace Natives
     inline UObject* (*StaticFindObject)(UClass* Class, UObject* InOuter, const wchar_t* Name, bool ExactClass) = nullptr;
     inline UObject* (*StaticLoadObject)(UClass* Class, UObject* InOuter, const wchar_t* Name, const wchar_t* Filename, uint32_t LoadFlags, void* Sandbox, bool bAllowObjectReconciliation, const FLinkerInstancingContext* InstancingContext) = nullptr;
     inline UObject* (*StaticConstructObject_Internal)(UClass* Class, UObject* InOuter, FName Name, int32_t SetFlags, int32_t InternalSetFlags, UObject* Template, bool bCopyTransientsFromClassDefaults, void* InstanceGraph, bool bAssumeTemplateIsArchetype, UObject* ExternalPackage) = nullptr;
+    // 16.00 (CL-15685441) on: the slot above holds StaticConstructObject_Internal(const FStaticConstructObjectParameters&).
+    inline bool bStaticConstructObjectTakesParameters = false;
     inline void (*CollectGarbage)(int32_t KeepFlags, bool bPerformFullPurge) = nullptr;
 
     inline const wchar_t* (*FCommandLine_Get)() = nullptr;
@@ -349,11 +356,22 @@ namespace Natives
     // callback (0x1404970) with the lea that binds it (in the mutator's spawning update, 0x1406040), and its
     // OnAllBotsSpawned vtable slot (0x164, 0x13FDCC0). The names are 21.40's (UAthenaAIServicePlayerBots).
     inline ptrdiff_t AFortGameModeAthena_PauseWarmupOffset = -1;
+    // 16.00 (Finder::ResolveAthenaHearingUpdate): what UAISense_Hearing::Update (0x60EB864) uses, for UAthenaAISense_Hearing's.
+    inline int32_t UAISense_PerceptionSystemInstanceOffset = -1;
+    inline int32_t UAISense_SenseIDOffset = -1;
+    inline int32_t UAIPerceptionSystem_ListenerContainerOffset = -1;
+    inline bool (*FAISenseAffiliationFilter_ShouldSenseTeam)(uint8_t TeamA, uint8_t TeamB, uint8_t AffiliationFlags) = nullptr;
+    inline FAIStimulus* (*FAIStimulus_FAIStimulus)(FAIStimulus* This, const UObject* Sense, float StimulusStrength, const FVector* StimulusLocation, const FVector* ReceiverLocation, int32_t Result, FName Tag) = nullptr;
+    inline void (*UAIPerceptionSystem_RegisterDelayedStimulus)(void* This, const int32_t* ListenerId, float Delay, AActor* Instigator, const FAIStimulus* Stimulus) = nullptr;
     // 13.00+: the director's view cones (Finder::ResolvePlayerLODViewConeSettings).
     inline ptrdiff_t AFortAIDirector_PlayerLODViewConeSettings = -1;
     // 13.30+: the view cones a pawn that already has their level is held to; -1 on a build without them.
     inline ptrdiff_t AFortAIDirector_PlayerLODViewConeHysteresisSettings = -1;
     inline ptrdiff_t AFortAIDirector_NotInViewConeLODLevel = -1;
+    // 16.00 (Finder::ResolveLODAIPawnRegistration): the director's unreflected free indices, which the lists of the AI pawns'
+    // detail levels lie around, and the pawn's virtual that says whether it goes on them.
+    inline ptrdiff_t AFortAIDirector_LODFreeIndicesOffset = -1;
+    inline int32_t AFortPawn_IsLODAIPawnIndex = -1;
     inline uint8_t AFortGameModeAthena_PauseWarmupMask = 0;
     inline ptrdiff_t AFortAthenaMutator_Bots_AllBotsSpawnedOffset = -1;
     inline void (*AFortAthenaMutator_Bots_UnpauseWarmupFailSafe)(AFortAthenaMutator_Bots* This) = nullptr;
@@ -417,6 +435,8 @@ namespace Natives
     // The third UFortGameDeathPenalty call (the penalty, PlayerBotPawn) of the bot's restart both use (0x10A7200, call
     // 0x10A72C1), after the restart and before the pawn is moved to its place: stripped to the shared empty function.
     inline uint8_t* AFortAthenaAIBotController_RestartInAirPenaltyCall = nullptr;
+    // 16.00 only (0x467684C, Core's name): the penalty's shield restore, whose call is the one taken there, as the third call is folded away.
+    inline void (*UFortGameDeathPenalty_RestoreShield)(UObject* This, AFortPlayerPawnAthena* PlayerPawn) = nullptr;
     // 11.00: the bot controller's behavior tree start (CL-9562734 0x10A90D0; Core's name, 21.40 keeps its
     // StopBehaviorTree): keeps InBehaviorTree (null: the kept BehaviorTree), and runs it (AAIController::RunBehaviorTree)
     // only while CachedBotManager is null or has bCanActivateBotsBrain (+0x3D0, 21.40's UAthenaAIServicePlayerBots name),
@@ -708,11 +728,15 @@ namespace Natives
     inline bool bSpawnParametersFlagsAt29 = false;
     inline void (*UScriptStruct_CopyScriptStruct)(const UScriptStruct* This, void* Dest, const void* Src, int32_t ArrayDim) = nullptr;
     inline void (*FFrame_Step)(FFrame* This, UObject* Context, void* const Result) = nullptr;
+    // 16.00 (CL-15685441, 0x91C0040) inlines FFrame::Step everywhere: the table it calls through (Core's own body then).
+    using FNativeFuncPtr = void (*)(UObject* Context, FFrame& TheStack, void* const Result);
+    inline FNativeFuncPtr* GNatives = nullptr;
     inline void (*FFastArraySerializer_MarkArrayDirty)(FFastArraySerializer* This) = nullptr;
     // 5.0 (UE 4.21) inlines MarkArrayDirty: ItemMap.Reset() (TMap<int32, int32>::Reset, ItemMap at +0).
     inline void (*FFastArraySerializer_ItemMapReset)(FFastArraySerializer* This) = nullptr;
     inline FFortItemEntry* (*FFortItemEntry_FFortItemEntry)(FFortItemEntry* This, const UFortItemDefinition* InItemDefinition, int32_t InCount, int32_t InLevel, const void* InAlterations) = nullptr;
-    inline void (*FFortItemEntry_SetStateValue)(FFortItemEntry* This, uint8_t StateType, int32_t IntValue) = nullptr;
+    // The state type is a byte; 16.00's (0x4544F3C) compares all of edx, so it is passed as the whole register.
+    inline void (*FFortItemEntry_SetStateValue)(FFortItemEntry* This, uint32_t StateType, int32_t IntValue) = nullptr;
     inline void (*FFortItemEntry_MarkDirty)(FFortItemEntry* This) = nullptr;
     // 1.10 adds a seventh argument, which its callers pass as 0 (older builds ignore it). Later builds up to 4.0 read two
     // more (the first is the pickup's bRandomRotation; 4.1's FFortCreatePickupData carries both): Core passes them as 0,
@@ -862,9 +886,18 @@ namespace Natives
     inline int32_t ABuildingItemCollectorActor_ConsumeItemsIndex = -1;
     inline int32_t ABuildingItemCollectorActor_GrantOutputIndex = -1;
     inline int32_t AFortGameModeZone_CreateAIDirectorIndex = -1;
+    // Where AFortGameModeAthena::CreateAIDirector has the stripped Super:: call inlined away (16.00): the byte of its
+    // AISettings whose first bit is bAllowAIDirector. -1 where the call is there.
+    inline int32_t UAthenaAISettings_bAllowAIDirectorOffset = -1;
     // AFortGameModeZone::CreateAIGoalManager's slot (intact; 6.20 CL-4497486 0xECF550, slot 0x181), the call
     // AFortGameModeZone::PostInitializeComponents makes right after CreateAIDirector's (Finder::ResolveAIDirectorLive).
     inline int32_t AFortGameModeZone_CreateAIGoalManagerIndex = -1;
+    // 16.00: AFortAIDirector::ResolveStartEncounter.
+    inline UObject* (*AFortAIDirector_StartEncounter)(UObject* This, UObject* EncounterTemplate, void* StartParams) = nullptr;
+    inline void* (*FFortAIEncounterStartParams_Construct)(void* This, const FString* MissionName, uint8_t MissionType, const void* TargetActors, UObject* AIDirector, bool bUseAssignments, UObject* AssignmentSettings) = nullptr;
+    inline void (*FFortAIEncounterStartParams_Destruct)(void* This) = nullptr;
+    inline void (*AFortMission_RegenerateEncounterOptions)(UObject* This, int32_t GeneratedEncounterProfileIndex, bool bUnknown, const void* InjectedOverrideCategories) = nullptr;
+    inline ptrdiff_t AFortMission_ActiveEncounters = -1;
     inline void (*AFortAIDirector_StopEncounter)(UObject* This, UObject* EncounterToStop, uint8_t EncounterStopReason, bool bForceKillAI, bool bBroadcastStop) = nullptr;
     inline void (*AFortWorldManager_ServerTickLoadingOrCreatingWorld)(AFortWorldManager* This) = nullptr;
     inline FFortMissionManagerRecord* (*FFortMissionManagerRecord_FFortMissionManagerRecord)(FFortMissionManagerRecord* This, UClass* InMissionManagerClass) = nullptr;
@@ -965,12 +998,39 @@ namespace Natives
     inline void (*AFortAIGoalManager_HandleGoalQueryResult)(UObject* This, UObject* AI, void* AssignmentInfo, const void* Result) = nullptr;
     // FAIAssignmentInfo's unreflected TSharedPtr<FEnvQueryResult> LastQueryResult (+0x58 on 3.2 to 6.21).
     inline ptrdiff_t FAIAssignmentInfo_LastQueryResult = -1;
+    // 16.00 (CL-15685441), Finder::ResolveFoldedGoalManagerLive: every AFortAIGoalManager::GetCurrent was folded away with
+    // what follows it, and the goal manager's functions only those callers used are gone. What it keeps: ActiveAIAssignments
+    // (+0x250) and the components whose goal query is due (+0x2A0), what starts one's goal query (0x4068D90), and what
+    // clears an info (0x404B3B8: info, component, world time).
+    inline bool AFortAIGoalManager_bFolded = false;
+    inline ptrdiff_t AFortAIGoalManager_ActiveAIAssignments = -1;
+    inline ptrdiff_t AFortAIGoalManager_PendingGoalUpdates = -1;
+    inline void (*AFortAIGoalManager_UpdateGoal)(UObject* This, UObject* GoalComponent, void* AssignmentInfo) = nullptr;
+    inline void (*FAIAssignmentInfo_Clear)(void* This, UObject* GoalComponent, float CurrentTime) = nullptr;
+    // UAIGoalComponent's virtuals: Register at the index and Unregister after it, then the one that says whether the
+    // component takes goals, which the goal manager's Tick asks (16.00 slots 0x81 to 0x83).
+    inline int32_t UAIGoalComponent_RegisterForGoalDetectionIndex = -1;
+    inline int32_t UAIGoalComponent_EndPlayIndex = -1;
+    // Core's name (Finder::ResolveEncounterDataManagerLive).
+    inline int32_t AFortAIDirectorDataManager_InitializeDataManagerIndex = -1;
     // UFortBTService_ContextOverride::ApplyValueOverrides / RevertValueOverrides, which its OnBecomeRelevant and
     // OnCeaseRelevant forward to (slots 0x56 / 0x57 on 3.2 to 6.21).
     inline int32_t UFortBTService_ContextOverride_ApplyValueOverridesIndex = -1;
     inline int32_t UFortBTService_ContextOverride_RevertValueOverridesIndex = -1;
     inline int32_t UBTTaskNode_ExecuteTaskIndex = -1;
     inline int32_t UEnvQueryGenerator_GenerateItemsIndex = -1;
+    // What a scoring UEnvQueryTest::RunTest calls (Finder::ResolveQueryTestLive). FEnvQueryItemIterator is
+    // FEnvQueryInstance::ItemIterator.
+    inline int32_t UEnvQueryTest_RunTestIndex = -1;
+    inline void (*FAIDataProviderValue_BindData)(void* This, const UObject* Owner, int32_t RequestId) = nullptr;
+    inline bool (*FAIDataProviderBoolValue_GetValue)(const void* This) = nullptr;
+    inline float (*FAIDataProviderFloatValue_GetValue)(const void* This) = nullptr;
+    inline void* (*UEnvQueryTest_GetItemLocation)(const void* This, void* Result, void* QueryInstance, int32_t ItemIndex) = nullptr;
+    inline void* (*FEnvQueryItemIterator_Construct)(void* This, const void* QueryTest, void* QueryInstance) = nullptr;
+    inline void (*FEnvQueryItemIterator_SetScoreBool)(void* This, int32_t TestPurpose, int32_t FilterType, bool bScore, bool bExpected) = nullptr;
+    inline void (*FEnvQueryItemIterator_Increment)(void* This) = nullptr;
+    inline ptrdiff_t FEnvQueryInstance_bFoundSingleResult = -1;
+    inline ptrdiff_t FEnvQueryInstance_CurrentTestStartingItem = -1;
     inline int32_t UEnvQueryContext_ProvideContextIndex = -1;
     // 6.21 (CL-4526925, 0x1068E10) adds bForceExecution, which it hands on to the slot activation ([vtable+0x680]); the
     // builds before it never read r9 there.
@@ -1036,6 +1096,8 @@ namespace Natives
     inline int32_t AFortAthenaMutator_BeginPlayIndex = -1;
     // UActorComponent's BeginPlay slot (13.00 0x64), as UQuestInteractableComponent::HookVTables finds it (11.40+).
     inline int32_t UActorComponent_BeginPlayIndex = -1;
+    // The last slot UFortVisibilityComponent overrides only to call its Super (16.00 0x5B), as its HookVTables finds it.
+    inline int32_t UActorComponent_OnUnregisterIndex = -1;
     // AActor's BeginPlay slot (13.00 0x65), as AFortAthenaVehicleSpawner::HookVTables finds it (9.40+).
     inline int32_t AActor_BeginPlayIndex = -1;
     // The game mode's safe zone locations made around a centre (CL-9901083 0x13042A0; the name is Core's): the map info's
@@ -1193,6 +1255,8 @@ namespace Natives
     inline int32_t AGameMode_ReturnToMainMenuHostIndex = -1;
     inline void* (*FDelegateBase_Allocate)(void* Delegate, int32_t Size) = nullptr;
     inline uint64_t (*FDelegateHandle_GenerateNewID)() = nullptr;
+    // UE_DelegateHandle's counter, from 16.00, where GenerateNewID is inlined.
+    inline volatile int64_t* GNextDelegateHandleID = nullptr;
     inline void* McpRequestDelegateInstanceVTable = nullptr;
     inline ptrdiff_t FBaseUrlContext_Delegate = -1;
     inline ptrdiff_t FBaseUrlContext_UrlConfigName = -1;
@@ -1216,6 +1280,8 @@ namespace Natives
     inline void (*AFortGameModeAthena_ApplyPlaylistDataTables)(AFortGameModeAthena* This) = nullptr;
     // Found with it. Returns Result, which it constructs.
     inline TArray<FString>* (*UCurveTable_CreateTableFromOtherTable)(UCurveTable* This, TArray<FString>* Result, const UCurveTable* InTable) = nullptr;
+    // Found with it, UDataTable's of the same text.
+    inline TArray<FString>* (*UDataTable_CreateTableFromOtherTable)(UDataTable* This, TArray<FString>* Result, const UDataTable* InTable) = nullptr;
     // Found with it, by the only use of its text namespace (7.40 to 15.10).
     inline void (*UCompositeCurveTable_UpdateCachedRowMap)(UCompositeCurveTable* This, bool bWarnOnInvalidChildren) = nullptr;
     // From 3.0 (Finder::ResolvePoiVolumeLive): the two calls that make a POI volume's body in
@@ -1354,6 +1420,9 @@ namespace Natives
     // 12.00 on (CL-11556442 0x242BB98: mov rdx, [rsp+0A0h]) the call passes the TWeakObjectPtr by value; up to 11.50
     // (CL-11265652 0x2208B4C: lea rdx, [rsp+0A8h]) by reference (#1032).
     inline bool AFortOctopusTowhookAttachableProjectile_OnRep_ReplicatedAttachedInfo_bComponentByValue = false;
+    // 16.00 (CL 15685441, 0x4BF7080) inlined the empty function away; the call that asks the vehicle whether it may attach to
+    // the component stays, its answer unused if it's yes.
+    inline uint8_t* AFortOctopusTowhookAttachableProjectile_OnRep_ReplicatedAttachedInfo_CanAttachCall = nullptr;
     inline int32_t UPrimitiveComponent_GetBodyInstanceIndex = -1;
     inline FTransform* (*FBodyInstance_GetUnrealWorldTransform)(const void* This, FTransform* Result, bool bWithProjection, bool bForceGlobalPose) = nullptr;
     inline int32_t AFortGameMode_ScoreBuildingConstructionIndex = -1;
@@ -1405,6 +1474,10 @@ namespace Natives
     // (0x15E97C0) and Emplace (0x1CDCC60) (CostUsedByAssets' calls, 0x1CE8870), and the volume's check that an actor is one
     // the island saves (ILevelSaveSpawnable and CanBeSavedToCreativeVolume, STAT_Check_Actor_ShouldSave, 0x1B86160).
     inline uintptr_t FFortCreativeBudgetTracker_CostUsedByActors = 0;
+    // 16.00 (CL 15685441) drops CostUsedByActors' (0x464C170) last two parameters, bRemoving and OutDependencies: no caller
+    // that is left uses them. The dependencies come from its asset cost lookup (0x464DDB8): bool (const TSoftObjectPtr&
+    // Asset, int32& OutCost, TArray<dependency>& OutDependencies, uint8 Category). 0 on older builds.
+    inline uintptr_t FFortCreativeBudgetTracker_FindAssetCost = 0;
     inline uintptr_t FortCreativeAssetCountMap_FindId = 0;
     inline uintptr_t FortCreativeAssetCountMap_Emplace = 0;
     inline bool (*FortVolume_ShouldSaveActor)(const AActor* Actor) = nullptr;
@@ -1561,6 +1634,9 @@ namespace Natives
     // FGameMemberInfo::PreReplicatedRemove(const FGameMemberInfoArray&) (11.00 CL-9562734 0x1337690, CL-9603448
     // 0x1337D50): the item's player state out of the team and squad maps, unless it is bIsDisconnected.
     inline void (*FGameMemberInfo_PreReplicatedRemove)(void* Item, void* InArraySerializer) = nullptr;
+    // 16.00 (CL-15685441 0x4D567A0, 0x4D567F4: mov rcx, [rdx+8]; mov rcx, [rcx+118h]): both are handed the delta serialization's
+    // parameters, which hold the array's address at +0x8, not the array.
+    inline bool bGameMemberInfoTakesDeltaParams = false;
     // From 11.00 (Finder::ResolveSetDoorOpenLive): the wall's door open/close (CL-9603448 0x1534D90), which its
     // IFortInteractInterface::ServerOnAttemptInteract calls with the toggled state and the interacting pawn: on the
     // authority with a DoorComponent it sets bDoorOpen and bLocalDoorOpen, swings the door away from DoorOpener (none:
@@ -1573,6 +1649,9 @@ namespace Natives
     // From 8.40: the calls of it that store what it returns in SecondsAlive, the solo win's and the team placement's
     // (11.10 CL-9901083 0x1320011, 0x1320623). None where it still counts the time itself.
     inline uint8_t* AFortPlayerStateAthena_StrippedGetSecondsAliveCalls[4] = {};
+    // 16.00 (CL-15685441) inlines what was left of it, so SecondsAlive isn't stored any more: the calls to the team's place
+    // setter right before those stores (the solo win's 0x42C1296 and the team placement's 0x42C18FE).
+    inline uint8_t* AFortPlayerStateAthena_SecondsAliveStoreCalls[2] = {};
     // The death cause up to 3.3 (1.9.1 0x43AE20), on the pawn.
     inline uint8_t (*AFortPlayerPawn_GetDeathCause)(AFortPawn* This, const FGameplayTagContainer& DamageTags, bool bWasDBNO) = nullptr;
     // From 3.5 it is 21.40's static AFortPlayerStateAthena::ToDeathCause (3.5.1 0xA754E0, 3.6 0xA835B0, 4.0 0xAA41A0,
@@ -1660,6 +1739,8 @@ namespace Natives
     // AFortPawn::TriggerAbilityFromAnimation's slot (6.20 0x1241770, slot 0x171).
     inline float (*UFortAbilitySystemComponent_PlaySharedAnim)(UFortAbilitySystemComponent* This, UGameplayAbility* AnimatingAbility, const FGameplayAbilityActivationInfo* ActivationInfo, const FGameplayAbilityRepSharedAnim* SharedAnim) = nullptr;
     inline std::vector<uint8_t*> UFortAbilitySystemComponent_PlaySharedAnimCalls;
+    // 16.00 (CL-15685441) inlines it into the two tasks' Activate: the task's own call (rcx) right after each store.
+    inline std::vector<uint8_t*> UFortAbilitySystemComponent_PlaySharedAnimInlinedCalls;
     inline int32_t AFortPawn_TriggerAbilityFromAnimationIndex = -1;
     // From 6.x: UAthenaAIPerceptionManager::OnAISettingsUpdated (21.40's name; 6.20 CL-4497486 0xA9DEA0), the footstep
     // hearing settings from a UAthenaAISettings, which UAthenaAISystem::StartPlay (0xAABEA0) hands it:
@@ -2192,6 +2273,12 @@ namespace Natives
     inline void (*UAsyncTaskQueue_Add)(UObject* This, const FWeakObjectPtr& Owner, const void* Task) = nullptr;
     inline bool UAsyncTaskQueue_AddTakesOwner = true;
     inline void (*UAsyncTaskQueue_Start)(UObject* This) = nullptr;
+    // 16.00 (CL 15685441) inlines the start above and IsEmpty into their callers, so UAsyncTaskQueue has them on the queue's
+    // own members: bIsExecuting (+0x28), the tail of its TQueue (+0x38, the node whose next is null when no step waits) and
+    // ExecuteNextTask (0x41D830C). Only set there.
+    inline void (*UAsyncTaskQueue_ExecuteNextTask)(UObject* This) = nullptr;
+    inline int32_t UAsyncTaskQueue_ExecutingOffset = -1;
+    inline int32_t UAsyncTaskQueue_TailOffset = -1;
     // 10.00+'s other start, the one BeginRestrictedPlotLoad calls last (10.40 0x110C4A0, 11.00 CL-9562734 0x123A500,
     // CL-9603448 0x123ABC0): OnComplete (TDelegate<void(const FAsyncTaskResult&)>, by rvalue reference; it unbinds the
     // caller's) is added to the queue's completion list (+0x40), which ExecuteNextTask runs once the queue is empty, then
@@ -2291,7 +2378,12 @@ namespace Sites
     inline std::vector<void**> ConsoleVTables;
     inline std::vector<void**> NetDriverVTables;
     inline uint8_t* ActorTickReceiveTick = nullptr;
+    // From 16.00, where ReceiveTick is inlined: the arguments and the call of GetWorldSettings before it.
+    inline uint8_t* ActorTickWorldSettings = nullptr;
     inline uint8_t* ShouldUseThreadingForPerformanceDedicatedCheck = nullptr;
+    // 16.00 (CL-15685441): the function is inlined twice and "ONETHREAD" is part of a longer string; the branches past
+    // FPlatformProcess::SupportsMultithreading that set OnlyOneThread (0xC68A59, 0x2D088DF).
+    inline std::vector<uint8_t*> ShouldUseThreadingForPerformanceInlinedChecks;
     inline uint8_t* LinkerFilterClientButNotServer = nullptr;
     // 5.0 (UE 4.21): the store is mov [base+disp32], r8b-r15b (REX 88) rather than mov byte ptr [...], 1.
     inline bool LinkerFilterRegisterStore = false;
@@ -2302,6 +2394,9 @@ namespace Sites
     // 5.0 (UE 4.21): ShouldUseIdleMode is inlined into FEngineLoop::Tick; the jz past bIdleMode = true (not patched:
     // its presence makes Core set t.IdleWhenNotForeground to 0).
     inline uint8_t* ShouldUseIdleModeInlinedBranch = nullptr;
+    // 16.00 (CL-15685441) inlines UObject::CanCreateInCurrentContext into UWorld::SpawnActor, its only caller: the
+    // client's call [rax+NeedsLoadForClient] on the template (0xDE50F8).
+    inline uint8_t* SpawnActorCanCreateInCurrentContextCall = nullptr;
     inline uint8_t* TeamMemberInfoAthenaMenuHeroRand = nullptr;
 
     struct FMaxTickRateWait
@@ -2326,5 +2421,8 @@ namespace Sites
 
     inline std::vector<FShowFlag> ShowFlags;
     inline uint8_t* LoadMapListenCall = nullptr;
+    // From 16.00, where LoadMap's Listen is inlined: the instructions that load its arguments, and where LoadMap goes on.
+    inline uint8_t* LoadMapListenArguments = nullptr;
+    inline uint8_t* LoadMapListenReturn = nullptr;
     inline FInlinedNetMode InlinedNetMode[4] = {};
 }

@@ -5,7 +5,7 @@
 
 bool UAsyncTaskQueue::IsAvailable()
 {
-    return StaticClass() && Natives::UAsyncTaskQueue_Add && Natives::UAsyncTaskQueue_Start;
+    return StaticClass() && Natives::UAsyncTaskQueue_Add && (Natives::UAsyncTaskQueue_Start || Natives::UAsyncTaskQueue_ExecuteNextTask);
 }
 
 void UAsyncTaskQueue::Add(UObject* Owner, const FAsyncTaskDelegate& Task)
@@ -32,6 +32,16 @@ void UAsyncTaskQueue::Start()
     {
         Natives::UAsyncTaskQueue_Start(this);
     }
+    else if (Natives::UAsyncTaskQueue_ExecuteNextTask)
+    {
+        // As 16.00's callers have it inlined (the reset, 0x4EC2AE6).
+        bool& bIsExecuting = *reinterpret_cast<bool*>(reinterpret_cast<uint8_t*>(this) + Natives::UAsyncTaskQueue_ExecutingOffset);
+        if (!bIsExecuting)
+        {
+            bIsExecuting = true;
+            Natives::UAsyncTaskQueue_ExecuteNextTask(this);
+        }
+    }
 }
 
 bool UAsyncTaskQueue::CanStartWithCompletion()
@@ -52,7 +62,18 @@ void UAsyncTaskQueue::Start(FOnQueueComplete&& OnComplete)
 
 bool UAsyncTaskQueue::IsEmpty() const
 {
-    return Natives::UAsyncTaskQueue_IsEmpty && Natives::UAsyncTaskQueue_IsEmpty(this);
+    if (Natives::UAsyncTaskQueue_IsEmpty)
+    {
+        return Natives::UAsyncTaskQueue_IsEmpty(this);
+    }
+    // TQueue::IsEmpty: Tail->NextNode is null.
+    return Natives::UAsyncTaskQueue_TailOffset > 0
+        && !**reinterpret_cast<void** const*>(reinterpret_cast<const uint8_t*>(this) + Natives::UAsyncTaskQueue_TailOffset);
+}
+
+bool UAsyncTaskQueue::HasIsEmpty()
+{
+    return Natives::UAsyncTaskQueue_IsEmpty || Natives::UAsyncTaskQueue_TailOffset > 0;
 }
 
 int32_t UAsyncTaskQueue::CurrentTaskOffset()

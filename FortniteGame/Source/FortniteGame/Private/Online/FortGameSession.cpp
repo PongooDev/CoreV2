@@ -45,6 +45,15 @@ static bool ShouldWaitToRestartCall(const AFortGameModeAthena* GameMode)
     return GameMode->ShouldWaitToRestart();
 }
 
+// 16.00's check: `GameModeAthena = Cast<AFortGameModeAthena>(GameMode); GameModeAthena && !GameModeAthena->ShouldWaitToRestart()`
+// without the call. No class makes the cast fail, which is that test's other way to be false.
+static UClass* ShouldWaitToRestartClassCall()
+{
+    UWorld* const World = GWorld;
+    const AFortGameModeAthena* const GameMode = World ? Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(World->GetAuthGameMode())) : nullptr;
+    return GameMode && GameMode->ShouldWaitToRestart() ? nullptr : AFortGameModeAthena::StaticClass();
+}
+
 static FVerifyAuthOriginal VerifyAuthOriginals[8];
 static int32_t VerifyAuthOriginalCount = 0;
 
@@ -92,6 +101,10 @@ void AFortGameSession::HookCallSites()
     if (RestartCall)
     {
         Hooks::RedirectCall(L"AFortGameSessionDedicated::CheckForPossibleIdleRestart -> AFortGameModeAthena::ShouldWaitToRestart", RestartCall, reinterpret_cast<void*>(&ShouldWaitToRestartCall));
+    }
+    else if (uint8_t* const ClassCall = AFortGameModeAthena::StaticClass() ? Finder::ShouldWaitToRestartClassCall(AFortGameModeAthena::StaticClass()) : nullptr)
+    {
+        Hooks::RedirectCall(L"AFortGameSessionDedicated::CheckForPossibleIdleRestart -> AFortGameModeAthena::ShouldWaitToRestart", ClassCall, reinterpret_cast<void*>(&ShouldWaitToRestartClassCall));
     }
 #endif
 }

@@ -739,6 +739,12 @@ std::vector<uint8_t*> Finder::GoalManagerGetCurrentCalls(void** GoalManagerVTabl
     }
     if (!Context.Stub || !GoalManagerVTable || !DirectorVTable || GoalManagerSize <= ActorSize || DirectorSize <= GoalManagerSize)
     {
+        if (!Context.Stub && Finder::HasColdPieces())
+        {
+            // 16.00 (CL-15685441): the calls were folded away (Finder::ResolveFoldedGoalManagerLive).
+            Log::Info(L"Finder: no AFortAIGoalManager::GetCurrent call is left in this build");
+            return Result;
+        }
         Log::Error(L"Finder: AFortAIGoalManager::GetCurrent call sites: inputs not found");
         return Result;
     }

@@ -15,6 +15,7 @@
 #include "UObject/SparseDelegate.h"
 
 class APawn;
+class AWorldSettings;
 class ULevel;
 class UNetDriver;
 class UActorChannel;
@@ -116,6 +117,7 @@ public:
     DefineUFunction(K2_AttachToActor)
     DefineUFunction(K2_AttachToComponent)
     DefineUFunction(K2_SetActorRelativeLocation)
+    DefineUFunction(K2_SetActorRelativeRotation)
     DefineUFunction(K2_DetachFromActor)
     DefineUFunction(K2_DestroyActor)
     DefineUFunction(SetLifeSpan)
@@ -163,6 +165,7 @@ public:
     void AttachToComponent(USceneComponent* Parent, EAttachmentRule LocationRule, EAttachmentRule RotationRule, EAttachmentRule ScaleRule, FName SocketName = FName());
     // The root's location relative to its parent (or the world when it has none), K2_SetActorRelativeLocation.
     void SetActorRelativeLocation(const FVector& NewRelativeLocation, bool bSweep = false, bool bTeleport = false);
+    void SetActorRelativeRotation(const FRotator& NewRelativeRotation, bool bSweep = false, bool bTeleport = false);
     // The actor's root stops following its parent. EDetachmentRule has AttachmentRule's values (KeepRelative, KeepWorld).
     void DetachFromActor(EAttachmentRule LocationRule, EAttachmentRule RotationRule, EAttachmentRule ScaleRule);
     void K2_DestroyActor();
@@ -196,6 +199,7 @@ private:
     ENetMode InternalGetNetMode() const;
 
     static void TickReceiveTickHK(AActor* This, float DeltaSeconds);
+    static AWorldSettings* TickWorldSettingsHK(AActor* This);
 };
 
 inline ENetMode AActor::GetNetMode() const

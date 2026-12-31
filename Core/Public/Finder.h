@@ -192,6 +192,9 @@ namespace Finder
     // parts of the code on its worker threads when its entry wrapper hands over, where the table is first read, so a
     // packed server calls this once the engine is up.
     void RescanStringRefs();
+    // Waits until the stub of a build with cold pieces has decrypted all of the code, before anything looks in it. Calls
+    // WhileDecrypting, when there is one, between the reads.
+    void WaitForDecryptedCode(void (*WhileDecrypting)() = nullptr);
     // Every lea r64, [rip+X] in executable code whose X is Target: the sites that take a function's address, which the
     // ones bound into a delegate have instead of a call.
     std::vector<uintptr_t> AddressRefs(uintptr_t Target);
@@ -216,6 +219,15 @@ namespace Finder
     // The [begin, end) ranges of the function's separated pieces: the .pdata entries whose unwind info chains back to
     // the one starting at FunctionStart (UNW_FLAG_CHAININFO). FunctionEnd only covers the first piece.
     std::vector<std::pair<uintptr_t, uintptr_t>> FunctionChunks(uintptr_t FunctionStart);
+    // Where the code of Begin to End is, to search it as if it lay together. 16.00 (CL-15685441, profile-guided code) moves
+    // what seldom runs into cold pieces far away: a range that ends with its function (FunctionEnd) goes on through that
+    // function's cold pieces, and one that starts at a log's call in a cold piece (StringRefs) goes on where the piece jumps
+    // back to. Begin may be in any of those pieces, as when a search is taken up again. Before 16.00 it is just the range.
+    std::vector<std::pair<uintptr_t, uintptr_t>> CodeRanges(uintptr_t Begin, uintptr_t End);
+    // Whether the build's functions are split that way (16.00 on).
+    bool HasColdPieces();
+    // FMsg::Logf_Internal as 16.00's log bodies call it (StringRefs gives the calls to those); 0 when not found.
+    uintptr_t OutlinedLogf();
 
     uintptr_t RelativeTarget(uintptr_t Instruction, uint32_t OperandOffset, uint32_t InstructionLength);
     // Every `lea rcx, [reg+disp32]` (not off rsp or rbp) right before a `call rel32` in the function's pieces, in code
@@ -241,6 +253,8 @@ namespace Finder
     // Every `call rel32` of the function's pieces, decoded instruction by instruction (a byte scan also takes an E8 inside
     // another instruction's displacement for one): the call's address and its target.
     std::vector<std::pair<uintptr_t, uintptr_t>> DecodedDirectCalls(uintptr_t Function);
+    // Whether an override does nothing but call its Super: a jump to it, or, where the build has cold pieces, a copy of it.
+    bool OnlyCallsSuper(uintptr_t Own, uintptr_t Super);
     // Every `call rel32` and `jmp rel32` (a tail call) of the function's pieces, decoded instruction by instruction: the
     // instruction's address and its target.
     std::vector<std::pair<uintptr_t, uintptr_t>> DecodedDirectBranches(uintptr_t Function);
@@ -293,7 +307,8 @@ namespace Finder
     uintptr_t LogCategory(const wchar_t* CategoryName);
 
     bool ResolveRuntime();
-    bool ResolveServer();
+    // Out of line: the offline finder check calls it by its symbol.
+    __declspec(noinline) bool ResolveServer();
     bool ResolveObjectGetWorld();
     bool ResolveClient();
     bool ResolveConsoleManager();
@@ -354,6 +369,8 @@ namespace Finder
     // 8.40+: FPakPlatformFile's vtable and the InitializeAfterSetActive slot, from GetName's lea rax, [L"PakFile"]; ret
     // (its own .rdata slot is slot 14). For CoreRedirect's pak-signing takeover. False (logged once) where not found.
     bool ResolvePakPlatformFileVTable();
+    // The same, asked while the stub is still decrypting: reads only GetName and .rdata, and may be asked again.
+    bool ResolvePakPlatformFileVTableEarly();
     // 9.00+ (CL-6337466, UE 4.24's FPakSignatureFile): FPakPrecacher::PakPrecacherSingleton and the offset of its
     // SigningKey, from FPakPlatformFile::InitializeNewAsyncIO (vtable slot 8) and RegisterPakFile; on 11.00+, which has no
     // SigningKey, the offset of bEnableSignatureChecks from the constructor InitializeNewAsyncIO calls. False (logged once)
@@ -496,6 +513,8 @@ namespace Finder
     // AFortGameModeZone::LandscapeFailsafeKillTick's call of the stripped AFortPlayerPawn::LandscapeFailsafeKill (12.00 on;
     // 15.10 0x26D2FE2). Null where the build has no such tick, or its call isn't stripped.
     uint8_t* LandscapeFailsafeKillCall();
+    // The same tick from 16.00, which inlines the empty body away: its call of the pawn's IsDead, the kill's condition.
+    uint8_t* LandscapeFailsafeIsDeadCall();
     // From 6.x (AI pawns that animate through the animation sharing system: 6.20's Fortnitemares Cube Monsters): what
     // the build keeps of UFortAbilitySystemComponent::PlaySharedAnim (a call of UFortAbilityTask_PlayAnimWaitTarget's
     // overrides whose target only writes RepSharedAnimInfoOffset), every call of it, and AFortPawn::
@@ -605,11 +624,15 @@ namespace Finder
     // From 5.40: UAthenaAISense_Hearing::Update's AFortAIDirector::GetCurrent call (its one call of the shared return-0
     // stub right after a GetWorld call, in a slot it overrides from UAISense_Hearing). Null (quietly) without the class.
     uint8_t* AthenaHearingDirectorGetCurrentCall();
+    // 16.00: UAISense::Update's slot, and what Core's UAthenaAISense_Hearing::Update calls; -1 when something isn't found.
+    int32_t ResolveAthenaHearingUpdate();
     // From 13.00: the stripped AFortAIDirector::GetCurrent calls of UFortAthenaAILODComponent's BeginPlay and EndPlay
     // (neighbouring slots; 13.00 0x1C7EF29 and 0x1C845D3). False without the class or without both.
     bool AILODComponentGetCurrentCalls(uint8_t*& OutBeginPlayCall, uint8_t*& OutEndPlayCall);
     // AFortAIDirector's unreflected PlayerLODViewConeSettings (Natives), from its UpdateAILOD.
     bool ResolvePlayerLODViewConeSettings();
+    // 16.00: what AFortAIDirector::RegisterLODAIPawn and UnregisterLODAIPawn used, for Core's own.
+    bool ResolveLODAIPawnRegistration();
     // The stripped AI manager GetCurrent a UFortQueryTest's RunTest starts with, or null.
     uint8_t* FortQueryTestGetCurrentCall(const wchar_t* QueryTestClassPath);
     // UAthenaAISystem::UnregisterManagedController (Natives), from AAthenaAIController's UnPossess slot: its one direct
@@ -668,6 +691,17 @@ namespace Finder
     // TimeOffset), in SessionVTable (AFortGameSessionDedicated's).
     bool ResolveReservationAbandonmentLive(void** SessionVTable, ptrdiff_t TimeOffset);
     bool ResolveGoalManagerLive();
+    // 16.00: the goal manager's own functions, from its Tick (GoalManagerVTable is AFortAIGoalManager's, ActorVTable
+    // AActor's; the offsets are its CombinedQueries' and FAIAssignmentInfo's bWaitingForQueryResponse's), and the goal
+    // component's slots (GoalComponentVTable UAIGoalComponent's, ComponentVTable UActorComponent's). Sets
+    // Natives::AFortAIGoalManager_bFolded where all of it is there.
+    bool ResolveFoldedGoalManagerLive(void** GoalManagerVTable, void** ActorVTable, void** GoalComponentVTable, void** ComponentVTable, ptrdiff_t CombinedQueriesOffset, ptrdiff_t WaitingForQueryResponseOffset);
+    // AFortAIDirectorDataManager's virtual that takes the actor it tracks and keeps it in its first own member, after
+    // AActor's ActorSize bytes (15.50 0x1FAC2C0, 16.00 0x4034110, slot 0xC7 on both).
+    bool ResolveEncounterDataManagerLive(void** DataManagerVTable, ptrdiff_t ActorSize);
+    // 16.00: the calls of UFortAIEncounterInfo::CreateEncounterAssignment's to the encounter's goal manager lookup, which
+    // returns nothing, and InitializeEncounter's call of CreateEncounterAssignment.
+    bool EncounterAssignmentCalls(UFunction* CreateEncounterAssignment, std::vector<uint8_t*>& OutGoalManagerCalls, uint8_t*& OutInitializeEncounterCall);
     bool ResolveGoalDiscouragementLive();
     // 5.0+: the build's own AFortAIGoalManager::SetFrustrationDiscouragement, from UFortBTTask_SetFrustrationDiscouragement's
     // ExecuteTask (TaskVTable) passing DiscouragementDuration (at DurationOffset) third. False where ExecuteTask is stripped.
@@ -839,10 +873,67 @@ namespace Finder
     // last write to edx before the call): 11.00's 20 load Kill, KillContribution, Visit, Land, Interact, Heal, PlaceTrap,
     // DownOrElim, StormPhase, WaveComplete, DistanceTraveled, the vehicle events and ComplexCustom, and no Damage.
     bool StrippedQuestStatEventCallsSend(uint8_t Type);
+    // 16.00 on (HasColdPieces): the typed wrapper is inlined into nothing, so a sender has no call left. What it gathers for
+    // the event is: the source and context tags, and their frees right after where the send was. Core's names.
+    enum class EStatEventSender : uint8_t
+    {
+        Land,
+        StormPhase,
+        LauncherInteract,
+        PlaceTrap,
+        DownOrElim,
+        HealSelf,
+        HealOther,
+        Visit,
+        WeakSpot,
+        BattleLabSpawn,
+        Interact,
+        WaveComplete,
+        DistanceTraveled,
+        VehicleTricks,
+        KillContribution,
+        Kill,
+        ScoreTeamEvent,
+        ScoreBuildingEvent,
+        Max
+    };
+    // A local of the sender: [rsp+Displacement] or [rbp+Displacement].
+    struct FSenderLocal
+    {
+        bool bFound = false;
+        bool bFrame = false;
+        int32_t Displacement = 0;
+    };
+    struct FInlinedStatEventSite
+    {
+        EStatEventSender Sender = EStatEventSender::Max;
+        // The call that gathers the source and context tags for a quest manager (GetSourceAndContextTags), or null.
+        uint8_t* Gather = nullptr;
+        // Where the send was. The code up to Resume frees Freed's memory (mov rcx, [Freed]; test rcx, rcx; jz; call Free), to be
+        // done by what takes its place. Without Resume it is a call that takes the send after it.
+        uint8_t* Site = nullptr;
+        uint8_t* Resume = nullptr;
+        FSenderLocal Freed;
+        FSenderLocal SourceTags;
+        FSenderLocal ContextTags;
+        FSenderLocal TargetTags;
+        // Kill: the killer's controller. Visit: the target object and whether the place is new to the player.
+        FSenderLocal Object;
+        FSenderLocal Flag;
+        // StormPhase: the displacement of the controller's virtual that gives the pawn. DistanceTraveled: the player state's
+        // running total.
+        int32_t Member = -1;
+    };
+    const std::vector<FInlinedStatEventSite>& InlinedStatEventSites();
+    // AFortPlayerController::GetQuestManager's slot, as the stripped senders call it (dl 2: ESubGame::Invalid), or -1.
+    int32_t StrippedStatEventsQuestManagerSlot();
     // 15.00: AFortPoiManager::ProcessTagDeltaForController's call to the shared empty function in place of the visit's mark on
     // the controller's UFortControllerComponent_MapDiscoverability (component, tag), with
     // Natives::AFortPoiManager_CanControllerVisitPOI. Null where the build still has the mark (logged once).
     uint8_t* StrippedPoiVisitCall(uint8_t VisitDiscoverPOIType);
+    // 16.00 on: that mark is inlined into nothing too. The call that gets the component for it (the controller in rcx; the tags
+    // are an array at r13 and rsi the tag's index), with the same native. Null where the build has the call above.
+    uint8_t* InlinedPoiVisitCall();
     // Natives::AFortPlayerController_FlushDamageDone, once (logged): the function holding the stripped calls that send Damage
     // with empty target tags of its own. False where the build has none of them (10.30 on).
     bool ResolveFlushDamageDoneLive(uint8_t DamageType);
@@ -866,6 +957,9 @@ namespace Finder
     // AFortGameSessionDedicated::CheckForPossibleIdleRestart's call of the stripped AFortGameModeAthena::ShouldWaitToRestart
     // (8.51 0x151F404, 15.10 0x29B7AF7). Null where it isn't there.
     uint8_t* ShouldWaitToRestartCall();
+    // 16.00 (CL-15685441) inlines that empty body, so its call is gone: the same check's call for AFortGameModeAthena's class
+    // (0x4836A0B), without which the check takes the game mode as it does when ShouldWaitToRestart says yes.
+    uint8_t* ShouldWaitToRestartClassCall(const UClass* GameModeAthenaClass);
     // Natives::AGameSession_GetSessionJoinabilityIndex and UpdateSessionJoinabilityIndex, Online_GetSessionInterface and
     // IOnlineSession_GetSessionSettingsIndex. MaxPlayersOffset is AGameSession::MaxPlayers'.
     bool ResolveSessionJoinabilityLive(ptrdiff_t MaxPlayersOffset);
@@ -971,12 +1065,24 @@ namespace Finder
     // From 11.00: the stripped server bot manager getter a bot evaluator's own slots call right before storing its result at
     // CachedServerManagerOffset (UFortAthenaAIBotEvaluator_Loot from 11.00, UFortAthenaAIBotEvaluator_ReachBeacon from 11.40).
     uint8_t* EvaluatorServerBotManagerCall(const wchar_t* EvaluatorName, void** EvaluatorVTable, void** ParentVTable, int32_t Slots, int32_t CachedServerManagerOffset);
+    // The same where the getter is inlined into a store of null (16.00): that store, and the call of the parent's version before it.
+    uint8_t* EvaluatorServerBotManagerClear(const wchar_t* EvaluatorName, void** EvaluatorVTable, void** ParentVTable, int32_t Slots, int32_t CachedServerManagerOffset, uint8_t*& OutParentCall);
     // From 13.00: the stripped server bot manager getter a spawner data component's own slots call and test right away
     // (UFortAthenaAISpawnerDataComponent_AIBotAffiliation::OnSpawned). Null unless exactly one such call is found.
     uint8_t* SpawnerComponentServerBotManagerCall(const wchar_t* ComponentName, void** ComponentVTable, void** ParentVTable, int32_t Slots);
+    // The same where the getter and all it decided are inlined away (16.00): where OnSpawned's team step was (19 bytes free, the
+    // component in rsi, the pawn in rdi, its controller in rbx), where it goes on, and the bot manager's own team step.
+    uint8_t* AIBotAffiliationTeamStep(int32_t FlagsOffset, uint8_t*& OutReturn, uintptr_t& OutAssignTeamAndSquad);
     // From 13.20: the stripped server bot manager getter UAthenaAISpawner::ProcessPendingSpawnRequests calls and tests once
     // a requested pawn has spawned. Null on builds without the class, and unless exactly one such call is found.
     uint8_t* AISpawnerServerBotManagerCall();
+    // The same where the getter is inlined away (16.00): ProcessPendingSpawnRequests's call that spawns a request's pawn, and the bot
+    // manager's function that registers one.
+    uint8_t* AISpawnerSpawnRequestCall(int32_t PlayerBotPawnOffset, int32_t CachedBotManagerOffset, uintptr_t& OutRegisterPawn);
+    // 16.00: what a UEnvQueryTest::RunTest that scores by a bool calls, and its slot, from UFortQueryTest_IsCloseToHotspotSlot's.
+    bool ResolveQueryTestLive(void** IsCloseToHotspotSlotVTable);
+    // 16.00: whether AFortAIDirector::IsAnyEncounterGoalWithinDistance, which the native of its ...OfPoint calls, lost the goals.
+    bool IsAnyEncounterGoalWithinDistanceFolded(UFunction* IsAnyEncounterGoalWithinDistanceOfPoint);
     // From 13.00: the stripped server bot manager getter UFortQueryGenerator_LootGoalsAthena::GenerateItems calls on its
     // query owner (FEnvQueryInstance at QueryOwnerOffset) right after reading it.
     uint8_t* LootGoalsServerBotManagerCall(uintptr_t GenerateItems, int32_t QueryOwnerOffset);
@@ -1014,6 +1120,9 @@ namespace Finder
     // From 11.00: the bot controller's name step's call to the bot manager's name pick, where that pick is stripped to
     // emptying the name (CL-9562734 0x10958A2 into 0x13BEE60). Null where not found or not stripped.
     uint8_t* BotPlayerNameCall(ptrdiff_t CachedBotManagerOffset, ptrdiff_t BotPlayerNameOffset, bool& bOutTakesAccountId);
+    // The same where the pick is inlined (16.00): where its resets are (46 bytes), the arguments for a call there (the manager, the
+    // name, the account id) and where the step goes on.
+    uint8_t* InlinedBotPlayerNameSite(ptrdiff_t CachedBotManagerOffset, ptrdiff_t BotPlayerNameOffset, uint8_t (&OutArguments)[15], uint8_t*& OutReturn);
     // From 11.00: the bot controller's behavior tree start and the bot manager's bCanActivateBotsBrain offset it reads
     // (Natives), off the configure step's "Can't configure player bots if no BotMutator set" log. False where not found.
     bool ResolveBotBrainActivationLive(int32_t BehaviorTreeOffset);
@@ -1095,6 +1204,9 @@ namespace Finder
     // AFortAthenaMutator_ItemDropOnDeath's AFortGameModeAthena_OnPawnDeathBeforeRespawning, which drop a dead player's
     // ammo and the mutator's ItemsToDrop (materials). Empty on builds without the mutator.
     std::vector<uint8_t*> ItemDropOnDeathSpawnPickupCalls(UFunction* SpawnPickupInWorld);
+    // Where the build has those stripped calls inlined away (16.00): the calls of the whole drop (Mutator, DeadPawn) in the
+    // mutator's two overrides. Empty elsewhere.
+    std::vector<uint8_t*> ItemDropOnDeathInlinedDropCalls();
     // From 6.30 (Food Fight): the two calls to the stripped UFortKismetLibrary::K2_SpawnPickupInWorld in
     // AFortAthenaMutator_Barrier's AFortGameModeAthena_OnPawnDeathBeforeRespawning, which drop a share of a dead player's
     // ammo and the mutator's ItemsToDrop (the materials) while their team still respawns. Empty on builds without the
@@ -1275,6 +1387,10 @@ namespace Finder
     bool ResolvePersonalVehicleLive(UFunction* IsPersonalVehicleAvailable, ptrdiff_t MainMcpProfileOffset);
     bool ResolveServerMoveLive();
     uint8_t* SharedEmptyCallInImplementation(UFunction* Function);
+    // The unreflected random lists the waves' modifiers are picked with: AFortMission's (what InitializeModifiersRRV's
+    // implementation seeds) and AFortDeployableBaseManager's (OnPreHordeTierStart's). -1 where they aren't found.
+    ptrdiff_t MissionModifiersRRVOffset();
+    ptrdiff_t DeployableBaseManagerModifiersRRVOffset();
     bool ResolveInventoryLive();
     bool ResolveBackpackLive(ptrdiff_t PrimaryPickupItemEntryOffset, ptrdiff_t WorldItemEntryOffset);
     bool ResolveWorldItemSetNumInStackLive(ptrdiff_t RegenCooldownOffset, ptrdiff_t ItemEntryOffset);
@@ -1440,6 +1556,20 @@ namespace Finder
 
     // Whether the native's exec ends in a stub (IsStubFunction): its last call, or the tail jump of one without a frame.
     bool ExecRunsStub(UFunction* Function);
+    // 16.00's profile-guided build inlines the empty bodies: whether the exec only steps its parameters, with nothing after
+    // P_FINISH but a zero result, the parameters' own destruction and the frame's end. There is no call to redirect in one, so the
+    // UFunction needs its own native; ExecRunsStub answers true for it. Always false before 16.00. Ask only for a function other builds
+    // are known to have stripped: a body of a few register instructions (KismetMathLibrary's Add_FloatFloat) can look the same.
+    bool ExecHasNoBody(UFunction* Function);
+    // Whether the native's body is compiled out: its exec calls it (StrippedBodyCall), or 16.00 has inlined the empty body
+    // (ExecHasNoBody). For a restoration that gives the UFunction its own native; one that redirects the call needs StrippedBodyCall.
+    bool HasStrippedBody(UFunction* Function, bool (*Stripped)(uintptr_t) = &IsStubFunction);
+    // The same for a native whose inlined body only gives a constant: every way out of the exec writes Value (0 or -1) through the
+    // result just before its epilogue, whatever is left in front of it. Always false before 16.00.
+    bool ExecOnlyReturns(UFunction* Function, int8_t Value);
+    // Where 16.00 has the item list's empty call of AddPickupInstigator inlined: the list's own override of the virtual its loaded items run, where the registrations
+    // belong, and the byte that sends it back to load again (its first instruction). -1 when it isn't there.
+    int32_t ItemListItemsLoadedIndex(UFunction* OnRepItemListData, int32_t& ReloadOffset);
     // UFortMinigameItemListComponent::OnRep_ItemListData's loaded callback's call of the stripped
     // UFortPickupInstigatorRegistryComponent::AddPickupInstigator ("return INDEX_NONE"). Null when it isn't stripped.
     uint8_t* ItemListAddPickupInstigatorCall(UFunction* OnRepItemListData, UFunction* AddPickupInstigator);
@@ -1472,6 +1602,10 @@ namespace Finder
     bool PickupCanInteractAllowsNoPawn();
     // IFortInteractInterface::ServerOnAttemptInteract's interface slot and UObject::GetInterfaceAddress.
     bool ResolveServerOnAttemptInteractLive();
+    // 16.00: where the class's ServerOnAttemptInteract asks UFortNonPlayerConversationParticipantComponent's
+    // CanStartConversationWith (that slot): its own virtual call (FF), or its call (E8) of the function that asks. Null unless
+    // there is one.
+    uint8_t* ConversationInteractCall(UClass* Class, int32_t CanStartConversationWithIndex);
     // IFortInteractInterface::ServerNotifyStartLongUse and ServerNotifyEndLongUse's interface slots, by
     // AFortAthenaSupplyDrop's overrides: the two authority-only ones that count NumPlayersInteracting up and down.
     bool ResolveServerNotifyLongUseLive(UObject* SupplyDrop, ptrdiff_t RoleOffset, ptrdiff_t NumPlayersInteractingOffset);
@@ -1487,6 +1621,11 @@ namespace Finder
     // 11.00+: ABuildingItemWeaponUpgradeActor::ConsumeItems' four calls of K2_RemoveItemFromPlayer, inlined to the
     // stripped stub: the wood, stone and metal cost, then the weapon. Empty unless all four are found.
     std::vector<uint8_t*> WeaponUpgradeConsumeItemsRemoveCalls(void** UpgradeActorVTable);
+    // 16.00: AFortDagwoodVehicle::UpdatePassengersLeaning's call that asks whether a seat's rider leans out.
+    uint8_t* PassengerLeaningCall();
+    // 16.00, which inlines those empty removals away: ConsumeItems' three calls for the row's wood, metal and brick costs,
+    // right before its call to GrantOutput. Empty where they aren't found.
+    std::vector<uint8_t*> WeaponUpgradeConsumeItemsCostCalls(void** UpgradeActorVTable);
     // From 6.20: BeginPlay's direct call of ABuildingItemCollectorActor::FinishItemSelectionSetup (the client half the
     // builds keep; Natives::ABuildingItemCollectorActor_FinishItemSelectionSetup), off the collector's vtable and its
     // ItemSelectionHandle's offset. Null where it isn't found.
@@ -1549,4 +1688,20 @@ namespace Finder
     // component to the AI mutator before AFortGameState's own (see FManagedCharacterMovementSites). False on builds
     // without them (before 6.20).
     bool ResolveManagedCharacterMovementLive(void** GameStateVTable, FManagedCharacterMovementSites& OutSites);
+    // 16.00: what the crafting requests need of UCraftingObjectComponent, none of it reflected.
+    struct FCraftingSites
+    {
+        uintptr_t StartCrafting = 0;
+        uintptr_t SetCraftingObjectState = 0;
+        uintptr_t HandleCratingObjectResetting = 0;
+        uintptr_t SendGameplayEvent = 0;
+        uintptr_t GiveCraftingResults = 0;
+        uintptr_t GiveCraftingIngredients = 0;
+        uint8_t* GiveCraftingResultsCall = nullptr;
+        uint8_t* GiveCraftingIngredientsCall = nullptr;
+        int32_t StateChangeTimerHandle = -1;
+    };
+    // From the execs of HandlePickupCraftingItemPickedUp (its body ends in StartCrafting) and
+    // OnRep_CraftingObjectRepStateData (its body sets the state's timer). Logged once; false where any is missing.
+    bool ResolveCraftingLive(UFunction* PickedUp, UFunction* OnRepStateData, int32_t CraftingResultsOffset, int32_t IngredientItemsOffset, int32_t ComponentSize, FCraftingSites& OutSites);
 }

@@ -78,6 +78,19 @@ UObject* StaticLoadObject(UClass* Class, UObject* InOuter, const wchar_t* Name, 
 
 UObject* StaticConstructObject_Internal(UClass* Class, UObject* InOuter, FName Name, EObjectFlags SetFlags, EInternalObjectFlags InternalSetFlags, UObject* Template, bool bCopyTransientsFromClassDefaults, void* InstanceGraph, bool bAssumeTemplateIsArchetype)
 {
+    if (Natives::bStaticConstructObjectTakesParameters)
+    {
+        FStaticConstructObjectParameters Params(Class);
+        Params.Outer = InOuter;
+        Params.Name = Name;
+        Params.SetFlags = SetFlags;
+        Params.InternalSetFlags = InternalSetFlags;
+        Params.bCopyTransientsFromClassDefaults = bCopyTransientsFromClassDefaults;
+        Params.bAssumeTemplateIsArchetype = bAssumeTemplateIsArchetype;
+        Params.Template = Template;
+        Params.InstanceGraph = InstanceGraph;
+        return reinterpret_cast<UObject* (*)(const FStaticConstructObjectParameters&)>(Natives::StaticConstructObject_Internal)(Params);
+    }
     // 14.00 (CL-14211474 0x35AFC00) added ExternalPackage, the package the object is saved in when that isn't its outer's, and
     // hands it to StaticAllocateObject; older builds ignore the extra argument. Left out, the object got whatever was on the
     // stack for its package, and GetOutermost returned that.

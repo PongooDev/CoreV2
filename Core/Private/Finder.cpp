@@ -6,10 +6,12 @@
 #include "../../ThirdParty/MinHook/src/hde/hde64.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <cwchar>
 #include <emmintrin.h>
 #include <iterator>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <unordered_map>
@@ -120,6 +122,32 @@ static std::vector<FStringReference> ScanStringReferences()
     return Found;
 }
 
+// 16.00 (CL-15685441) copies a short string into its FString with inlined SSE loads (movups xmm0, [rip+X], 0F 10, or movaps,
+// 0F 28) where 15.50 passes its address to a copy: "playlistId" in AFortGameMode::InitGame's option reader (0x18A50C1), a
+// credential in ConfigurePlatformServicePermissions (0x2EA0066). The load of the string's first bytes is a reference to it.
+static std::vector<FStringReference> ScanStringCopies()
+{
+    std::vector<FStringReference> Found;
+    Memcury::PE::Section ReadOnly = Memcury::PE::Section::GetSection(".rdata");
+    const uintptr_t Base = Memcury::PE::GetModuleBase();
+    const uintptr_t ReadOnlyBegin = ReadOnly.GetSectionStart().Get();
+    const uintptr_t ReadOnlyEnd = ReadOnly.GetSectionEnd().Get();
+    for (const auto& [Begin, End] : Finder::ExecutableSections())
+    {
+        ForEachCodeMatch(Begin, End, 7, { 0, 0xFF, 0x0F }, { 2, 0xC7, 0x05 }, [&](uintptr_t Site)
+        {
+            const uint8_t Opcode = *reinterpret_cast<const uint8_t*>(Site + 1);
+            const uintptr_t Target = Opcode == 0x10 || Opcode == 0x28 ? Finder::RelativeTarget(Site, 3, 7) : 0;
+            if (Target >= ReadOnlyBegin && Target < ReadOnlyEnd)
+            {
+                Found.push_back({ static_cast<uint32_t>(Target - Base), static_cast<uint32_t>(Site - Base) });
+            }
+            return true;
+        });
+    }
+    return Found;
+}
+
 // Read on first use, which on a packed exe is just after its stub hands over, and again by Finder::RescanStringRefs.
 static std::mutex StringReferencesMutex;
 static std::optional<std::vector<FStringReference>> StringReferenceTable;
@@ -148,6 +176,12 @@ static std::vector<uintptr_t> FindStringReferences(const TChar* Text)
     if (!StringReferenceTable)
     {
         StringReferenceTable = ScanStringReferences();
+        if (Finder::HasColdPieces())
+        {
+            // After the leas, so a string's first reference stays its first lea.
+            const std::vector<FStringReference> Copies = ScanStringCopies();
+            StringReferenceTable->insert(StringReferenceTable->end(), Copies.begin(), Copies.end());
+        }
     }
     for (const FStringReference& Reference : *StringReferenceTable)
     {
@@ -170,6 +204,125 @@ static std::vector<uintptr_t> FindStringReferences(const TChar* Text)
         if (bMatch)
         {
             Result.push_back(Base + Reference.Site);
+        }
+    }
+    return Result;
+}
+
+uintptr_t Finder::OutlinedLogf()
+{
+    // The call after UGameEngine::Tick's log, whose body is a function of its own on 16.00 (0x5C770C0). Asked again while
+    // it isn't found: the first finders may run before the packer's stub has decrypted it.
+    static std::atomic<uintptr_t> Logf = 0;
+    if (!Logf)
+    {
+        const std::vector<uintptr_t> Refs = FindStringReferences(L"Issuing initial cause event passed from URL: %s");
+        Logf = Refs.size() == 1 ? NextCall(Refs.front(), 0x20) : 0;
+    }
+    return Logf;
+}
+
+// 16.00 (CL-15685441, profile-guided code) puts each UE_LOG's body in a function of its own: it only passes the format
+// and its arguments to FMsg::Logf (0xF00DFC), and the function that logs calls it, mostly from a cold piece far from the
+// rest (StaticFindObject 0xBEB720 calls 0x4FE8F94 from 0x2CFAC88). Every finder that starts from a log's text wants the
+// function that logs, so a reference in such a body is given as the calls to it. About 7,000 bodies; the logs whose
+// body stays in place are left as they are.
+static std::vector<uintptr_t> OutlinedLogCalls(uintptr_t Ref)
+{
+    constexpr size_t MaxBody = 0x200;
+    constexpr size_t MaxCalls = 16;
+    const uintptr_t Logf = Finder::OutlinedLogf();
+    const uintptr_t Body = Logf ? Finder::FunctionStart(Ref) : 0;
+    if (!Body || Ref - Body >= MaxBody)
+    {
+        return {};
+    }
+    // Straight on from the start to the return or the jump to what a fatal log does next, with one call to Logf.
+    bool bLogs = false;
+    for (uintptr_t At = Body; ;)
+    {
+        hde64s Instruction{};
+        const uint32_t Length = At - Body < MaxBody ? hde64_disasm(reinterpret_cast<const void*>(At), &Instruction) : 0;
+        const uint8_t Opcode = static_cast<uint8_t>(Instruction.opcode);
+        if (!Length || (Instruction.flags & F_ERROR) || (Opcode >= 0x70 && Opcode <= 0x7F) || (Opcode == 0x0F && Instruction.opcode2 >= 0x80 && Instruction.opcode2 <= 0x8F))
+        {
+            return {};
+        }
+        if (Opcode == 0xE8 && At > Ref && Finder::RelativeTarget(At, 1, 5) == Logf)
+        {
+            bLogs = true;
+        }
+        else if (Opcode == 0xE8 && !bLogs)
+        {
+            return {};
+        }
+        if (Opcode == 0xC3 || Opcode == 0xCC || Opcode == 0xE9 || Opcode == 0xEB)
+        {
+            break;
+        }
+        At += Length;
+    }
+    std::vector<uintptr_t> Calls = bLogs ? Finder::CallsTo(Body, true) : std::vector<uintptr_t>{};
+    return Calls.size() <= MaxCalls ? Calls : std::vector<uintptr_t>{};
+}
+
+// The calls StringRefs gave for outlined logs, each with the end of what follows it in its cold piece and where that jumps.
+namespace
+{
+    struct FLogCall
+    {
+        uintptr_t End;
+        uintptr_t Resume;
+    };
+}
+static std::mutex LogCallsMutex;
+static std::map<uintptr_t, FLogCall> LogCalls;
+
+static void RememberLogCall(uintptr_t Call)
+{
+    constexpr size_t MaxFollowing = 0x40;
+    for (uintptr_t At = Call; At < Call + MaxFollowing;)
+    {
+        hde64s Instruction{};
+        const uint32_t Length = hde64_disasm(reinterpret_cast<const void*>(At), &Instruction);
+        if (!Length || (Instruction.flags & F_ERROR) || Instruction.opcode == 0xC3 || Instruction.opcode == 0xCC || Instruction.opcode == 0xEB)
+        {
+            return;
+        }
+        if (Instruction.opcode == 0xE9)
+        {
+            const uintptr_t Resume = Finder::RelativeTarget(At, 1, 5);
+            if (Resume >= Finder::TextBegin() && Resume < Finder::TextEnd())
+            {
+                const std::lock_guard<std::mutex> Lock(LogCallsMutex);
+                LogCalls[Call] = { At, Resume };
+            }
+            return;
+        }
+        At += Length;
+    }
+}
+
+template <typename TChar>
+static std::vector<uintptr_t> StringRefsOrLogCalls(const TChar* Text)
+{
+    std::vector<uintptr_t> Refs = FindStringReferences(Text);
+    if (!Finder::HasColdPieces())
+    {
+        return Refs;
+    }
+    std::vector<uintptr_t> Result;
+    for (const uintptr_t Ref : Refs)
+    {
+        const std::vector<uintptr_t> Calls = OutlinedLogCalls(Ref);
+        for (const uintptr_t Call : Calls)
+        {
+            RememberLogCall(Call);
+        }
+        Result.insert(Result.end(), Calls.begin(), Calls.end());
+        if (Calls.empty())
+        {
+            Result.push_back(Ref);
         }
     }
     return Result;
@@ -280,6 +433,11 @@ uintptr_t Finder::Unthunk(uintptr_t Address)
 
 uintptr_t Finder::ParameterlessExecTarget(uintptr_t Exec)
 {
+    // 16.00 (CL-15685441 0x4C1856C): xor eax, eax; cmp [rdx+20h], rax; setne al; add [rdx+20h], rax; jmp rel32
+    if (Exec && BodyIs(Exec, { 0x33, 0xC0, 0x48, 0x39, 0x42, 0x20, 0x0F, 0x95, 0xC0, 0x48, 0x01, 0x42, 0x20, 0xE9 }))
+    {
+        return Unthunk(Exec + 18 + *reinterpret_cast<const int32_t*>(Exec + 14));
+    }
     // mov rax, [rdx+20h]; xor r8d, r8d; test rax, rax; setnz r8b; add r8, rax; mov [rdx+20h], r8; jmp rel32
     if (!Exec || !BodyIs(Exec, { 0x48, 0x8B, 0x42, 0x20, 0x45, 0x33, 0xC0, 0x48, 0x85, 0xC0, 0x41, 0x0F, 0x95, 0xC0, 0x4C, 0x03, 0xC0, 0x4C, 0x89, 0x42, 0x20, 0xE9 }))
     {
@@ -492,12 +650,12 @@ uintptr_t Finder::TextEnd()
 
 std::vector<uintptr_t> Finder::StringRefs(const wchar_t* Text)
 {
-    return FindStringReferences(Text);
+    return StringRefsOrLogCalls(Text);
 }
 
 std::vector<uintptr_t> Finder::StringRefs(const char* Text)
 {
-    return FindStringReferences(Text);
+    return StringRefsOrLogCalls(Text);
 }
 
 void Finder::RescanStringRefs()
@@ -509,6 +667,11 @@ void Finder::RescanStringRefs()
     // wins: the reporter's server read without them and found no Init. Read again later, the table has them all.
     ForgetFunctionChunks();
     std::vector<FStringReference> Scanned = ScanStringReferences();
+    if (HasColdPieces())
+    {
+        const std::vector<FStringReference> Copies = ScanStringCopies();
+        Scanned.insert(Scanned.end(), Copies.begin(), Copies.end());
+    }
     const std::lock_guard<std::mutex> Lock(StringReferencesMutex);
     const size_t Before = StringReferenceTable ? StringReferenceTable->size() : 0;
     StringReferenceTable = std::move(Scanned);
@@ -516,6 +679,31 @@ void Finder::RescanStringRefs()
     {
         Log::Info(L"Finder: string references read again now the packer's stub has finished: {} found, {} at its handover", StringReferenceTable->size(), Before);
     }
+}
+
+void Finder::WaitForDecryptedCode(void (*WhileDecrypting)())
+{
+    // 16.00 (CL-15685441) hands over with a third of its code still ciphertext: 317,073 of the references to .rdata could
+    // be read then, 409,022 after 4 s, and Core stopped without GMalloc or UGameEngine::Tick. 15.50's last 5,000 of
+    // 526,713 don't matter to the first finders. The count rises with every read until the stub's threads are through.
+    constexpr ULONGLONG MaxWaitMs = 60000;
+    constexpr int32_t SettledReads = 3;
+    const ULONGLONG Started = GetTickCount64();
+    const size_t AtHandover = ScanStringReferences().size();
+    size_t Found = AtHandover;
+    int32_t Unchanged = 0;
+    while (Unchanged < SettledReads && GetTickCount64() - Started < MaxWaitMs)
+    {
+        if (WhileDecrypting)
+        {
+            WhileDecrypting();
+        }
+        Sleep(100);
+        const size_t Now = ScanStringReferences().size();
+        Unchanged = Now == Found ? Unchanged + 1 : 0;
+        Found = Now;
+    }
+    Log::Info(L"Finder: the packer's stub finished decrypting the code {}ms after its handover: {} string references, {} at the handover", GetTickCount64() - Started, Found, AtHandover);
 }
 
 std::vector<uintptr_t> Finder::AddressRefs(uintptr_t Target)
@@ -1092,7 +1280,37 @@ ptrdiff_t Finder::UserIslandLoadingFlagOffset(uintptr_t PlotLoadComplete, uintpt
             }
         }
     }
-    return -1;
+    // 16.00 (CL 15685441): the exec has the decrement inlined, and OnPlotLoadComplete (0x46B6024) compares and clears with a
+    // zeroed register: cmp byte ptr [rbx+478h], r13b; je; mov rcx, [rbx+0A0h]; call; ...; call the decrement; lea rcx;
+    // mov byte ptr [rbx+478h], r13b (0x46B6496 to 0x46B64C4).
+    ptrdiff_t Found = -1;
+    for (const auto& [Begin, End] : HasColdPieces() ? FunctionChunks(PlotLoadComplete) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+    {
+        for (uintptr_t At = Begin; At + 14 <= End; ++At)
+        {
+            const uint8_t* const Compare = reinterpret_cast<const uint8_t*>(At);
+            if (Compare[0] != 0x44 || Compare[1] != 0x38 || (Compare[2] & 0xC0) != 0x80 || (Compare[2] & 7) == 4)
+            {
+                continue;
+            }
+            int32_t CallsBetween = 0;
+            for (uintptr_t Next = At + 7; Next < At + 0x40 && Next + 7 <= End; ++Next)
+            {
+                const uint8_t* const Store = reinterpret_cast<const uint8_t*>(Next);
+                CallsBetween += std::any_of(Calls.begin(), Calls.end(), [Next](const auto& Call) { return Call.first == Next; }) ? 1 : 0;
+                if (Store[0] == 0x44 && Store[1] == 0x88 && Store[2] == Compare[2] && memcmp(Store + 3, Compare + 3, sizeof(int32_t)) == 0 && CallsBetween == 2)
+                {
+                    const int32_t Displacement = *reinterpret_cast<const int32_t*>(Compare + 3);
+                    if (Found >= 0 && Found != Displacement)
+                    {
+                        return -1;
+                    }
+                    Found = Displacement;
+                }
+            }
+        }
+    }
+    return Found;
 }
 
 uintptr_t Finder::NextCall(uintptr_t From, size_t MaxDistance)
@@ -1101,12 +1319,47 @@ uintptr_t Finder::NextCall(uintptr_t From, size_t MaxDistance)
     {
         return 0;
     }
-    Memcury::Scanner Call = Memcury::Scanner(Memcury::PE::Address(From)).FindNextCall(MaxDistance);
-    if (!Call.IsValid())
+    const std::vector<std::pair<uintptr_t, uintptr_t>> Ranges = CodeRanges(From, From + MaxDistance);
+    for (const auto& [Begin, End] : Ranges)
     {
-        return 0;
+        // FindNextCall starts one byte on. A log's call in a cold piece counts, as the call after a log's text does.
+        Memcury::Scanner Call = Memcury::Scanner(Memcury::PE::Address(Ranges.size() > 1 ? Begin - 1 : Begin)).FindNextCall(End - Begin + (Ranges.size() > 1 ? 1 : 0));
+        if (Call.IsValid())
+        {
+            return Call.GetRelativeTarget(1, 5).Get();
+        }
     }
-    return Call.GetRelativeTarget(1, 5).Get();
+    return 0;
+}
+
+bool Finder::OnlyCallsSuper(uintptr_t Own, uintptr_t Super)
+{
+    if (Own == Super || !IsReadable(reinterpret_cast<const void*>(Own), 5))
+    {
+        return false;
+    }
+    if (*reinterpret_cast<const uint8_t*>(Own) == 0xE9)
+    {
+        return RelativeTarget(Own, 1, 5) == Super;
+    }
+    if (!HasColdPieces() || FunctionStart(Own) != Own || FunctionStart(Super) != Super)
+    {
+        return false;
+    }
+    // 16.00 (CL-15685441): the component overrides that only call UActorComponent::OnUnregister (0x1452998) are a copy of it
+    // (0x3A34230) without its cold piece: the same bytes up to the first jump and the same calls in the same order.
+    constexpr size_t SameBytes = 0x10;
+    const auto Targets = [](uintptr_t Function)
+    {
+        std::vector<uintptr_t> Result;
+        for (const auto& [Site, Target] : DecodedDirectCalls(Function))
+        {
+            Result.push_back(Target);
+        }
+        return Result;
+    };
+    const std::vector<uintptr_t> SuperTargets = Targets(Super);
+    return !SuperTargets.empty() && std::memcmp(reinterpret_cast<const void*>(Own), reinterpret_cast<const void*>(Super), SameBytes) == 0 && Targets(Own) == SuperTargets;
 }
 
 std::vector<std::pair<uintptr_t, uintptr_t>> Finder::DecodedDirectCalls(uintptr_t Function)
@@ -1530,6 +1783,12 @@ bool Finder::ResolveFortSafeZoneIndicatorLive(ptrdiff_t GameModeIndicatorOffset,
     };
     if (OutCalls.OffsetShrinkTimesFromServerTime.empty() || OutCalls.SetShrinkDuration.empty())
     {
+        if (HasColdPieces())
+        {
+            // 16.00 (CL-15685441): inlined away with their calls (AFortSafeZoneIndicator::bPhaseTimesMissing).
+            Log::Info(L"Finder: AFortSafeZoneIndicator's stripped setters have no calls left, the storm's times are Core's");
+            return false;
+        }
         Log::Error(L"Finder: AFortSafeZoneIndicator's stripped setters have {} and {} calls (at least 1 of each expected): the storm has no times", OutCalls.OffsetShrinkTimesFromServerTime.size(),
             OutCalls.SetShrinkDuration.size());
         return false;
@@ -1543,9 +1802,93 @@ bool Finder::ResolveFortSafeZoneIndicatorLive(ptrdiff_t GameModeIndicatorOffset,
     return true;
 }
 
+bool Finder::HasColdPieces()
+{
+    static const bool bCold = Packed::Changelist() >= 15685441;
+    return bCold;
+}
+
+std::vector<std::pair<uintptr_t, uintptr_t>> Finder::CodeRanges(uintptr_t Begin, uintptr_t End)
+{
+    const std::vector<std::pair<uintptr_t, uintptr_t>> Whole = { { Begin, End } };
+    if (!Begin || !End || !HasColdPieces())
+    {
+        return Whole;
+    }
+    constexpr size_t MaxWindow = 0x400;
+    {
+        const std::lock_guard<std::mutex> Lock(LogCallsMutex);
+        auto Log = LogCalls.lower_bound(End);
+        if (Log != LogCalls.begin() && End - (--Log)->first <= MaxWindow && End > Log->second.End)
+        {
+            const FLogCall& Call = Log->second;
+            const uintptr_t ResumeEnd = Call.Resume + (End - Call.End);
+            if (Begin >= Log->first && Begin <= Call.End)
+            {
+                return { { Begin, Call.End }, { Call.Resume, ResumeEnd } };
+            }
+            if (Begin >= Call.Resume && Begin <= ResumeEnd)
+            {
+                return { { Begin, ResumeEnd } };
+            }
+        }
+    }
+
+    // Each split function's cold pieces by the end of its first ones.
+    static std::mutex PiecesMutex;
+    static std::unordered_map<uintptr_t, std::vector<std::pair<uintptr_t, uintptr_t>>> PiecesByEnd;
+    std::vector<std::pair<uintptr_t, uintptr_t>> Pieces;
+    {
+        const std::lock_guard<std::mutex> Lock(PiecesMutex);
+        const auto Known = PiecesByEnd.find(End);
+        if (Known != PiecesByEnd.end())
+        {
+            Pieces = Known->second;
+        }
+        else
+        {
+            const uintptr_t Function = End > TextBegin() && End <= TextEnd() ? FunctionStart(End - 1) : 0;
+            if (Function && Function < End && FunctionEnd(Function) == End)
+            {
+                for (const auto& [PieceBegin, PieceEnd] : FunctionChunks(Function))
+                {
+                    if (PieceBegin < Function || PieceBegin >= End)
+                    {
+                        Pieces.emplace_back(PieceBegin, PieceEnd);
+                    }
+                }
+                PiecesByEnd.emplace(End, Pieces);
+            }
+        }
+    }
+    if (Pieces.empty())
+    {
+        return Whole;
+    }
+    const auto Current = std::find_if(Pieces.begin(), Pieces.end(), [Begin](const auto& Piece) { return Begin >= Piece.first && Begin <= Piece.second; });
+    if (Current != Pieces.end())
+    {
+        Current->first = Begin;
+        Pieces.erase(Pieces.begin(), Current);
+        return Pieces;
+    }
+    if (Begin >= End || FunctionStart(Begin) != FunctionStart(End - 1))
+    {
+        return Whole;
+    }
+    Pieces.insert(Pieces.begin(), { Begin, End });
+    return Pieces;
+}
+
 std::vector<std::pair<uintptr_t, uintptr_t>> Finder::DirectCalls(uintptr_t Begin, uintptr_t End)
 {
-    return Memcury::Scanner::FindDirectCalls(Begin, End);
+    std::vector<std::pair<uintptr_t, uintptr_t>> Calls;
+    for (const auto& [RangeBegin, RangeEnd] : CodeRanges(Begin, End))
+    {
+        const std::vector<std::pair<uintptr_t, uintptr_t>> Found = Memcury::Scanner::FindDirectCalls(RangeBegin, RangeEnd);
+        Calls.insert(Calls.end(), Found.begin(), Found.end());
+    }
+    return Calls;
 }
 
 std::vector<uintptr_t> Finder::CallsTo(uintptr_t Target, bool bIncludeJumps)

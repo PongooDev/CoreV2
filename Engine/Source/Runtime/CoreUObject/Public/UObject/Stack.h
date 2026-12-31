@@ -11,6 +11,7 @@ class UBoolProperty;
 class UByteProperty;
 class UFloatProperty;
 class UIntProperty;
+class UMapProperty;
 class UNameProperty;
 class UInterfaceProperty;
 class UObject;
@@ -103,6 +104,7 @@ public:
 #define P_GET_PROPERTY(PropertyType, ParamName) typename TPropertyCppType<PropertyType>::Type ParamName{}; P_STACK.StepCompiledIn<PropertyType>(&ParamName);
 #define P_GET_STRUCT(StructType, ParamName) StructType ParamName{}; P_STACK.StepCompiledIn<UStructProperty>(&ParamName);
 #define P_GET_UBOOL(ParamName) uint32_t ParamName##32 = 0; P_STACK.StepCompiledIn<UBoolProperty>(&ParamName##32); bool ParamName = !!ParamName##32;
+#define P_GET_UBOOL_REF(ParamName) uint32_t ParamName##Temp = 0; bool& ParamName = P_STACK.StepCompiledInRef<UBoolProperty, bool>(&ParamName##Temp);
 #define P_GET_TINTERFACE(InterfaceType, ParamName) TScriptInterface<InterfaceType> ParamName; P_STACK.StepCompiledIn<UInterfaceProperty>(&ParamName);
 #define P_FINISH P_STACK.Code += !!P_STACK.Code;
 #define P_NATIVE_BEGIN

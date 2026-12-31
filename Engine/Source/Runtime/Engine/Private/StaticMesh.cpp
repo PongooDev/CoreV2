@@ -116,7 +116,14 @@ int32_t UStaticMesh::NavCollisionSetupIndex()
                     continue;
                 }
                 const uintptr_t Store = Finder::TraceFind(Address, 24, [&](uintptr_t Instruction) { return StoresPointerMember(Instruction, NavCollisionOffset); });
-                const uintptr_t Call = Store ? Finder::TraceFind(Store, 16, [](uintptr_t Instruction) { return VirtualCallDisplacement(Instruction) > 0; }) : 0;
+                const auto IsVirtualCall = [](uintptr_t Instruction) { return VirtualCallDisplacement(Instruction) > 0; };
+                uintptr_t Call = Store ? Finder::TraceFind(Store, 16, IsVirtualCall) : 0;
+                if (Store && !Call)
+                {
+                    // 16.00 (CL-15685441, 0xE63099) has the call in a cold piece: test rax, rax; jnz <piece>.
+                    const uintptr_t Branch = Finder::TraceFind(Store, 4, [](uintptr_t Instruction) { return *reinterpret_cast<const uint16_t*>(Instruction) == 0x850F; });
+                    Call = Branch ? Finder::TraceFind(Finder::RelativeTarget(Branch, 2, 6), 16, IsVirtualCall) : 0;
+                }
                 const int32_t Displacement = Call ? VirtualCallDisplacement(Call) : -1;
                 if (Displacement > 0 && Displacement % 8 == 0)
                 {

@@ -367,6 +367,21 @@
     <Filter Include="FortniteGame\Plugins\GameFeatures">
       <UniqueIdentifier>{0286518d-dc8c-4603-ab99-7cb81ab9e42b}</UniqueIdentifier>
     </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\Crafting">
+      <UniqueIdentifier>{fb3a238c-fb2b-40b0-9d81-474ff36b3fbc}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\Crafting\Source">
+      <UniqueIdentifier>{7c085e03-079b-457d-9ce9-d79bdd1c51ca}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\Crafting\Source\CraftingRuntime">
+      <UniqueIdentifier>{56d3e9cf-f5a8-4d21-8159-cdd853ebcfbe}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\Crafting\Source\CraftingRuntime\Private">
+      <UniqueIdentifier>{3c484d3c-eb0f-406f-9be7-9dc82d77fe8d}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\Crafting\Source\CraftingRuntime\Public">
+      <UniqueIdentifier>{61cc5ee4-271c-4d36-a91f-1b3ee33384e6}</UniqueIdentifier>
+    </Filter>
     <Filter Include="FortniteGame\Plugins\GameFeatures\EventMode">
       <UniqueIdentifier>{9d280689-4697-45a9-9bc5-34670b3775e7}</UniqueIdentifier>
     </Filter>
@@ -984,6 +999,9 @@
     </ClInclude>
     <ClInclude Include="..\Engine\Source\Runtime\AIModule\Classes\EnvironmentQuery\EnvQueryTypes.h">
       <Filter>Engine\Source\Runtime\AIModule\Classes\EnvironmentQuery</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Engine\Source\Runtime\AIModule\Classes\Perception\AIPerceptionTypes.h">
+      <Filter>Engine\Source\Runtime\AIModule\Classes\Perception</Filter>
     </ClInclude>
     <ClInclude Include="..\Engine\Source\Runtime\AIModule\Classes\Perception\AISense_Hearing.h">
       <Filter>Engine\Source\Runtime\AIModule\Classes\Perception</Filter>

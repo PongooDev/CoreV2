@@ -191,6 +191,7 @@ static bool HandedOver(const FImage& Image)
 }
 
 static void (*GStart)() = nullptr;
+static void (*GWhileDecrypting)() = nullptr;
 
 static DWORD WINAPI Watch(LPVOID)
 {
@@ -212,6 +213,10 @@ static DWORD WINAPI Watch(LPVOID)
     // and is not reached until engine init. Suspending a thread that may hold the heap or loader lock while
     // Core allocates and patches is a real deadlock, and buys very little.
     Log::Info(L"Packed exe: the stub has handed over, starting Core");
+    if (Finder::HasColdPieces())
+    {
+        Finder::WaitForDecryptedCode(GWhileDecrypting);
+    }
     GStart();
     return 0;
 }
@@ -413,7 +418,7 @@ static bool IsEngineHeldInTime()
     return Held && Held->bInTime;
 }
 
-bool Packed::RunAfterStub(void (*Start)())
+bool Packed::RunAfterStub(void (*Start)(), void (*WhileDecrypting)())
 {
     const FImage Image = Describe();
     if (Image.TextSections < 2)
@@ -434,6 +439,7 @@ bool Packed::RunAfterStub(void (*Start)())
         Log::Info(L"Packed exe detected: waiting for the packer's stub to decrypt the image");
     }
     GStart = Start;
+    GWhileDecrypting = WhileDecrypting;
 
     const HANDLE Thread = CreateThread(nullptr, 0, Watch, nullptr, 0, nullptr);
     if (!Thread)
@@ -626,7 +632,12 @@ int32_t Packed::ArmGuardKeys()
             }
             const uintptr_t Key = RipTarget(Site, 6);
             const uintptr_t Reference = RipTarget(Site + 6, 6);
-            if (Key < GameBegin || Key + 4 > GameEnd || Reference < GameBegin || Reference + 4 > GameEnd)
+            const auto InGame = [&](uintptr_t Address) { return Address >= GameBegin && Address + 4 <= GameEnd; };
+            // 16.00 (CL 15685441) has all four guards in the packer's section, and their keys and references too: exe+0xA0DCC58
+            // adds key +0xA1371C5 xor reference +0xA203E8B to GMalloc, which a server that got past Init before the keys were
+            // set died of 1.4 s into the held ticks.
+            const auto InPacker = [&](uintptr_t Address) { return Finder::HasColdPieces() && Address >= Sections[1].first && Address + 4 <= Sections[1].second; };
+            if ((!InGame(Key) && !InPacker(Key)) || (!InGame(Reference) && !InPacker(Reference)))
             {
                 continue;
             }
@@ -836,6 +847,20 @@ static bool TakeOverMissedInit()
     return true;
 }
 
+bool Packed::HoldEngineInitInImage()
+{
+    if (!Natives::GEngine || Natives::UEngine_InitIndex < 0)
+    {
+        return false;
+    }
+    GBeforeEngineInitNamed = GBeforeEngineInitNamed ? GBeforeEngineInitNamed : CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (GBeforeEngineInitNamed)
+    {
+        HoldInitsInImage();
+    }
+    return HeldInitCount.load() > 0;
+}
+
 bool Packed::HoldEngineInit(const wchar_t* EngineDefaultObject)
 {
     if (!Natives::GEngine || !Natives::GUObjectArray || Natives::UEngine_InitIndex < 0)
@@ -844,13 +869,16 @@ bool Packed::HoldEngineInit(const wchar_t* EngineDefaultObject)
         return false;
     }
 
-    GBeforeEngineInitNamed = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    GBeforeEngineInitNamed = GBeforeEngineInitNamed ? GBeforeEngineInitNamed : CreateEventW(nullptr, TRUE, FALSE, nullptr);
     if (!GBeforeEngineInitNamed)
     {
         Log::Error(L"Packed exe: no event for the engine to wait for, so Core holds its Init after resolving the rest");
         return false;
     }
-    HoldInitsInImage();
+    if (!HeldInitCount.load())
+    {
+        HoldInitsInImage();
+    }
 
     const UObjectBase* Base = FindEngineBase(EngineDefaultObject);
     if (!Base)

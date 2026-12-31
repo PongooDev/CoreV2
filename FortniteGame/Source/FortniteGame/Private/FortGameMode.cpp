@@ -88,6 +88,8 @@ namespace
 // PapayaGameplay overlays, so other servers exclude it. Its pool was a mesh network Edge (CoreV2 #1159): 12.50's session
 // handles the Papaya shows' mesh event "PapayaShowOpen" (0x23E0480), and the stage screen (BP_VideoMeshTrigger "Papaya2")
 // plays only on a mesh node.
+// The Zero Crisis Finale (16.00 CL-15685441): the first playlist that names its map (PreloadPersistentLevel), for the client
+// to load early; nothing on the server reads it.
 static constexpr FPlaylistMap PlaylistMaps[] =
 {
     { L"Playlist_Crucible_Solo", L"/Game/Athena/Maps/Crucible/Athena_Crucible", true, nullptr },
@@ -95,6 +97,7 @@ static constexpr FPlaylistMap PlaylistMaps[] =
     { L"Playlist_Papaya", L"/Game/Athena/Apollo/Maps/Special/Papaya/Apollo_Papaya", true, L"edge" },
     { L"Playlist_PapayaSmall", L"/Game/Athena/Apollo/Maps/Special/Papaya/Apollo_Papaya", true, L"edge" },
     { L"Playlist_PapayaBig", L"/Game/Athena/Apollo/Maps/Special/Papaya/Apollo_Papaya", true, L"edge" },
+    { L"Playlist_Yogurt", L"/Yogurt/Levels/Apollo_Terrain_Yogurt", true, nullptr },
 };
 
 // Whether a server on MapPackage serves only Entry's playlist: started on its map, or Creative's on the Battle Royale map

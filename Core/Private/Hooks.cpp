@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Hooks.h"
+#include "Finder.h"
 #include "Log.h"
 #include "../../ThirdParty/MinHook/src/hde/hde64.h"
 
@@ -151,6 +152,17 @@ bool Hooks::Detour(std::wstring_view Name, void* Target, void* Replacement, void
         return false;
     }
 
+    // 16.00 (CL 15685441) was linked with whole-program optimisation: the callers of a small function that calls nothing keep
+    // values in the volatile registers it leaves alone, which a replacement doesn't. Named here so that its callers get read.
+    if (Finder::HasColdPieces())
+    {
+        const uintptr_t Function = reinterpret_cast<uintptr_t>(Target);
+        if (Finder::DirectCalls(Function, Finder::FunctionEnd(Function)).empty())
+        {
+            Log::Warning(L"Hook {}: 0x{:X} calls nothing directly, its callers may count on registers it doesn't touch", Name, Function - Finder::ImageBase());
+        }
+    }
+
     const MH_STATUS Status = MH_CreateHook(Target, Replacement, Original);
     if (Status == MH_ERROR_UNSUPPORTED_FUNCTION && !Original && HasRoomForJump(static_cast<const uint8_t*>(Target)))
     {
@@ -241,6 +253,53 @@ bool Hooks::RedirectCall(std::wstring_view Name, uint8_t* CallSite, void* Destin
     uint8_t Bytes[6] = { bImportCall ? static_cast<uint8_t>(0xE8) : CallSite[0], 0, 0, 0, 0, 0x90 };
     *reinterpret_cast<int32_t*>(Bytes + 1) = static_cast<int32_t>(reinterpret_cast<uint8_t*>(Target) - (CallSite + 5));
     return WriteBytes(Name, CallSite, std::span<const uint8_t>(Bytes, bImportCall ? 6 : 5));
+}
+
+bool Hooks::InsertCall(std::wstring_view Name, uint8_t* Site, const uint8_t* Arguments, size_t ArgumentBytes, void* Destination, uint8_t* Return)
+{
+    uint8_t Bytes[32] = {};
+    if (!Site || !Arguments || !Return || ArgumentBytes + 10 > sizeof(Bytes))
+    {
+        Log::Error(L"Hook {}: no place for its call", Name);
+        return false;
+    }
+
+    uint8_t* const Call = Site + ArgumentBytes;
+    void* const Target = IsRel32Reachable(Call + 5, Destination) ? Destination : CreateJumpStub(Call, Destination);
+    if (!Target)
+    {
+        Log::Error(L"Hook {}: no memory near the call site for a jump stub", Name);
+        return false;
+    }
+    std::memcpy(Bytes, Arguments, ArgumentBytes);
+    Bytes[ArgumentBytes] = 0xE8;
+    *reinterpret_cast<int32_t*>(Bytes + ArgumentBytes + 1) = static_cast<int32_t>(static_cast<uint8_t*>(Target) - (Call + 5));
+    Bytes[ArgumentBytes + 5] = 0xE9;
+    *reinterpret_cast<int32_t*>(Bytes + ArgumentBytes + 6) = static_cast<int32_t>(Return - (Call + 10));
+    return WriteBytes(Name, Site, std::span<const uint8_t>(Bytes, ArgumentBytes + 10));
+}
+
+bool Hooks::CallerRegisters(const void* ReturnAddress, CONTEXT& OutRegisters)
+{
+    RtlCaptureContext(&OutRegisters);
+    // Core's own frames: this one, what the call goes to and what that calls to get here.
+    for (int32_t Frame = 0; Frame < 8; ++Frame)
+    {
+        DWORD64 ImageBase = 0;
+        PRUNTIME_FUNCTION const Function = RtlLookupFunctionEntry(OutRegisters.Rip, &ImageBase, nullptr);
+        if (!Function)
+        {
+            return false;
+        }
+        void* HandlerData = nullptr;
+        DWORD64 EstablisherFrame = 0;
+        RtlVirtualUnwind(UNW_FLAG_NHANDLER, ImageBase, OutRegisters.Rip, Function, &OutRegisters, &HandlerData, &EstablisherFrame, nullptr);
+        if (OutRegisters.Rip == reinterpret_cast<DWORD64>(ReturnAddress))
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool Hooks::RedirectAddress(std::wstring_view Name, uint8_t* LeaSite, void* Destination)

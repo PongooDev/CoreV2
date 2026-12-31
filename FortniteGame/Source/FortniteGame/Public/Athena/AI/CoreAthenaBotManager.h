@@ -154,8 +154,8 @@ public:
     // Whether Core runs the build's own Phoebe player bots instead of the backport (none yet; see the definition).
     static bool HasNativePlayerBots();
     // A sandbox playlist (11.00+): Creative-mode ones (12.00's Playlist_BattleLab: bEnableCreativeMode, GameType Creative,
-    // players pick their own teams, bots come from Bot Grenades) or one with a single team. Epic gave them no player bots
-    // and no bots mutator. What it is ("a Creative-mode playlist", "one team"), or null for any other playlist.
+    // players pick their own teams, bots come from Bot Grenades), one with a single team, or a special event each player plays
+    // alone. Epic gave them no player bots and no bots mutator. What it is ("a Creative-mode playlist", "one team"), or null for any other.
     static const wchar_t* SandboxPlaylistKind(const UFortPlaylistAthena* Playlist);
     // Epic's own bots (11.00+): whether Force player AIs may still put Epic's Phoebe on this match (the backend's settings
     // haven't answered yet, or they have it on and ForceNativeBots hasn't run). Until then the game mode makes no server

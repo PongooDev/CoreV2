@@ -893,6 +893,14 @@ const wchar_t* FCoreAthenaBotManager::SandboxPlaylistKind(const UFortPlaylistAth
     {
         return L"one team";
     }
+    // 16.00's Zero Crisis Finale (Playlist_Yogurt: SpecialEvent, no bot AI settings, no bots modifier) is a story each player plays alone, held in
+    // the warmup; forced bots fought around the player there, and FortAthenaMutator_BotsWinCondition, which comes with them, ended the match.
+    const FName SpecialEventTag(L"SpecialEvent", FNAME_Find);
+    if (Playlist->MaxSocialPartySize == 1 && !SpecialEventTag.IsNone()
+        && static_cast<FGameplayTagContainer>(Playlist->GameplayTagContainer).HasTag(FGameplayTag{ SpecialEventTag }))
+    {
+        return L"a special event each player plays alone";
+    }
     return nullptr;
 }
 

@@ -118,6 +118,8 @@ public:
     // The teams of the match, and the players of a squad in them (4 in a large team game's teams of 20 to 50).
     DefineUProperty(int32_t, MaxTeamCount)
     DefineUProperty(int32_t, MaxSquadSize)
+    // The biggest party that may join the playlist together: 1 on 16.00's Zero Crisis Finale, which each player plays alone.
+    DefineOptionalUProperty(int32_t, MaxSocialPartySize)
     static bool HasTeamSizes() { return HasMaxTeamSize() && HasMaxPlayers() && Member_MaxTeamCount.IsAvailable() && Member_MaxSquadSize.IsAvailable(); }
     // The most players in the match: 100 on every Battle Royale playlist of these seasons, 4 on Playground (5.10's
     // Playlist_Playground: 4 teams of up to 4, MaxPlayers 4). Battle Royale's player bots fill no further (CoreV2 #374).

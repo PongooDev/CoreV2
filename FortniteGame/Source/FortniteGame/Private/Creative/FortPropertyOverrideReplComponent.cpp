@@ -113,7 +113,7 @@ static TArray<FHolderSentAfterVolume> HoldersSentAfterVolume;
 // only once its channel opens, and the replication graph doesn't order the two for a joining client (14.40 0x16FEC60:
 // both tie on distance and starvation, the one with a ForceNetUpdate goes first, the rest wait once the connection is
 // full). With the holder first, no device on the island has its option values on that client: Customize shows
-// "[Parameter name]" / "Option" and saving crashed the client (Core-Backend #613).
+// "[Parameter name]" / "Option" (Core-Backend #613). The crash on saving in that report isn't shown to come from this.
 //
 // So the holder's channel is closed once per connection when the volume's is open, as the engine closes that of an actor
 // out of relevancy. The client destroys its holder, and the graph opens the channel again (NotifyActorChannelCleanedUp,

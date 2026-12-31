@@ -61,6 +61,9 @@ namespace
         // What the backend had when it was locked, and what the match has added or taken since.
         int32_t StashBalance = 0;
         int32_t Change = 0;
+        // Epic's TransientBonusCurrency: held on top of the balance, spent first and never kept. An unreflected member from 15.20
+        // (15.21 +0x12C, which HandleOnItemCountChanged 0x2042620 takes off what is held).
+        int32_t TransientBonusCurrency = 0;
         // The bars in the inventory when it was last looked at.
         int32_t HeldCount = 0;
         int32_t SentBalance = 0;
@@ -94,6 +97,12 @@ static int32_t MaxGlobalCurrency()
 static int32_t StashTarget(const FGlobalCurrencyStash& Stash)
 {
     return FMath::Clamp(Stash.StashBalance + Stash.Change, 0, MaxGlobalCurrency());
+}
+
+// What the inventory should hold.
+static int32_t HeldTarget(const FGlobalCurrencyStash& Stash)
+{
+    return StashTarget(Stash) + Stash.TransientBonusCurrency;
 }
 
 static bool SetStashTimer(const FGlobalCurrencyStashPtr& Stash, float Delay, void (*Function)(const FGlobalCurrencyStashPtr&))
@@ -210,7 +219,7 @@ static void RestoreHeldCurrency(const FGlobalCurrencyStashPtr& Stash)
     {
         return;
     }
-    const int32_t Missing = StashTarget(*Stash) - Component->GetGlobalCurrencyBalance();
+    const int32_t Missing = HeldTarget(*Stash) - Component->GetGlobalCurrencyBalance();
     Stash->bAdjusting = true;
     if (Missing > 0)
     {
@@ -231,6 +240,8 @@ static void ChangeStash(const FGlobalCurrencyStashPtr& Stash, int32_t Delta)
     {
         Stash->Change = StashTarget(*Stash) - Stash->StashBalance;
     }
+    // A player holds no more than a stack of both.
+    Stash->TransientBonusCurrency = FMath::Clamp(Stash->TransientBonusCurrency, 0, MaxGlobalCurrency() - StashTarget(*Stash));
     QueueStashUpdate(Stash, StashUpdateDelay);
 }
 
@@ -394,7 +405,9 @@ bool UFortControllerComponent_InventoryService::ModifyGlobalCurrency(int32_t Del
         {
             Stash->bAdjusting = false;
             Stash->HeldCount = Now;
-            ChangeStash(Stash, Now - Balance);
+            const int32_t FromBonus = FMath::Clamp(Balance - Now, 0, Stash->TransientBonusCurrency);
+            Stash->TransientBonusCurrency -= FromBonus;
+            ChangeStash(Stash, Now - Balance + FromBonus);
         }
         return Now - Balance;
     };
@@ -484,10 +497,30 @@ void UFortControllerComponent_InventoryService::OnInventoryUpdated()
     }
     // Bars only go through ModifyGlobalCurrency. An inventory emptied by the match (the bus, an elimination) keeps the account's:
     // they come back once the player has a pawn.
-    if (Held < StashTarget(*Stash) && !Stash->bRestoreDue)
+    if (Held < HeldTarget(*Stash) && !Stash->bRestoreDue)
     {
         Stash->bRestoreDue = SetStashTimer(Stash, 0.000001f, &RestoreHeldCurrency);
     }
+#endif
+}
+
+void UFortControllerComponent_InventoryService::GrantTransientMatchStartBonusCurrency(const AFortGameStateAthena& GameState)
+{
+#if WITH_SERVER_CODE
+    const UFortPlaylistAthena* const Playlist = AFortGameStateAthena::HasCurrentPlaylist() ? GameState.GetCurrentPlaylist() : nullptr;
+    const int32_t Bonus = Playlist && UFortPlaylistAthena::HasTransientMatchStartBonusCurrency() ? FMath::TruncToInt(Playlist->TransientMatchStartBonusCurrency.GetValueAtLevel(0.0f)) : 0;
+    const FGlobalCurrencyStashPtr Stash = Bonus > 0 ? StashOf(this) : FGlobalCurrencyStashPtr();
+    if (!Stash)
+    {
+        return;
+    }
+    Stash->TransientBonusCurrency = Bonus;
+    ChangeStash(Stash, 0);
+    if (!Stash->bRestoreDue)
+    {
+        Stash->bRestoreDue = SetStashTimer(Stash, 0.000001f, &RestoreHeldCurrency);
+    }
+    UE_LOG(LogFort, Log, TEXT("Bars: %s starts the match with %d more"), *Stash->AccountId, Stash->TransientBonusCurrency);
 #endif
 }
 

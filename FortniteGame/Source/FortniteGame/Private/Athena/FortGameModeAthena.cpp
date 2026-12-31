@@ -8024,6 +8024,16 @@ void AFortGameModeAthena::AircraftPhasePlayerCleanupCall(AController* Controller
     if (PlayerController)
     {
         PlayerController->RemoveAllInventoryItems();
+#if WITH_SERVER_CODE
+        // Best guess at the place: 21.40's ValidateGlobalCurrencyTransaction (0x148DAFF80) refuses a change of the bars before the
+        // aircraft phase, and what is given earlier goes with the warmup's items.
+        UFortControllerComponent_InventoryService* const InventoryService = UFortControllerComponent_InventoryService::GetInventoryServiceComponent(PlayerController);
+        const UWorld* const World = InventoryService ? PlayerController->GetWorld() : nullptr;
+        if (const AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr)
+        {
+            InventoryService->GrantTransientMatchStartBonusCurrency(*GameState);
+        }
+#endif
     }
 
     // Nobody has left this match's bus yet (#708). 9.01 (CL-6428087) sets bHasEverSkydivedFromBus at every landing, the

@@ -6,6 +6,7 @@
 #include "UObject/Stack.h"
 
 class AController;
+class AFortGameStateAthena;
 class AFortPlayerController;
 class AFortPlayerPawn;
 class AFortPlayerStateAthena;
@@ -66,6 +67,10 @@ public:
     void HandlePlacementChanged(AFortPlayerStateAthena* FortPlayerState, int32_t NewPlacement);
     // The bars an eliminated player or AI leaves where it died, by the row of GetKilledPawnCurrencyPayoutRowName.
     static void GenerateCurrencyOnPawnDeath(AFortPlayerPawn* KilledPawn, const AController* KilledController);
+
+    // The playlist's bars for this match only (from 15.20, competitive modes). Epic's (21.40 0x148D8E5B0) is stripped with its
+    // caller, and has a second parameter, a bool of unknown use.
+    void GrantTransientMatchStartBonusCurrency(const AFortGameStateAthena& GameState);
 
     // Core's names from here on. The player's inventory has changed: bars picked up count for the balance the backend keeps.
     void OnInventoryUpdated();

@@ -259,6 +259,9 @@ public:
     static bool HasRewardsAllowXPProgression() { return Member_bRewardsAllowXPProgression.IsAvailable(); }
     DefineUStructProperty(FScalableFloat, InMatchXPRewardScalar)
     static bool HasInMatchXPRewardScalar() { return Member_InMatchXPRewardScalar.IsAvailable(); }
+    // From 15.20: the bars each player starts the match with on top of their own (200 in the Showdown playlists).
+    DefineUStructProperty(FScalableFloat, TransientMatchStartBonusCurrency)
+    static bool HasTransientMatchStartBonusCurrency() { return Member_TransientMatchStartBonusCurrency.IsAvailable(); }
     // Set on Playground (4.5's Playlist_Playground, unlike Solo, Duo, Squad and 50v50): the match makes no progress on
     // the profile's quests, the battle pass and daily challenges. The build reads it only for the playlist's context
     // tags (4.5 AFortGameStateAthena::GetAthenaPlaylistContextTags, 0xA6A670); the quest progress the server sent from

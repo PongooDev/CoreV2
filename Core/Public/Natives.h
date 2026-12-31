@@ -1298,6 +1298,9 @@ namespace Natives
     // AFortAthenaAIBotController::RespawnAfterDeathTimerHandle (21.40's name; unreflected, 11.31 +0x778, 12.00 +0x818,
     // 12.61 +0x860): Finder::ResolveBotRespawnAfterDeathTimerLive. Set while the build brings the dead bot back.
     inline ptrdiff_t AFortAthenaAIBotController_RespawnAfterDeathTimerHandle = -1;
+    // The byte whose lowest bit is AFortAthenaAIBotController::bCanBeRespawnedOnDeath from 15.10, where it is no reflected
+    // member (15.10 +0x448, 15.20, 15.30 and 15.50 +0x478): found with the handle above.
+    inline ptrdiff_t AFortAthenaAIBotController_bCanBeRespawnedOnDeath = -1;
     // Where Finder::ResolveDBNOEnabledLive finds it (6.31 0xC9B300): the game mode's DBNO check for a player, which the
     // player pawn's knock asks (AFortPlayerPawnAthena 0xD1C4A0) before it downs one. The game mode's mutators first, then
     // the playlist's DBNOType: no knock for NotWhenRespawning while the player would respawn (the game mode's

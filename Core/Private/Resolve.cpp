@@ -18749,6 +18749,22 @@ bool Finder::ResolveBotRespawnAfterDeathTimerLive(int32_t SuperSize, int32_t Cla
         Function = Owner ? Owner : Function;
     }
     const uintptr_t End = Function && bOneFunction ? Finder::FunctionEnd(Function) : 0;
+    // 15.10+: it returns first without the controller's bCanBeRespawnedOnDeath (15.30 0x1E10C7C movzx ecx, byte ptr
+    // [rcx+478h]; test cl, 1).
+    for (uintptr_t Address = Function; End && Address + 10 <= End; ++Address)
+    {
+        const uint8_t ModRm = Byte(Address + 2);
+        if (Byte(Address) == 0x0F && Byte(Address + 1) == 0xB6 && (ModRm & 0xC0) == 0x80 && (ModRm & 0x07) != 0x04 && Byte(Address + 7) == 0xF6
+            && Byte(Address + 8) == (0xC0 | ((ModRm >> 3) & 0x07)) && Byte(Address + 9) == 0x01)
+        {
+            const int32_t Flag = *reinterpret_cast<const int32_t*>(Address + 3);
+            if (Flag >= SuperSize && Flag < ClassSize)
+            {
+                Natives::AFortAthenaAIBotController_bCanBeRespawnedOnDeath = Flag;
+                break;
+            }
+        }
+    }
     int32_t Offset = -1;
     int32_t Count = 0;
     for (uintptr_t Address = Function; End && Address + 7 <= End; ++Address)

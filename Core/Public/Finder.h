@@ -768,7 +768,8 @@ namespace Finder
         ptrdiff_t DeathInitializedOffset = -1);
     // From 11.31 (11.00-11.21 not read): AFortAthenaAIBotController's unreflected
     // RespawnAfterDeathTimerHandle (Natives), the handle SetRespawnAfterDeathTimer ("Waiting to respawn..") sets.
-    // SuperSize and ClassSize: the controller's parent's and its own properties size. False where it isn't found.
+    // SuperSize and ClassSize: the controller's parent's and its own properties size. False where it isn't found. The same
+    // function has 15.10+'s unreflected bCanBeRespawnedOnDeath (Natives, -1 where it isn't found).
     bool ResolveBotRespawnAfterDeathTimerLive(int32_t SuperSize, int32_t ClassSize);
     // The game mode's DBNO check for a player (Natives::AFortGameModeAthena_GetDBNOEnabled): the one function that compares
     // the playlist's DBNOType (at PlaylistDBNOTypeOffset) with NotWhenRespawning (2) and Off (1) and reads the game mode's

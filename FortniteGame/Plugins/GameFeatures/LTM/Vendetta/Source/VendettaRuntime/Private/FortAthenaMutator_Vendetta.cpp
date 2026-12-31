@@ -681,9 +681,12 @@ void AFortAthenaMutator_Vendetta::CommonDeadPawn(AFortPawn* DeadPawn)
     TStructArray<FVendettaBountyPuckTargetData>& Entries = BountyPuckTargetingData.Entries;
     for (int32_t Index = 0; Index < Entries.Num(); ++Index)
     {
-        if (static_cast<AFortPlayerStateAthena*>(Entries[Index].TargetPlayerState) == Victim)
+        // Whoever is gone from the match leaves an entry without an owner; UpdateHuntedStatuses, which takes those out, stops
+        // with the end game.
+        AFortPlayerStateAthena* const Owner = Entries[Index].OwnerPlayerState;
+        if (Owner && static_cast<AFortPlayerStateAthena*>(Entries[Index].TargetPlayerState) == Victim)
         {
-            Owners.Add(Entries[Index].OwnerPlayerState);
+            Owners.Add(Owner);
         }
     }
     const bool bWasTarget = Killer && Owners.Contains(Killer);
@@ -752,6 +755,8 @@ void AFortAthenaMutator_Vendetta::UpdateHuntedStatuses()
     }
     FVendettaMatchState& State = MatchStateOf(this);
     const TArray<AFortPlayerStateAthena*> Competitors = GetCompetitors(this);
+    // The entries of who is gone.
+    RemoveBounty(nullptr);
 
     // Who left, or has nobody to hunt: another bounty. A dead target who comes back keeps the one on them, and one on the last
     // life has no lives left and is still in.

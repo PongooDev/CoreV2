@@ -2038,7 +2038,26 @@ void AFortAthenaAIBotController::SetCanBeRespawnedOnDeath(bool bInCanBeRespawned
     if (Member_bCanBeRespawnedOnDeath.IsAvailable())
     {
         bCanBeRespawnedOnDeath = bInCanBeRespawnedOnDeath;
+        return;
     }
+#if WITH_SERVER_CODE
+    // From 15.10 it is no reflected member: the lowest bit of the byte that holds bIsAnAthenaGameParticipant (15.30 +0x478).
+    // The build sets it with each configure (15.30 0x1E06A00) and only SetRespawnAfterDeathTimer (0x1E10C50) and the death
+    // handler's own question (0x1E00210) read it.
+    UClass* const BotClass = StaticClass();
+    UClass* const BotSuperClass = BotClass ? BotClass->GetSuperClass() : nullptr;
+    if (!BotSuperClass || !Member_bIsAnAthenaGameParticipant.IsAvailable())
+    {
+        return;
+    }
+    Finder::ResolveBotRespawnAfterDeathTimerLive(BotSuperClass->GetPropertiesSize(), BotClass->GetPropertiesSize());
+    const ptrdiff_t Offset = Natives::AFortAthenaAIBotController_bCanBeRespawnedOnDeath;
+    if (Offset > 0 && Offset == Member_bIsAnAthenaGameParticipant.GetOffsetChecked() && Member_bIsAnAthenaGameParticipant.GetByteMask() != 0x01)
+    {
+        uint8_t& Flags = *(reinterpret_cast<uint8_t*>(this) + Offset);
+        Flags = static_cast<uint8_t>((Flags & ~0x01) | (bInCanBeRespawnedOnDeath ? 0x01 : 0x00));
+    }
+#endif
 }
 
 void AFortAthenaAIBotController::RemoveItemsOfTypes(const TArray<EFortItemType>& ItemTypes)

@@ -1020,14 +1020,13 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
         // The downer (from 9.00), which only the knock stores (9.01's DBNO handling, 0x10BA540: the downer's player state, as
         // FinisherOrDowner). Wick's Bounty's CommonDeadPawn pays the dead player's tokens to it as the pawn's death is
         // broadcast, after this handler (0x10A9E30); without one it drops them as a pickup. Core's: an elimination stores
-        // its eliminator there as the knock stores its downer (a knocked player's, the knock's), and a death nobody caused
-        // none.
+        // its eliminator there as the knock stores its downer (a knocked player's, the knock's: Instigator, see below), and
+        // a death nobody caused none.
         if (FDeathInfo::HasDowner())
         {
-            AController* const Eliminator = Downer ? Downer : Instigator;
-            if (Eliminator)
+            if (Instigator)
             {
-                DeathInfo.Downer = reinterpret_cast<AActor*>(AthenaStateOf(Eliminator));
+                DeathInfo.Downer = reinterpret_cast<AActor*>(AthenaStateOf(Instigator));
             }
             else if (!DeadPawn || !DeadPawn->bIsDBNO)
             {
@@ -1169,12 +1168,14 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
     GameMode->NoteEliminatedAgain(AthenaState);
     SendDeathStatEvent(DeadPawn, KillerPawn, DamageTags);
     GameMode->NoteDeathSourceTags(this, AthenaState, DeadPawn);
-    // The elimination is the eliminator's earned kill when they are of another team (the eliminator the death stored,
-    // FinisherOrDowner). The game state's mutators hear of it (21.40's FortGameStateAthena_OnPostEarnedKill), which is how
-    // 6.31's Team Rumble scores its teams. Its HUD and the game mode's own Tick (the team placements, the win at 100)
-    // read that score. Before the player is taken out, so a win check that follows sees the score.
-    AController* const Eliminator = Downer ? Downer : Instigator;
-    AFortPlayerStateAthena* const EliminatorState = Eliminator && Eliminator != this ? AthenaStateOf(Eliminator) : nullptr;
+    // The elimination is the eliminator's earned kill when they are of another team. For a knocked player that is who downed
+    // them, Instigator, not who finished them, the last parameter: 1.7.2's own handler (0x437C30) stores the finisher in the
+    // death info and adds the kill to Instigator's player state, and the pawn's HandleDeath (15.21 0x21B6900) keeps the
+    // knock's instigator for it. The death report's killer and the XP table's elimination and assist follow the same.
+    // The game state's mutators hear of it (21.40's FortGameStateAthena_OnPostEarnedKill), which is how 6.31's Team Rumble
+    // scores its teams. Its HUD and the game mode's own Tick (the team placements, the win at 100) read that score. Before
+    // the player is taken out, so a win check that follows sees the score.
+    AFortPlayerStateAthena* const EliminatorState = Instigator && Instigator != this ? AthenaStateOf(Instigator) : nullptr;
     AFortPlayerStateAthena* const KillerState = EliminatorState && EliminatorState != AthenaState
         && static_cast<uint8_t>(EliminatorState->TeamIndex) != static_cast<uint8_t>(AthenaState->TeamIndex) ? EliminatorState : nullptr;
     if (KillerState)
@@ -1238,6 +1239,7 @@ void AFortPlayerControllerAthena::OnPawnDied(AFortPlayerPawn* DiedPawn, float Da
         UE_LOG(LogFortDeath, Log, TEXT("OnPawnDied: %s is out of %s's spawns and spectates its game, still in the match"), *GetName(), *Minigame->GetName());
         return;
     }
+    GameMode->NoteEliminatedBy(AthenaState, KillerState);
     // From 4.4 the finisher's pawn, weapon and the death cause go on to the win (ClientNotifyWon's parameters).
     APawn* FinisherPawn = Instigator && Instigator != this ? KillerPawn : nullptr;
     AFortPawn* FinisherFortPawn = Cast<AFortPawn>(reinterpret_cast<UObject*>(FinisherPawn));

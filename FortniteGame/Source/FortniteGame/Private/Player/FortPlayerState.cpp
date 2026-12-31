@@ -777,6 +777,11 @@ void AFortPlayerStateAthena::ClearDeathInfo()
     }
     FDeathInfo& Info = DeathInfo;
     Info.FinisherOrDowner = nullptr;
+    // RespawnPlayerAfterDeath's own (15.21 0x218B630) clears both.
+    if (FDeathInfo::HasDowner())
+    {
+        Info.Downer = nullptr;
+    }
     Info.bDBNO = false;
     Info.DeathCause = EDeathCause::GetUnspecified();
     if (FDeathInfo::HasDistance())

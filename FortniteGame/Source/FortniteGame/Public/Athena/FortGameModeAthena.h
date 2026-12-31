@@ -456,6 +456,9 @@ public:
     // Core's: a player still in the match dies. An elimination the match's results have of an earlier life (they were
     // rebooted, or the mode kept them in) stays its eliminator's, and this death's eliminator can be told.
     void NoteEliminatedAgain(AFortPlayerStateAthena* PlayerState);
+    // Core's: KillerPlayerState (a player of another team) eliminated a player out of the match. Before 9.00 the death info
+    // has only the finisher, who need not be the one the elimination counts for.
+    void NoteEliminatedBy(AFortPlayerStateAthena* PlayerState, AFortPlayerStateAthena* KillerPlayerState);
     // 21.40's AFortGameModeAthena::QueueTeamForServerRemoval (server code: no build has the body; 7.20 keeps its three
     // log lines, 0x3CDEAB0, 0x3CDED10, 0x3CDEE00). A team that is out of the match: with ForceKickAfterDeathMode KickAll
     // (7.20's tournament playlists to 14.00's Arena ones, 60 s) each of its players is kicked from spectating

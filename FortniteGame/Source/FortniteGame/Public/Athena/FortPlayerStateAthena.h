@@ -480,6 +480,7 @@ public:
     void ClearDeathInfo();
 
     // Who eliminated the player (DeathInfo, 1.8): nullptr while they're in the match or DBNO, themselves when nobody did.
+    // From 9.00 that is the downer, whoever finished them (AFortPlayerControllerAthena::OnPawnDied).
     AFortPlayerStateAthena* GetEliminator()
     {
         if (!HasEliminator())
@@ -487,7 +488,12 @@ public:
             return nullptr;
         }
         FDeathInfo& Info = DeathInfo;
-        return Info.bDBNO ? nullptr : Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(Info.FinisherOrDowner));
+        if (Info.bDBNO || !static_cast<AActor*>(Info.FinisherOrDowner))
+        {
+            return nullptr;
+        }
+        AFortPlayerStateAthena* const DownerState = FDeathInfo::HasDowner() ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<AActor*>(Info.Downer))) : nullptr;
+        return DownerState ? DownerState : Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(Info.FinisherOrDowner));
     }
 
     // 21.40's SetKillScore: the player's KillScore, and TeamKillScore for every player of their team (the sum of the

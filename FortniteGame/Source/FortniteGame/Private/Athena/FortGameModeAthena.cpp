@@ -6823,6 +6823,19 @@ void AFortGameModeAthena::NoteEliminatedAgain(AFortPlayerStateAthena* PlayerStat
 #endif
 }
 
+void AFortGameModeAthena::NoteEliminatedBy(AFortPlayerStateAthena* PlayerState, AFortPlayerStateAthena* KillerPlayerState)
+{
+#if WITH_SERVER_CODE
+    FMatchResults* const Results = PlayerState && KillerPlayerState && !AFortPlayerStateAthena::CountsKills() ? MatchResultsOf(this) : nullptr;
+    const FString AccountId = Results ? AccountIdOf(PlayerState) : FString();
+    const FString KillerId = Results ? AccountIdOf(KillerPlayerState) : FString();
+    if (!AccountId.IsEmpty() && !KillerId.IsEmpty())
+    {
+        Results->Players.FindOrAdd(AccountId).EliminatedBy = KillerId;
+    }
+#endif
+}
+
 void AFortGameModeAthena::QueueTeamForServerRemoval(uint8_t Team)
 {
 #if WITH_SERVER_CODE

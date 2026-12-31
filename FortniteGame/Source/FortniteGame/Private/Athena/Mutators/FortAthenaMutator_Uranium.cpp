@@ -608,9 +608,19 @@ void AFortAthenaMutator_Uranium::HandleRoundPhase(EUraniumRoundPhase NewRoundPha
         Next = EUraniumRoundPhase::HideRoundEnd;
         break;
     case EUraniumRoundPhase::HideRoundEnd:
-        // CurrentRoundNumber already counts the round that just ended (EndRound).
-        Next = RoundData.CurrentRoundNumber < NumberOfRounds ? EUraniumRoundPhase::FadeOut : EUraniumRoundPhase::EndGame;
+    {
+        // CurrentRoundNumber already counts the round that just ended (EndRound). Best guess at Epic's caller of
+        // CheckIfGameShouldEnd, which no build keeps.
+        const TArray<uint8_t>& RoundWinners = RoundClockOf(this).RoundWinners;
+        const EUraniumGameEndedReason Reason = CheckIfGameShouldEnd(static_cast<int8_t>(RoundData.CurrentRoundNumber - 1), RoundWinners.Num() > 0 ? RoundWinners[RoundWinners.Num() - 1] : 0xFF);
+        if (Reason == EUraniumGameEndedReason::EarlyGameEnd_BlowOut || Reason == EUraniumGameEndedReason::EarlyGameEnd_OutNumbered)
+        {
+            UE_LOG(LogFortUranium, Log, TEXT("Operation: Payload: the match ends after round %d of %d, %s"), static_cast<int32_t>(RoundData.CurrentRoundNumber), static_cast<int32_t>(NumberOfRounds),
+                Reason == EUraniumGameEndedReason::EarlyGameEnd_BlowOut ? TEXT("the lead is too big") : TEXT("the losing team is outnumbered"));
+        }
+        Next = Reason == EUraniumGameEndedReason::GameIsStillInProgress ? EUraniumRoundPhase::FadeOut : EUraniumRoundPhase::EndGame;
         break;
+    }
     case EUraniumRoundPhase::FadeOut:
         Next = EUraniumRoundPhase::SetupForNextRound;
         break;
@@ -1199,6 +1209,50 @@ void AFortAthenaMutator_Uranium::EndRound(uint8_t WinningTeam)
     }
     HandleRoundPhase(EUraniumRoundPhase::EndOfRoundStart);
 #endif
+}
+
+// 21.40's (0x14936A580). A round counts its PointsForWinning there (GetTeamScores, 0x14937FA60); Mutator_Uranium_P_C gives
+// every round 1, so the rounds won are counted.
+EUraniumGameEndedReason AFortAthenaMutator_Uranium::CheckIfGameShouldEnd(int8_t JustCompletedRoundNumber, uint8_t JustCompletedRoundWinningTeam) const
+{
+#if WITH_SERVER_CODE
+    if (JustCompletedRoundNumber >= NumberOfRounds - 1)
+    {
+        return EUraniumGameEndedReason::AllRoundsPlayed;
+    }
+    if (!Member_EarlyEndGame_BlowOutRoundNumberMin.IsAvailable() || !Member_EarlyEndGame_BlowOutPointSpread.IsAvailable() || !Member_EarlyEndGame_OutNumberedPercent.IsAvailable())
+    {
+        return EUraniumGameEndedReason::GameIsStillInProgress;
+    }
+    if (static_cast<float>(JustCompletedRoundNumber) >= EarlyEndGame_BlowOutRoundNumberMin.GetValueAtLevel(0.0f))
+    {
+        int32_t PointSpread = 0;
+        for (const uint8_t Team : RoundClockOf(this).RoundWinners)
+        {
+            PointSpread += Team == JustCompletedRoundWinningTeam ? 1 : -1;
+        }
+        if (static_cast<float>(FMath::Abs(PointSpread)) >= EarlyEndGame_BlowOutPointSpread.GetValueAtLevel(0.0f))
+        {
+            return EUraniumGameEndedReason::EarlyGameEnd_BlowOut;
+        }
+    }
+    int32_t Winners = 0;
+    int32_t Others = 0;
+    AGameStateBase* const GameState = GetWorld() ? GetWorld()->GetGameState() : nullptr;
+    for (APlayerState* const State : GameState ? static_cast<TArray<APlayerState*>&>(GameState->PlayerArray) : TArray<APlayerState*>())
+    {
+        if (AFortPlayerStateAthena* const AthenaState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(State)))
+        {
+            ++(static_cast<uint8_t>(AthenaState->TeamIndex) == JustCompletedRoundWinningTeam ? Winners : Others);
+        }
+    }
+    // Core's: with nobody on the other team (one side alone on a private server) all rounds are played. Epic's ends there too.
+    if (Others > 0 && static_cast<float>(Others) <= EarlyEndGame_OutNumberedPercent.GetValueAtLevel(0.0f) * static_cast<float>(Winners))
+    {
+        return EUraniumGameEndedReason::EarlyGameEnd_OutNumbered;
+    }
+#endif
+    return EUraniumGameEndedReason::GameIsStillInProgress;
 }
 
 void AFortAthenaMutator_Uranium::MulticastSetWinningTeams(const TArray<uint8_t>& InWinningTeams)

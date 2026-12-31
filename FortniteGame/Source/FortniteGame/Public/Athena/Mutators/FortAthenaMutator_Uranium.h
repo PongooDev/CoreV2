@@ -71,6 +71,14 @@ struct FUraniumSingleRoundInfo
 };
 static_assert(sizeof(FUraniumSingleRoundInfo) == 0x30);
 
+enum class EUraniumGameEndedReason : uint8_t
+{
+    GameIsStillInProgress = 0,
+    AllRoundsPlayed = 1,
+    EarlyGameEnd_BlowOut = 2,
+    EarlyGameEnd_OutNumbered = 3,
+};
+
 struct FUraniumRoundData
 {
     int8_t CurrentRoundNumber;
@@ -135,6 +143,11 @@ public:
     DefineBitfieldUProperty(bPerkModeOn)
     DefineUProperty(FUraniumPOIData, CurrentPOI)
     DefineUProperty(int32_t, NumberOfRounds)
+    // When the match ends before NumberOfRounds (CheckIfGameShouldEnd). Mutator_Uranium_P_C keeps the constructor's (21.40: 2, 3
+    // and 0.5).
+    DefineUStructProperty(FScalableFloat, EarlyEndGame_BlowOutRoundNumberMin)
+    DefineUStructProperty(FScalableFloat, EarlyEndGame_BlowOutPointSpread)
+    DefineUStructProperty(FScalableFloat, EarlyEndGame_OutNumberedPercent)
     DefineUProperty(EUraniumRoundEndCondition, RoundEndCondition)
     DefineUProperty(EUraniumCartMovementRuleOnNewRound, CartMovementRuleOnNewRound)
     DefineUStructProperty(FScalableFloat, bOnRoundEndSwitchTeamRoles)
@@ -253,6 +266,7 @@ private:
     void SetupForNextRound();
     void OnRoundTimeExpired();
     void EndRound(uint8_t WinningTeam);
+    EUraniumGameEndedReason CheckIfGameShouldEnd(int8_t JustCompletedRoundNumber, uint8_t JustCompletedRoundWinningTeam) const;
     void EndMatch();
     void SetRoundPhaseTimer(EUraniumRoundPhase NextRoundPhase, float Delay);
     // Core's name. The round's teleport: both teams' living players to TeleportHeight over their respawn spots, held

@@ -82,8 +82,9 @@ private:
     void QueryLocationDiscoverState(AFortPlayerController* PlayerController);
     void HandleDiscoveredPOI(FPoiDiscoverabilityDataEntry& Entry);
     void HandleVisitedPOI(FPoiDiscoverabilityDataEntry& Entry);
-    // 14.60's 0x1FC7020 (Epic's name isn't known: 21.40's client doesn't have it).
-    static void HandlePawnVisitedPOI(UFortControllerComponent_MapDiscoverability* This, const FGameplayTag* PoiTag);
+    // 14.60's 0x1FC7020 (21.40 0x148D81300, only its bSuppressEvents test is left).
+    void CheckPOIOnVisit(const FGameplayTag& Location);
+    static void CheckPOIOnVisitCall(UFortControllerComponent_MapDiscoverability* This, const FGameplayTag* Location);
 
     static inline bool bServerHalfStripped = false;
 };

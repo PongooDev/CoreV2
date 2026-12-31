@@ -160,29 +160,37 @@ void UFortControllerComponent_MapDiscoverability::HandleVisitedPOI(FPoiDiscovera
     DiscoveredData.MarkItemDirty(Entry);
 }
 
-void UFortControllerComponent_MapDiscoverability::HandlePawnVisitedPOI(UFortControllerComponent_MapDiscoverability* This, const FGameplayTag* PoiTag)
+void UFortControllerComponent_MapDiscoverability::CheckPOIOnVisitCall(UFortControllerComponent_MapDiscoverability* This, const FGameplayTag* Location)
 {
-    // 14.60 also asks a flag of the component's (+0x374) that only its constructor writes (false).
-    AFortPlayerController* const PlayerController = This ? Cast<AFortPlayerController>(This->GetOuter()) : nullptr;
+    if (This && Location)
+    {
+        This->CheckPOIOnVisit(*Location);
+    }
+}
+
+void UFortControllerComponent_MapDiscoverability::CheckPOIOnVisit(const FGameplayTag& Location)
+{
+    // 14.60 also asks bSuppressEvents (+0x374), which only its constructor writes (false).
+    AFortPlayerController* const PlayerController = Cast<AFortPlayerController>(GetOuter());
     // The test the visit's stat events wait for right after this call: not from the bus, on the way down from it, or spectating.
-    if (!PlayerController || !PoiTag || !Natives::AFortPoiManager_CanControllerVisitPOI(PlayerController))
+    if (!PlayerController || !Natives::AFortPoiManager_CanControllerVisitPOI(PlayerController))
     {
         return;
     }
-    TStructArray<FPoiDiscoverabilityDataEntry>& Entries = This->DiscoveredData.Entries;
+    TStructArray<FPoiDiscoverabilityDataEntry>& Entries = DiscoveredData.Entries;
     for (int32_t Index = 0; Index < Entries.Num(); ++Index)
     {
         FPoiDiscoverabilityDataEntry& Entry = Entries[Index];
-        if (static_cast<FGameplayTag>(Entry.PoiTag) == *PoiTag)
+        if (static_cast<FGameplayTag>(Entry.PoiTag) == Location)
         {
             if (Entry.bDiscovered)
             {
-                This->HandleVisitedPOI(Entry);
+                HandleVisitedPOI(Entry);
             }
             else
             {
-                This->HandleDiscoveredPOI(Entry);
-                UE_LOG(LogFort, Log, TEXT("Map discovery: %s discovers %s"), *GetNameSafe(PlayerController), *PoiTag->TagName.ToString());
+                HandleDiscoveredPOI(Entry);
+                UE_LOG(LogFort, Log, TEXT("Map discovery: %s discovers %s"), *GetNameSafe(PlayerController), *Location.TagName.ToString());
             }
             return;
         }
@@ -199,7 +207,7 @@ void UFortControllerComponent_MapDiscoverability::Hook()
         return;
     }
     uint8_t* const Call = Finder::StrippedPoiVisitCall(static_cast<uint8_t>(EFortQuestObjectiveStatEvent::GetVisitDiscoverPOI()));
-    bServerHalfStripped = Call && Hooks::RedirectCall(L"UFortControllerComponent_MapDiscoverability's visit (stripped)", Call, reinterpret_cast<void*>(&HandlePawnVisitedPOI));
+    bServerHalfStripped = Call && Hooks::RedirectCall(L"UFortControllerComponent_MapDiscoverability's visit (stripped)", Call, reinterpret_cast<void*>(&CheckPOIOnVisitCall));
 #endif
 }
 

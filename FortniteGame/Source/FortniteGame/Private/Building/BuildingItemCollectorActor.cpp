@@ -393,7 +393,8 @@ void ABuildingItemCollectorActor::GrantOutput(AFortPlayerController* PlayerContr
     // the start and the items dropped where they spawned, half inside the machine (#944, 5.40). As for the containers'
     // loot (BuildingContainer.cpp's GetAthenaLootSpawnLocation, #90), the output leaves from that point moved out to just
     // past the front of the collector's collision, no lower than where the pickup rests on the collector's floor. The
-    // server code that placed it is not in any client build; this is a best guess at Epic's spawn point.
+    // point itself is Epic's GetLootSpawnWorldLocation (21.40 0x14957BB50: the override, else LootSpawnLocation on the
+    // collector's transform); moving it out is Core's, as the toss that starts there (SpawnPickup) is in no client build.
     const float PickupRadius = AFortPickup::GetCollisionRadius();
     FVector Forward = Transform.Rotation.RotateVector(LocalDirection);
     Forward.Z = 0.0f;

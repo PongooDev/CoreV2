@@ -839,6 +839,7 @@ static void InstallHooks()
         // After the two above, which find the EQS slots and the goal checks these need.
         UFortQueryGenerator_AssignmentGoal::HookVTables();
         UFortQueryTest_HasNearbyEncounterGoals::HookVTables();
+        UFortQueryGenerator_LootGoalsAthena::HookVTables();
         UFortQueryContext_AllGoals::HookVTables();
         UFortBTContext_SuppressGoalUpdate::HookVTables();
         AFortAIPawn::HookVTables();

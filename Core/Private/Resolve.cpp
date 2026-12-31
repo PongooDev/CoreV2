@@ -35587,6 +35587,28 @@ bool Finder::ResolveQueryTestLive(void** IsCloseToHotspotSlotVTable)
     return false;
 }
 
+bool Finder::ResolveFoldedLootGoalsLive(uintptr_t LootGoalsGenerateItems, uintptr_t ActorsOfClassGenerateItems, int32_t SearchCenterOffset)
+{
+    // 16.00 (CL-15685441) 0x4077410: sub rsp, 28h; mov rax, [rcx]; call [rax+160h]; mov rcx, rax; add rsp, 28h; jmp.
+    if (!HasColdPieces() || !BodyIs(LootGoalsGenerateItems, { 0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x01, 0xFF, 0x90, 0x60, 0x01, 0x00, 0x00, 0x48, 0x8B, 0xC8, 0x48, 0x83, 0xC4, 0x28, 0xE9 }))
+    {
+        return false;
+    }
+    // 0x60B3174: cmp [rdi+SearchCenter], 0; ...; lea r8, [rbp+Locations]; mov rcx, r14; call 0x60BD4E8.
+    const uintptr_t End = ActorsOfClassGenerateItems ? FunctionEnd(ActorsOfClassGenerateItems) : 0;
+    const uintptr_t Center = End ? FindInstruction(ActorsOfClassGenerateItems, End, { 0x48, 0x83, 0xBF, SearchCenterOffset & 0xFF, (SearchCenterOffset >> 8) & 0xFF, 0x00, 0x00, 0x00 }) : 0;
+    const uintptr_t Locations = Center ? FindInstructionInRange(Center, Center + 0x40, { 0x4C, 0x8D, 0x45, -1, 0x49, 0x8B, 0xCE, 0xE8 }) : 0;
+    if (!Locations)
+    {
+        Log::Error(L"Finder: FEnvQueryInstance::PrepareContext not found (generator 0x{:X}, centre 0x{:X}): the wildlife's loot goals stay stripped", ActorsOfClassGenerateItems ? ActorsOfClassGenerateItems - ImageBase() : 0, Center ? Center - ImageBase() : 0);
+        return false;
+    }
+    const uintptr_t PrepareContext = RelativeTarget(Locations + 7, 1, 5);
+    Natives::FEnvQueryInstance_PrepareContext = reinterpret_cast<decltype(Natives::FEnvQueryInstance_PrepareContext)>(PrepareContext);
+    Log::Info(L"Finder: FEnvQueryInstance::PrepareContext at 0x{:X}", PrepareContext - ImageBase());
+    return true;
+}
+
 uint8_t* Finder::EncounterSpawnTransformCall(int32_t SpawnUsingRiftRotationOffset)
 {
     // 16.00 (CL-15685441) 0x4033114, called at 0x403860D: cmp byte ptr [rsi+bSpawnUsingRiftRotation], 0 after movsd [rbx+14h],
@@ -35606,6 +35628,15 @@ uint8_t* Finder::EncounterSpawnTransformCall(int32_t SpawnUsingRiftRotationOffse
     }
     Log::Info(L"Finder: the encounter's spawn transform is 0x{:X}, called at 0x{:X}", Function - ImageBase(), Calls[0] - ImageBase());
     return reinterpret_cast<uint8_t*>(Calls[0]);
+}
+
+bool Finder::HasLootOctreeLayout()
+{
+    // 16.00 (CL-15685441) 0x41EC30D, the bots' box search in the loot octree (FindElementsWithBoundsTest): imul r9, r15, 390h;
+    // add r9, [rcx+50h]; mov rbx, [r9+380h]; movsxd rax, [r9+388h]; test rbx, rbx; cmove rbx, r9; imul r14, rax, 38h.
+    static const bool bHas = HasColdPieces() && FindInstructionInRange(TextBegin(), TextEnd(), { 0x4D, 0x69, 0xCF, 0x90, 0x03, 0x00, 0x00, 0x4C, 0x03, 0x49, 0x50, 0x49, 0x8B, 0x99, 0x80, 0x03, 0x00, 0x00, 0x49, 0x63, 0x81, 0x88, 0x03, 0x00, 0x00,
+        0x48, 0x85, 0xDB, 0x49, 0x0F, 0x44, 0xD9, 0x4C, 0x6B, 0xF0, 0x38 });
+    return bHas;
 }
 
 bool Finder::IsAnyEncounterGoalWithinDistanceFolded(UFunction* IsAnyEncounterGoalWithinDistanceOfPoint)

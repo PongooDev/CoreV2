@@ -45,6 +45,15 @@ public:
     DefineUStructProperty(FAIDataProviderBoolValue, BoolValue)
 };
 
+class UEnvQueryGenerator_ActorsOfClass : public UObject
+{
+    DefineUnrealClass(UEnvQueryGenerator_ActorsOfClass, AIModule)
+
+public:
+    DefineUProperty(UClass*, SearchCenter)
+    static int32_t SearchCenterOffset() { return Member_SearchCenter.IsAvailable() ? static_cast<int32_t>(Member_SearchCenter.GetOffsetChecked()) : -1; }
+};
+
 class UEnvQueryGenerator_SimpleGrid : public UObject
 {
     DefineUnrealClass(UEnvQueryGenerator_SimpleGrid, AIModule)

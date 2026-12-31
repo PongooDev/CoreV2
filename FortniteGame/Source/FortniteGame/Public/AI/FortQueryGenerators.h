@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AI/FortAIGoalManager.h"
+#include "EnvironmentQuery/EnvQuery.h"
 #include "UObject/Object.h"
 
 class AActor;
@@ -51,6 +52,22 @@ public:
     // 13.00+: Epic's GenerateItems (the wildlife's "Nearby Loot" goals) is intact but for its stripped
     // UFortServerBotManagerAthena::GetServerBotManager call, the owner of the AI loot octree it searches; Core redirects it.
     static void HookCallSites();
+
+    DefineUStructProperty(FFortAIAssignmentIdentifier, AssignmentIdentifier)
+    DefineUProperty(UFortAIAssignmentSettings*, AssignmentSettings)
+    // Half the search box's sides.
+    DefineUStructProperty(FAIDataProviderFloatValue, HorizontalHalfExtents)
+    DefineUStructProperty(FAIDataProviderFloatValue, VerticalHalfExtents)
+    DefineUProperty(UClass*, SearchCenter)
+    DefineUProperty(bool, bAvailableLootOnly)
+
+    // 16.00 lost all of it; written again from 15.50 0x200BCD0. After UFortQueryTest_HasNearbyEncounterGoals::HookVTables,
+    // which finds the data providers' functions.
+    void GenerateItems(void* QueryInstance) const;
+    static void HookVTables();
+
+private:
+    static void GenerateItemsHK(UFortQueryGenerator_LootGoalsAthena* This, void* QueryInstance);
 };
 
 class UFortQueryGenerator_AssignmentGoal : public UObject

@@ -1082,8 +1082,13 @@ namespace Finder
     uint8_t* AISpawnerSpawnRequestCall(int32_t PlayerBotPawnOffset, int32_t CachedBotManagerOffset, uintptr_t& OutRegisterPawn);
     // 16.00: what a UEnvQueryTest::RunTest that scores by a bool calls, and its slot, from UFortQueryTest_IsCloseToHotspotSlot's.
     bool ResolveQueryTestLive(void** IsCloseToHotspotSlotVTable);
+    // 16.00: UFortQueryGenerator_LootGoalsAthena::GenerateItems asks for its world and then only gets the goal manager's.
+    // FEnvQueryInstance::PrepareContext, from UEnvQueryGenerator_ActorsOfClass::GenerateItems.
+    bool ResolveFoldedLootGoalsLive(uintptr_t LootGoalsGenerateItems, uintptr_t ActorsOfClassGenerateItems, int32_t SearchCenterOffset);
     // 16.00: the one call of the encounter's function that gives a pawn its spawn location and rotation.
     uint8_t* EncounterSpawnTransformCall(int32_t SpawnUsingRiftRotationOffset);
+    // 16.00: whether TOctree2's box search is as FAILootOctree reads it.
+    bool HasLootOctreeLayout();
     // 16.00: whether AFortAIDirector::IsAnyEncounterGoalWithinDistance, which the native of its ...OfPoint calls, lost the goals.
     bool IsAnyEncounterGoalWithinDistanceFolded(UFunction* IsAnyEncounterGoalWithinDistanceOfPoint);
     // From 13.00: the stripped server bot manager getter UFortQueryGenerator_LootGoalsAthena::GenerateItems calls on its

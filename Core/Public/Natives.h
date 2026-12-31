@@ -1031,6 +1031,8 @@ namespace Natives
     inline void (*FEnvQueryItemIterator_Increment)(void* This) = nullptr;
     inline ptrdiff_t FEnvQueryInstance_bFoundSingleResult = -1;
     inline ptrdiff_t FEnvQueryInstance_CurrentTestStartingItem = -1;
+    // FEnvQueryInstance::PrepareContext(TSubclassOf<UEnvQueryContext>, TArray<FVector>&) (16.00 0x60BD4E8).
+    inline bool (*FEnvQueryInstance_PrepareContext)(void* This, UClass* Context, TArray<FVector>& OutLocations) = nullptr;
     inline int32_t UEnvQueryContext_ProvideContextIndex = -1;
     // 6.21 (CL-4526925, 0x1068E10) adds bForceExecution, which it hands on to the slot activation ([vtable+0x680]); the
     // builds before it never read r9 there.

@@ -2,6 +2,7 @@
 #include "AI/FortQueryGenerators.h"
 #if WITH_SERVER_CODE
 #include "Athena/AI/FortServerBotManagerAthena.h"
+#include "Athena/AI/Systems/AthenaAIServiceLoot.h"
 #endif
 #include "Containers/Set.h"
 #include "Containers/UnrealString.h"
@@ -368,5 +369,89 @@ void UFortQueryGenerator_LootGoalsAthena::HookCallSites()
     {
         Hooks::RedirectCall(L"UFortQueryGenerator_LootGoalsAthena::GenerateItems GetServerBotManager", Call, reinterpret_cast<void*>(&UFortServerBotManagerAthena::GetServerBotManager));
     }
+#endif
+}
+
+void UFortQueryGenerator_LootGoalsAthena::GenerateItems(void* QueryInstance) const
+{
+#if WITH_SERVER_CODE
+    APawn* Pawn = nullptr;
+    AFortAIController* const Controller = QueryController(QueryInstance, Pawn);
+    UAthenaAIServiceLoot* const LootService = Controller ? UAthenaAIServiceLoot::GetCurrent(Controller->GetWorld()) : nullptr;
+    AFortAIGoalManager* const GoalManager = LootService ? AFortAIGoalManager::GetCurrent(Controller) : nullptr;
+    UObject* const Assignment = GoalManager ? GoalManager->FindOrCreateAssignmentForAI(AssignmentIdentifier, Controller, AssignmentSettings, nullptr) : nullptr;
+    if (!Assignment)
+    {
+        return;
+    }
+
+    TArray<FVector> Centers;
+    Natives::FEnvQueryInstance_PrepareContext(QueryInstance, SearchCenter, Centers);
+    // QueryID is right before Owner.
+    const int32_t QueryID = *reinterpret_cast<const int32_t*>(static_cast<uint8_t*>(QueryInstance) + Natives::FEnvQueryInstance_Owner - sizeof(int32_t));
+    Natives::FAIDataProviderValue_BindData(&HorizontalHalfExtents, reinterpret_cast<UObject*>(Pawn), QueryID);
+    Natives::FAIDataProviderValue_BindData(&VerticalHalfExtents, reinterpret_cast<UObject*>(Pawn), QueryID);
+    const float Horizontal = Natives::FAIDataProviderFloatValue_GetValue(&HorizontalHalfExtents);
+    const float Vertical = Natives::FAIDataProviderFloatValue_GetValue(&VerticalHalfExtents);
+
+    // FFortAIGoalInfo: the actor, no location, bActorAlwaysPerceived.
+    alignas(8) uint8_t GoalInfo[GoalInfoSize] = {};
+    const FVector InvalidLocation(FLT_MAX, FLT_MAX, FLT_MAX);
+    FMemory::Memcpy(GoalInfo + 8, &InvalidLocation, sizeof(FVector));
+    GoalInfo[0x14] = 1;
+    int32_t Added = 0;
+    for (const FVector& Center : Centers)
+    {
+        TArray<AActor*> LootActors;
+        LootService->GetLootOctree().FindLootActors(Center, FVector(Horizontal, Horizontal, Vertical), bAvailableLootOnly, LootActors);
+        for (AActor* const LootActor : LootActors)
+        {
+            new (GoalInfo) FWeakObjectPtr(reinterpret_cast<UObject*>(LootActor));
+            AddGoalItem(QueryInstance, LootActor, Assignment, GoalInfo);
+            ++Added;
+        }
+    }
+    // Core's diagnostics: once per pawn class and outcome.
+    static TSet<FString> Logged;
+    const FString PawnClass = reinterpret_cast<UObject*>(Pawn)->GetClass()->GetName();
+    bool bLogged = true;
+    if (Logged.Num() < 100)
+    {
+        Logged.Add(PawnClass + (Added ? L"|some" : L"|none"), &bLogged);
+    }
+    if (!bLogged)
+    {
+        UE_LOG(LogFortAI, Log, TEXT("UFortQueryGenerator_LootGoalsAthena: %s's goal query: %d loot goals within %.0f x %.0f of %d centre(s)"), *PawnClass, Added, Horizontal, Vertical, Centers.Num());
+    }
+#endif
+}
+
+void UFortQueryGenerator_LootGoalsAthena::GenerateItemsHK(UFortQueryGenerator_LootGoalsAthena* This, void* QueryInstance)
+{
+    This->GenerateItems(QueryInstance);
+}
+
+void UFortQueryGenerator_LootGoalsAthena::HookVTables()
+{
+#if WITH_SERVER_CODE
+    UObject* const Default = StaticClass() ? StaticClass()->GetDefaultObject(false) : nullptr;
+    UObject* const ActorsOfClass = UEnvQueryGenerator_ActorsOfClass::StaticClass() ? UEnvQueryGenerator_ActorsOfClass::StaticClass()->GetDefaultObject(false) : nullptr;
+    const int32_t Index = Natives::UEnvQueryGenerator_GenerateItemsIndex;
+    const int32_t SearchCenterOffset = UEnvQueryGenerator_ActorsOfClass::SearchCenterOffset();
+    if (!AFortAIGoalManager::IsFolded() || !UAthenaAIServiceLoot::IsAvailable() || !Default || !ActorsOfClass || Index < 0 || SearchCenterOffset < 0 || !Natives::FEnvQueryInstance_AddItemData || !Natives::FAIDataProviderValue_BindData)
+    {
+        return;
+    }
+    void** const VTable = *reinterpret_cast<void***>(Default);
+    if (!Finder::ResolveFoldedLootGoalsLive(reinterpret_cast<uintptr_t>(VTable[Index]), reinterpret_cast<uintptr_t>((*reinterpret_cast<void***>(ActorsOfClass))[Index]), SearchCenterOffset))
+    {
+        return;
+    }
+    if (!Finder::HasLootOctreeLayout())
+    {
+        UE_LOG(LogFortAI, Error, TEXT("UFortQueryGenerator_LootGoalsAthena::GenerateItems: the loot octree's search isn't as Core knows it, not restored"));
+        return;
+    }
+    Hooks::SwapVTable(L"UFortQueryGenerator_LootGoalsAthena::GenerateItems", VTable, Index, reinterpret_cast<void*>(&GenerateItemsHK));
 #endif
 }

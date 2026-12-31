@@ -8,6 +8,14 @@ class ABuildingContainer;
 class AFortAthenaSupplyDrop;
 class AFortPickup;
 
+// The loot service's TOctree2, read as 16.00's own searches read it (Finder::HasLootOctreeLayout): the root's context, its nodes
+// at +0x30, their elements at +0x50. The other builds' only reader is the game's own code.
+struct FAILootOctree
+{
+    // TOctree2::FindElementsWithBoundsTest over a box (15.50 0x1FF9C30).
+    void FindLootActors(const FVector& Center, const FVector& Extent, bool bAvailableLootOnly, TArray<AActor*>& OutLootActors) const;
+};
+
 // 13.40+: the loot the bots' UFortAthenaAIBotEvaluator_Loot looks for (UFortServerBotManagerAthena's before). The build's
 // OnPlaylistLoaded (CL-14113327 0x1E1CC00) is intact: LookForExistingLootActors (0x1E1E4F0) registers the world's pickups,
 // containers, supply drops and trees, and GamePhaseStepChanged is bound. What it registers after that is compiled out:
@@ -22,6 +30,8 @@ public:
     // Whether this build tracks loot in the service and not in the bot manager.
     static bool IsAvailable() { return StaticClass() != nullptr; }
     static UAthenaAIServiceLoot* GetCurrent(UWorld* World);
+    // Only once GetCurrent gave a service.
+    const FAILootOctree& GetLootOctree() const;
 
     // The build's (0x1E27800): a pickup at rest joins the loot octree (or moves in it) as new loot; one still moving is
     // also tracked by UpdateMovingLoots.

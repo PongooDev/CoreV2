@@ -28,6 +28,122 @@ UAthenaAIServiceLoot* UAthenaAIServiceLoot::GetCurrent(UWorld* World)
 #endif
 }
 
+const FAILootOctree& UAthenaAIServiceLoot::GetLootOctree() const
+{
+    return *reinterpret_cast<const FAILootOctree*>(reinterpret_cast<const uint8_t*>(this) + Natives::UAthenaAIServiceLoot_LootOctreeOffset);
+}
+
+void FAILootOctree::FindLootActors(const FVector& Center, const FVector& Extent, bool bAvailableLootOnly, TArray<AActor*>& OutLootActors) const
+{
+    // 16.00 0x41EC2C4.
+    struct FNodeContext
+    {
+        float Center[4];
+        float Extent[4];
+        float ChildExtent;
+        float ChildCenterOffset;
+    };
+    struct FTreeNode
+    {
+        int32_t ChildNodes;
+        uint32_t InclusiveNumElements;
+    };
+    struct FElement
+    {
+        FWeakObjectPtr LootActor;
+        int32_t Id;
+        // ELootElementType, ELootElementState (0 available).
+        uint8_t Type;
+        uint8_t State;
+        float Center[3];
+        float Extent[3];
+        uint8_t Rest[0x10];
+    };
+    static_assert(sizeof(FElement) == 0x38 && offsetof(FElement, Center) == 0x10 && offsetof(FElement, Extent) == 0x1C);
+    struct FNodeElements
+    {
+        FElement Inline[16];
+        FElement* Secondary;
+        int32_t Num;
+        int32_t Max;
+    };
+    static_assert(sizeof(FNodeElements) == 0x390 && offsetof(FNodeElements, Num) == 0x388);
+    struct FNode
+    {
+        FNodeContext Context;
+        int32_t Index;
+    };
+
+    const uint8_t* const Octree = reinterpret_cast<const uint8_t*>(this);
+    const FNodeContext& Root = *reinterpret_cast<const FNodeContext*>(Octree);
+    const TArray<FTreeNode>& TreeNodes = *reinterpret_cast<const TArray<FTreeNode>*>(Octree + 0x30);
+    const FNodeElements* const TreeElements = *reinterpret_cast<const FNodeElements* const*>(Octree + 0x50);
+    if (TreeNodes.Num() == 0 || !TreeElements || Root.Extent[0] <= 0.0f)
+    {
+        return;
+    }
+    const float BoxCenter[3] = { Center.X, Center.Y, Center.Z };
+    const float BoxExtent[3] = { Extent.X, Extent.Y, Extent.Z };
+    const auto Overlaps = [&BoxCenter, &BoxExtent](const float* OtherCenter, const float* OtherExtent)
+    {
+        for (int32_t Axis = 0; Axis < 3; ++Axis)
+        {
+            const float Distance = OtherCenter[Axis] - BoxCenter[Axis];
+            if ((Distance < 0.0f ? -Distance : Distance) > OtherExtent[Axis] + BoxExtent[Axis])
+            {
+                return false;
+            }
+        }
+        return true;
+    };
+    // The child's share of its parent, the same on every level (FOctreeNodeContext's constructor).
+    const float ChildExtentRatio = Root.ChildExtent / Root.Extent[0];
+    const float ChildOffsetRatio = Root.ChildCenterOffset / Root.Extent[0];
+    TArray<FNode> Pending;
+    Pending.Add(FNode{ Root, 0 });
+    while (Pending.Num() > 0)
+    {
+        const FNode Node = Pending[Pending.Num() - 1];
+        Pending.RemoveAt(Pending.Num() - 1);
+        const FTreeNode TreeNode = TreeNodes[Node.Index];
+        if (TreeNode.InclusiveNumElements == 0)
+        {
+            continue;
+        }
+        const FNodeElements& Elements = TreeElements[Node.Index];
+        const FElement* const First = Elements.Secondary ? Elements.Secondary : Elements.Inline;
+        for (int32_t Index = 0; Index < Elements.Num; ++Index)
+        {
+            const FElement& Element = First[Index];
+            AActor* const LootActor = Overlaps(Element.Center, Element.Extent) && (!bAvailableLootOnly || Element.State == 0) ? reinterpret_cast<AActor*>(Element.LootActor.Get()) : nullptr;
+            if (LootActor)
+            {
+                OutLootActors.Add(LootActor);
+            }
+        }
+        if (TreeNode.ChildNodes == -1)
+        {
+            continue;
+        }
+        for (int32_t Child = 0; Child < 8; ++Child)
+        {
+            FNodeContext Context{};
+            const float Offset = Node.Context.ChildCenterOffset;
+            for (int32_t Axis = 0; Axis < 3; ++Axis)
+            {
+                Context.Center[Axis] = Node.Context.Center[Axis] + ((Child >> Axis) & 1 ? Offset : -Offset);
+                Context.Extent[Axis] = Node.Context.ChildExtent;
+            }
+            Context.ChildExtent = Node.Context.ChildExtent * ChildExtentRatio;
+            Context.ChildCenterOffset = Node.Context.ChildExtent * ChildOffsetRatio;
+            if (Overlaps(Context.Center, Context.Extent))
+            {
+                Pending.Add(FNode{ Context, TreeNode.ChildNodes + Child });
+            }
+        }
+    }
+}
+
 void UAthenaAIServiceLoot::RegisterPickupLoot(AFortPickup& Pickup)
 {
 #if WITH_SERVER_CODE

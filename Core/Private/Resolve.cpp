@@ -31338,7 +31338,17 @@ bool Finder::ResolvePakSigningKeysDelegate()
         // 14.40 CL-14550713 FIoStoreTocResource::Read (0x34B77C0) at 0x34B80AF: call FCoreDelegates::GetPakSigningKeysDelegate;
         // cmp [rax+8], esi; jz (not bound), just before the refusal.
         const auto Refs = Finder::StringRefs(L"Missing signature");
-        const uintptr_t Site = Refs.size() == 1 ? FindInstruction(Refs[0] - 0x60, Refs[0], { 0xE8, -1, -1, -1, -1, 0x39, -1, 0x08, 0x74 }) : 0;
+        uintptr_t Site = Refs.size() == 1 && !Finder::HasColdPieces() ? FindInstruction(Refs[0] - 0x60, Refs[0], { 0xE8, -1, -1, -1, -1, 0x39, -1, 0x08, 0x74 }) : 0;
+        if (!Site && Refs.size() == 1 && Finder::HasColdPieces())
+        {
+            // 16.00 CL-15685441 (0x18BD3E8): the refusal is in its cold piece (0x31D3C24), the check stays where it was, at
+            // 0x18BD6B3: call FCoreDelegates::GetPakSigningKeysDelegate; xor esi, esi; cmp [rax+8], esi; jnz (bound).
+            const uintptr_t Read = Finder::FunctionStart(Refs[0]);
+            const uintptr_t End = Read ? Finder::FunctionEnd(Read) : 0;
+            const std::initializer_list<int32_t> Check = { 0xE8, -1, -1, -1, -1, 0x33, -1, 0x39, -1, 0x08, 0x0F, 0x85 };
+            Site = End ? FindInstruction(Read, End, Check) : 0;
+            Site = Site && !FindInstruction(Site + 1, End, Check) ? Site : 0;
+        }
         const uintptr_t Function = Site ? Finder::RelativeTarget(Site, 1, 5) : 0;
         if (!IsInText(Function))
         {

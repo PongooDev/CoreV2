@@ -50,14 +50,14 @@ struct FWaxPlayerDataArray : public FFastArraySerializer
 // keeps all of it native:
 // - the entry: its answer to AFortGameModeZone::GetStartingItems (FortGameModeAthena_GetInventoryOverride, slot 0xFB,
 //   0x11095A0) adds a player who has none, with LivesToStartPlayerWith lives, and sets their tokens to at least
-//   TokensToStartWith (SetTokens, 0x111D460). Nothing left in the build calls GetStartingItems (AFortGameModeAthena::
+//   TokensToStartWith (SetTokensForPlayer, 0x111D460). Nothing left in the build calls GetStartingItems (AFortGameModeAthena::
 //   GiveMutatorStartingItems is Core's call of it); a player with no entry has no lives and no tokens.
 // - the payout: FortGameStateAthena_OnClientPawnLoaded (slot 0x116, 0x110ABF0), which the game state asks of its mutators
 //   (slot 0x123, 0x105E520) from AFortPlayerController::ServerClientPawnLoaded_Implementation (0x17BC580), binds
 //   CommonDeadPawn (0x10FED40) to the new pawn's OnFortPlayerDied. It takes a life, and gives the dead player's tokens to
 //   the player state in their DeathInfo.Downer (another team's, the death stored: bInitialized), else drops them as an
 //   AFortGameModePickup_Wax where they died.
-// - SetTokens: the player state's Score, the visibility tier's gameplay effects (VisibilityModifiers, 0x111A300) and
+// - SetTokensForPlayer: the player state's Score, the visibility tier's gameplay effects (VisibilityModifiers, 0x111A300) and
 //   the three leaders above the threshold (First/Second/ThirdPlaceIfAboveThreshold). The game mode's Tick (0x10361C0)
 //   checks the team scores against GetScoringModeWinningGoal (slot 0xFD: TokensToWin; MutatorControlledGoalScore,
 //   0x100D1C0) and then asks the mutators' PostTick (slot 0xCD, 0x11062E0), whose team sum (0x1124A50) and leaders
@@ -96,8 +96,8 @@ public:
     // Core's: one coin of it.
     AFortPickup* SpawnOneWaxPickup(const FVector& Location, const FRotator& Rotation, int32_t NumTokens, AFortPlayerPawnAthena* DeadPawn);
 
-    // The build's own (15.30 0x233E600): the tier, the places, the leaders and the player's score go with it. Core's name for it.
-    void SetTokens(AFortPlayerStateAthena* PlayerState, int32_t NewTokens);
+    // The build's own (15.30 0x233E600, 21.40 0x1493D72A0): the tier, the places, the leaders and the player's score go with it.
+    void SetTokensForPlayer(AFortPlayerStateAthena* PlayerState, int32_t NewTokens);
     // The build's own: the dead player's eliminator, null for one of their team, the storm or a fall.
     AFortPlayerStateAthena* GetKillerOfDeadPlayerIfEnemy(AFortPlayerStateAthena* DeadPlayer);
     FWaxPlayerDataEntry* FindPlayerData(const AFortPlayerStateAthena* PlayerState);

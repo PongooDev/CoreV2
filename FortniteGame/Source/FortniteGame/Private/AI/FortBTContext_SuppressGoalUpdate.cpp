@@ -43,7 +43,7 @@ void UFortBTContext_SuppressGoalUpdate::ApplyValueOverrides(UBrainComponent& Own
     }
     else
     {
-        GoalManager->SuppressGoalUpdates(AI, true);
+        GoalManager->SetSuppressGoalUpdatesForAI(AI, true);
         LogGoalUpdateOverride(AI, L"holds its goal");
     }
 #endif
@@ -65,7 +65,7 @@ void UFortBTContext_SuppressGoalUpdate::RevertValueOverrides(UBrainComponent& Ow
     }
     else
     {
-        GoalManager->SuppressGoalUpdates(AI, false);
+        GoalManager->SetSuppressGoalUpdatesForAI(AI, false);
         LogGoalUpdateOverride(AI, L"takes goals again");
     }
 #endif

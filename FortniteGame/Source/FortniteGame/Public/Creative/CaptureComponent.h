@@ -75,10 +75,11 @@ public:
 
 private:
     bool HasAuthority() const;
-    // Core's name (21.40 names none): the authority's part of the tick.
+    // The authority's part of the tick, Core's name: Epic's TickCapturingState, TickDecapturingState, TickNeutralizingState and
+    // TickDeneutralizingState in one. 21.40 names all four, their bodies and their call in TickComponent (0x1499E9810) are cut.
     void TickCapture(float DeltaTime);
     void BroadcastCaptureProgress();
-    void UpdateSmoothProgressState();
+    void SnapProgress();
     // Core's count of emoting capturers, in a member only clients use (nullptr before 11.30).
     int32_t* GetNumOfEmotingPlayersSlot() const;
 

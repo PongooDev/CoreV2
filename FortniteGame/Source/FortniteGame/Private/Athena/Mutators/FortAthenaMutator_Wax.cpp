@@ -99,7 +99,7 @@ bool AFortAthenaMutator_Wax::IsOnLastLife(const AFortPlayerStateAthena* PlayerSt
     return Entry && LivesToStartPlayerWith.GetValueAtLevel(0.0f) > 0.0f && static_cast<int32_t>(Entry->CurrentLives) <= 1;
 }
 
-void AFortAthenaMutator_Wax::SetTokens(AFortPlayerStateAthena* PlayerState, int32_t NewTokens)
+void AFortAthenaMutator_Wax::SetTokensForPlayer(AFortPlayerStateAthena* PlayerState, int32_t NewTokens)
 {
 #if WITH_SERVER_CODE
     if (WaxSetTokens && PlayerState)
@@ -147,7 +147,7 @@ void AFortAthenaMutator_Wax::SetupInitialPlayerDataForPlayer(AFortPlayerStateAth
     // InitializePlayerDataToDefaults, the build's own: the lives, and in Mando's Bounty (0xFC6230) no tokens and no eliminations.
     CallVirtual<void*>(this, CommonDeadPawnIndex - 1, &Entry);
     Entry.CurrentLives = static_cast<int32_t>(LivesToStartPlayerWith.GetValueAtLevel(0.0f));
-    // SetTokens does its work only for a number that changes.
+    // SetTokensForPlayer does its work only for a number that changes.
     Entry.CurrentTokens = 0;
     Data.MarkItemDirty(Entry);
     UE_LOG(LogWax, Log, TEXT("%s: %s starts with %d lives"), *reinterpret_cast<UObject*>(this)->GetName(), *reinterpret_cast<UObject*>(PlayerState)->GetName(), static_cast<int32_t>(Entry.CurrentLives));
@@ -161,7 +161,7 @@ int32_t AFortAthenaMutator_Wax::FortGameModeAthena_GetInventoryOverride(bool bIn
     if (PlayerState && IsPlayerSetupStripped())
     {
         SetupInitialPlayerDataForPlayer(PlayerState);
-        SetTokens(PlayerState, FMath::Max(GetTokensForPlayer(PlayerState), static_cast<int32_t>(TokensToStartWith.GetValueAtLevel(GetTeamSizeLevel()))));
+        SetTokensForPlayer(PlayerState, FMath::Max(GetTokensForPlayer(PlayerState), static_cast<int32_t>(TokensToStartWith.GetValueAtLevel(GetTeamSizeLevel()))));
     }
 #endif
     return 0;
@@ -234,7 +234,7 @@ void AFortAthenaMutator_Wax::HookPlayerSetup()
     {
         return;
     }
-    // SetTokens: CommonDeadPawn calls it for the dead player and for the eliminator, and it asks ProcessPotentialStateChange.
+    // SetTokensForPlayer: CommonDeadPawn calls it for the dead player and for the eliminator, and it asks ProcessPotentialStateChange.
     uintptr_t Found = 0;
     TArray<uintptr_t> Seen;
     for (const auto& [Site, Target] : Finder::DecodedDirectCalls(Finder::Unthunk(reinterpret_cast<uintptr_t>(VTable[DeadPawnIndex]))))

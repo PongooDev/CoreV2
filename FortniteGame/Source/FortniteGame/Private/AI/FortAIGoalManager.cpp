@@ -603,7 +603,7 @@ void AFortAIGoalManager::AddValidGoalsForAI(AFortAIPawn* Pawn, const TArray<UObj
 #endif
 }
 
-void AFortAIGoalManager::SuppressGoalUpdates(AFortAIController* AI, bool bSuppress)
+void AFortAIGoalManager::SetSuppressGoalUpdatesForAI(AFortAIController* AI, bool bSuppress)
 {
 #if WITH_SERVER_CODE
     FAIAssignmentInfo* AssignmentInfo = GetAssignmentInfo(AI);

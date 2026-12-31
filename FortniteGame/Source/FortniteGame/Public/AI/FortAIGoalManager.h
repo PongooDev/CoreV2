@@ -170,10 +170,10 @@ public:
     // and AddValidGoalsForAIToEQI, which these walk the assignments for (21.40 names no manager-level function).
     void AddValidGoalsForAIToEQI(AFortAIPawn* Pawn, void* QueryInstance);
     void AddValidGoalsForAI(AFortAIPawn* Pawn, TArray<FFortAIAssignmentGoalInfo>& OutGoals);
-    // UFortBTContext_SuppressGoalUpdate's (6.20 0xAD2850, Core's name; 21.40 names none): while suppressed, goal query
+    // UFortBTContext_SuppressGoalUpdate's (6.20 0xAD2850, 21.40 0x15338FC40, which takes the UAIGoalComponent): while suppressed, goal query
     // results only wait in the AI's LastQueryResult; lifting it handles the one that came, if the AI still has its
     // pawn.
-    void SuppressGoalUpdates(AFortAIController* AI, bool bSuppress);
+    void SetSuppressGoalUpdatesForAI(AFortAIController* AI, bool bSuppress);
     // The build's own (Finder::ResolveGoalDetectionLive): adds or removes the AI's FAIAssignmentInfo.
     void RegisterAIForGoalDetection(AFortAIController* AI);
     void UnregisterAIForGoalDetection(AFortAIController* AI);

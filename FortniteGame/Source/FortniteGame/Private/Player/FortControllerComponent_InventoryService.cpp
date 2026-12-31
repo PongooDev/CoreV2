@@ -552,6 +552,8 @@ void UFortControllerComponent_InventoryService::ReleaseGlobalCurrencyStash()
 void UFortControllerComponent_InventoryService::HandlePlacementChanged(AFortPlayerStateAthena* FortPlayerState, int32_t NewPlacement)
 {
 #if WITH_SERVER_CODE
+    // Epic's limit is in GetCurrencyPayoutsValueForRow (21.40 0x148D8A4F0): 0 for an EvalInput above the row's number of keys. Core's
+    // evaluates past the last key, so the last paid place is fixed here.
     constexpr int32_t LastPaidPlacement = 10;
     const AFortPlayerController* const Controller = Cast<AFortPlayerController>(GetOwner());
     if (!Controller || !FortPlayerState || static_cast<APlayerState*>(Controller->PlayerState) != FortPlayerState || NewPlacement < 1 || NewPlacement > LastPaidPlacement)

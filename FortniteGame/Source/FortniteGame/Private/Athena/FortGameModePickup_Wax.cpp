@@ -19,7 +19,7 @@ void AFortGameModePickup_Wax::OnPickupGivenTo(IFortInventoryOwnerInterface* Inve
     // 13.00's counts them for the player's quests too (NumTokensCollectedStatTrackingTags), which Mando's Bounty leaves empty.
     if (PlayerState && Mutator->FindPlayerData(PlayerState))
     {
-        Mutator->SetTokens(PlayerState, Mutator->GetTokensForPlayer(PlayerState) + static_cast<int32_t>(AmountOfTokens));
+        Mutator->SetTokensForPlayer(PlayerState, Mutator->GetTokensForPlayer(PlayerState) + static_cast<int32_t>(AmountOfTokens));
         UE_LOG(LogWaxPickup, Log, TEXT("%s picked up %d, and has %d"), *Controller->GetName(), static_cast<int32_t>(AmountOfTokens), Mutator->GetTokensForPlayer(PlayerState));
     }
 #endif

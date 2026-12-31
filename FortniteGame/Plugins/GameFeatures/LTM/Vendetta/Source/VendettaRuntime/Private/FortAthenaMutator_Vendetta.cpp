@@ -697,7 +697,7 @@ void AFortAthenaMutator_Vendetta::CommonDeadPawn(AFortPawn* DeadPawn)
     }
     if (bWasTarget || bWasAllysTarget)
     {
-        SetTokens(Killer, GetTokensForPlayer(Killer) + Bonus);
+        SetTokensForPlayer(Killer, GetTokensForPlayer(Killer) + Bonus);
         UE_LOG(LogVendetta, Log, TEXT("Mando's Bounty: %s takes the bounty on %s, %d and %d more, and has %d"), *GetNameSafe(ControllerOf(Killer)), *GetNameSafe(ControllerOf(Victim)), Reward, Bonus, GetTokensForPlayer(Killer));
     }
     GrantEliminationAccolades(Killer, Victim, bWasTarget, bWasAllysTarget, bVictimHuntedKiller, VictimPlacement);
@@ -1163,7 +1163,7 @@ void AFortAthenaMutator_Vendetta::OnHunterAIPawnLoaded(AVendettaHunterAIBotContr
                 Tokens = static_cast<int32_t>(reinterpret_cast<FScalableFloat*>(Pair + Layout.ValueOffset)->GetValueAtLevel(0.0f));
             }
         }
-        SetTokens(SpawnedState, Tokens);
+        SetTokensForPlayer(SpawnedState, Tokens);
         const bool bCantina = HasOwnedTag(Pawn, CantinaHunterAIGameplayTag);
         UE_LOG(LogVendetta, Log, TEXT("Mando's Bounty: the hunter %s is in, worth %d credits%s"), *Spawned->GetName(), Tokens, bCantina ? TEXT(", at the Cantina") : TEXT(""));
         if (bCantina)

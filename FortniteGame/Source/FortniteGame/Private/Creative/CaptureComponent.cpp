@@ -73,12 +73,12 @@ void UCaptureComponent::ForceCaptureProgress(float NewCaptureProgress)
     CaptureProgress = FMath::Clamp(NewCaptureProgress, 0.0f, 1.0f);
     CaptureTimeCurrent = CaptureProgress * CaptureTime;
     SmoothProgressState = SmoothProgressDisabledByForceProgress;
-    World->GetTimerManager().SetTimer(GetMember_SnapCaptureProgressTimerHandle(), FTimerDelegate::CreateUObject(this, &UCaptureComponent::UpdateSmoothProgressState), SnapCaptureProgressTime, false);
+    World->GetTimerManager().SetTimer(GetMember_SnapCaptureProgressTimerHandle(), FTimerDelegate::CreateUObject(this, &UCaptureComponent::SnapProgress), SnapCaptureProgressTime, false);
     BroadcastCaptureProgress();
 #endif
 }
 
-void UCaptureComponent::UpdateSmoothProgressState()
+void UCaptureComponent::SnapProgress()
 {
     if (UFunction* const Function = FindStaticFunction_UpdateSmoothProgressStateByCaptureState())
     {

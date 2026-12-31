@@ -11,6 +11,7 @@ class UConversationParticipantComponent : public UActorComponent
 {
     DefineUnrealClass(UConversationParticipantComponent, CommonDialogueRuntime)
     DefineUFunction(ClientExecuteTaskAndSideEffects)
+    DefineUFunction(ClientStartConversation)
     DefineUFunction(ClientUpdateConversation)
     DefineUFunction(ClientUpdateConversations)
     DefineUFunction(ClientUpdateParticipants)

@@ -67,6 +67,16 @@ void UConversationParticipantComponent::ServerNotifyConversationStarted(UConvers
     Auth_CurrentConversation = Conversation;
     if (HasOwningClient())
     {
+        // From 15.50. The client's screen takes the conversation as new only after it (15.50 CL-15526472 0xD5DD10 clears what
+        // 0xBCD810 asks): without it, it opens with the last conversation's text and choices.
+        if (UFunction* const StartFunction = FindStaticFunction_ClientStartConversation())
+        {
+            Reflection::FParams StartParams(StartFunction);
+            if (StartParams.Set(L"Conversation", Conversation) && StartParams.Set(L"AsParticipant", AsParticipant))
+            {
+                StartParams.Call(this);
+            }
+        }
         Reflection::FParams Params(FindStaticFunction_ClientUpdateParticipants());
         if (Params.Set(L"InParticipants", Conversation->Participants))
         {

@@ -25678,6 +25678,28 @@ uint8_t* Finder::PawnPendingDestroyRemovalCall()
     return nullptr;
 }
 
+uint8_t* Finder::PawnPendingDestroyRemovalLog(uint8_t*& OutReturn, uint8_t& OutControllerRegister)
+{
+    // 16.00 (CL-15685441 0x431C1B0): the empty call after the log is gone, so the log's verbosity test ends the branch.
+    //   0x431C2DD cmp LogFort's verbosity, Log; jb 0x431C378 (the code after the branch); mov rax, [rbx+18h] (the controller's NamePrivate)
+    OutReturn = nullptr;
+    const uintptr_t StringRef = Finder::HasColdPieces() ? OnlyRef(L"Removing %s from alive players, pawn was destroyed without dying") : 0;
+    const uintptr_t Test = StringRef ? FindBackward(StringRef, 0x60, { 0x80, 0x3D, -1, -1, -1, -1, 0x03, 0x0F, 0x82, -1, -1, -1, -1, -1, 0x8B, -1, 0x18 }) : 0;
+    // mov rax, [r64+18h]: REX.W (REX.B for r8 to r15), ModRM 01 000 reg.
+    if (!Test || (Byte(Test + 13) & 0xFE) != 0x48 || (Byte(Test + 15) & 0xF8) != 0x40 || (Byte(Test + 15) & 0x07) == 0x04)
+    {
+        return nullptr;
+    }
+    const uintptr_t Return = Finder::RelativeTarget(Test + 7, 2, 6);
+    if (Return <= StringRef || Return > StringRef + 0x80)
+    {
+        return nullptr;
+    }
+    OutReturn = reinterpret_cast<uint8_t*>(Return);
+    OutControllerRegister = static_cast<uint8_t>((Byte(Test + 13) & 1) * 8 + (Byte(Test + 15) & 0x07));
+    return reinterpret_cast<uint8_t*>(Test);
+}
+
 uint8_t* Finder::HandleDeathSetTimeAliveStatCall()
 {
     // 21.40: SetTimeAliveStat(Controller, FMath::Min(World->GetTimeSeconds() - MinigameStartTime, GetGameTimeSinceCreation())).

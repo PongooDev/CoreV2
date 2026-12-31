@@ -1180,6 +1180,9 @@ namespace Finder
     // match (AFortGameModeAthena::CleanupLatePlayerRespawnAttempt), where it is stripped (9.41 to 12.61). Null on a build that
     // keeps it (9.00).
     uint8_t* PawnPendingDestroyRemovalCall();
+    // 16.00 on (HasColdPieces), where that call is gone: the verbosity test (13 bytes) of the log before it, the code after the
+    // branch and the register that holds the controller (0 rax to 15 r15). Null elsewhere.
+    uint8_t* PawnPendingDestroyRemovalLog(uint8_t*& OutReturn, uint8_t& OutControllerRegister);
     // AFortPlayerPawnAthena::HandleDeath's stripped call of AFortMinigame::SetTimeAliveStat(AController*, float) (21.40's
     // name, 0x14914EA13), null where it isn't found.
     uint8_t* HandleDeathSetTimeAliveStatCall();

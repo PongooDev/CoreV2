@@ -870,12 +870,30 @@ void AFortPlayerControllerAthena::ClientReportTournamentPlacementPointsScored(in
     }
 }
 
+static void CleanupLateRespawnOf(AFortPlayerControllerAthena* PC)
+{
+    AFortGameModeAthena::CleanupLatePlayerRespawnAttemptCall(AFortGameModeAthena::GetCurrent(PC), PC);
+}
+
 void AFortPlayerControllerAthena::HookCallSites()
 {
 #if WITH_SERVER_CODE
     if (uint8_t* const Call = Finder::PawnPendingDestroyRemovalCall())
     {
         Hooks::RedirectCall(L"AFortPlayerControllerAthena::PawnPendingDestroy -> AFortGameModeAthena::CleanupLatePlayerRespawnAttempt", Call, reinterpret_cast<void*>(&AFortGameModeAthena::CleanupLatePlayerRespawnAttemptCall));
+    }
+    else
+    {
+        // 16.00 has no call left after the log: it goes over the log's verbosity test ("mov rcx, <controller>", call, jump to the
+        // code after the branch); CleanupLatePlayerRespawnAttempt logs the same.
+        uint8_t* Return = nullptr;
+        uint8_t Register = 0;
+        if (uint8_t* const LogTest = Finder::PawnPendingDestroyRemovalLog(Return, Register))
+        {
+            const uint8_t Arguments[] = { static_cast<uint8_t>(0x48 | (Register >> 3)), 0x8B, static_cast<uint8_t>(0xC8 | (Register & 7)) };
+            Hooks::InsertCall(L"AFortPlayerControllerAthena::PawnPendingDestroy -> AFortGameModeAthena::CleanupLatePlayerRespawnAttempt", LogTest, Arguments, sizeof(Arguments),
+                reinterpret_cast<void*>(&CleanupLateRespawnOf), Return);
+        }
     }
     // The end-of-match screen's stats (AFortPlayerController::SendMatchStatsForPlayer) are read with the StatManager's
     // getter: found now, on a build whose screen takes them, so the log tells at the start.

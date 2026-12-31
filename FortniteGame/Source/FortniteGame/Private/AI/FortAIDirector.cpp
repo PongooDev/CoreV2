@@ -1,6 +1,8 @@
 #include "pch.h"
 #include "AI/FortAIDirector.h"
 #include "AI/FortAIEncounterInfo.h"
+#include "AI/FortAIEncounterSequence.h"
+#include "AI/FortAIGoalManager.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Containers/Map.h"
 #include "Engine/World.h"
@@ -10,8 +12,10 @@
 #include "Logging/LogMacros.h"
 #include "Math/NumericLimits.h"
 #include "Misc/CString.h"
+#include "Missions/FortMissionInfo.h"
 #include "Misc/Optional.h"
 #include "Natives.h"
+#include "Pawns/FortPawn.h"
 #include "ReflectionParams.h"
 #include "STW/GameDataSTW.h"
 #include "Templates/Casts.h"
@@ -660,6 +664,92 @@ AFortAIDirector* AFortAIDirector::GetCurrent(const UObject* WorldContextObject)
 #endif
 }
 
+bool AFortAIDirector::IsAnyEncounterGoalWithinDistance(const FVector& Location, float Distance, bool bOnlyActiveEncounters) const
+{
+#if WITH_SERVER_CODE
+    // EFortEncounterState::Active.
+    constexpr uint8_t EncounterStateActive = 4;
+    TArray<UFortAIEncounterInfo*>& Encounters = ActiveEncounters;
+    for (UFortAIEncounterInfo* const Encounter : Encounters)
+    {
+        if (!Encounter || (bOnlyActiveEncounters && Encounter->EncounterState != EncounterStateActive))
+        {
+            continue;
+        }
+        UFortAIAssignment* const Assignment = Encounter->GetPrimaryAssignment();
+        for (int32_t Index = 0; Assignment && Index < Assignment->Goals.Num(); ++Index)
+        {
+            AActor* const Goal = reinterpret_cast<AActor*>(static_cast<const FWeakObjectPtr&>(Assignment->Goals[Index].GetGoalInfo().Actor).Get());
+            if (!Goal)
+            {
+                continue;
+            }
+            const FVector GoalLocation = Goal->GetTransform().GetLocation();
+            const float X = GoalLocation.X - Location.X;
+            const float Y = GoalLocation.Y - Location.Y;
+            const float Z = GoalLocation.Z - Location.Z;
+            if (X * X + Y * Y + Z * Z <= Distance * Distance)
+            {
+                return true;
+            }
+        }
+    }
+#endif
+    return false;
+}
+
+DEFINE_FUNCTION(AFortAIDirector::execIsAnyEncounterGoalWithinDistanceOfPoint)
+{
+    Reflection::FParams Params(StaticFunction_IsAnyEncounterGoalWithinDistanceOfPoint(), true);
+    Params.Step(TheStack);
+    *static_cast<bool*>(RESULT_PARAM) = static_cast<AFortAIDirector*>(Context)->IsAnyEncounterGoalWithinDistance(*static_cast<const FVector*>(Params.GetSteppedAddress(L"Point")), *static_cast<const float*>(Params.GetSteppedAddress(L"Distance")),
+        *static_cast<const bool*>(Params.GetSteppedAddress(L"bOnlyActiveEncounters")));
+}
+
+DEFINE_FUNCTION(AFortAIDirector::execIsAnyActiveEncounterRelevantToPlayer)
+{
+    P_GET_OBJECT(AFortPawn, Z_Param_Player);
+    P_FINISH;
+    const AFortAIDirector* const AIDirector = static_cast<AFortAIDirector*>(Context);
+    *static_cast<bool*>(RESULT_PARAM) = Z_Param_Player && AIDirector->IsAnyEncounterGoalWithinDistance(Z_Param_Player->GetTransform().GetLocation(), AIDirector->EncounterRelevantDistanceToPlayer, true);
+}
+
+DEFINE_FUNCTION(AFortAIDirector::execIsAnyActiveEncounterRelevantToDefender)
+{
+    P_GET_OBJECT(AFortPawn, Z_Param_Defender);
+    P_FINISH;
+    const AFortAIDirector* const AIDirector = static_cast<AFortAIDirector*>(Context);
+    *static_cast<bool*>(RESULT_PARAM) = Z_Param_Defender && AIDirector->IsAnyEncounterGoalWithinDistance(Z_Param_Defender->GetTransform().GetLocation(), AIDirector->EncounterRelevantDistanceToDefender, true);
+}
+
+void AFortAIDirector::HookNatives()
+{
+#if WITH_SERVER_CODE
+    // 16.00's callers of 0x4035770 don't even pass it the location any more, so its three natives are given whole.
+    if (!AFortAIGoalManager::IsFolded() || !Finder::IsAnyEncounterGoalWithinDistanceFolded(FindStaticFunction_IsAnyEncounterGoalWithinDistanceOfPoint()) || (!Natives::FFrame_Step && !Finder::ResolveScriptFrame()))
+    {
+        return;
+    }
+    const auto SetNative = [](UFunction* Function, FNativeFuncPtr Native)
+    {
+        if (Function)
+        {
+            Function->SetNativeFunc(Native);
+            UE_LOG(LogFortAIDirector, Log, TEXT("Hook AFortAIDirector::%s: native"), *Function->GetName());
+        }
+    };
+    SetNative(FindStaticFunction_IsAnyEncounterGoalWithinDistanceOfPoint(), &execIsAnyEncounterGoalWithinDistanceOfPoint);
+    if (Member_EncounterRelevantDistanceToPlayer.IsAvailable())
+    {
+        SetNative(FindStaticFunction_IsAnyActiveEncounterRelevantToPlayer(), &execIsAnyActiveEncounterRelevantToPlayer);
+    }
+    if (Member_EncounterRelevantDistanceToDefender.IsAvailable())
+    {
+        SetNative(FindStaticFunction_IsAnyActiveEncounterRelevantToDefender(), &execIsAnyActiveEncounterRelevantToDefender);
+    }
+#endif
+}
+
 // AFortAIDirector::PlayerLODViewConeSettings' element and the bytes after the array, which no build reflects (13.00
 // 0xC58, stride 0x14 in UpdateAILOD; 13.20 and 13.30 0xC98, stride 0x10).
 // A view cone as the director keeps it. A pawn nearer than the distance in front of the level has that level wherever the
@@ -744,6 +834,153 @@ void AFortAIDirector::InitPlayerLODViewConeSettings()
     constexpr uint8_t DespawnNone = 2;
     DespawnAIType = DespawnNone;
     UE_LOG(LogFortAIDirector, Log, TEXT("AIDirector: every registered AI pawn's detail level is Normal (%d)"), Normal);
+#endif
+}
+
+// AFortAIDirector's unreflected lists of the AI pawns' detail levels (15.50 +0xBB0, UnregisterLODAIPawn 0x1FBAC80). The
+// function UpdateAI calls works the free indices and the pending pawns off (16.00 0x4039D24).
+struct FLODAIPawnData
+{
+    AFortPawn* Pawn = nullptr;
+    float ClosestDistanceSquared = TNumericLimits<float>::Max();
+    float Unknown0C = -1.0f;
+    float Unknown10 = 0.0f;
+    int32_t Unknown14 = 0;
+};
+
+struct FLODAIPawnLists
+{
+    TArray<FLODAIPawnData> PawnData;
+    TMap<AFortPawn*, int32_t> PawnToIndex;
+    TArray<int32_t> FreeIndices;
+    TArray<AFortPawn*> PendingPawns;
+};
+
+static_assert(sizeof(FLODAIPawnData) == 0x18 && offsetof(FLODAIPawnLists, FreeIndices) == 0x60 && offsetof(FLODAIPawnLists, PendingPawns) == 0x70);
+
+static FLODAIPawnLists& GetLODAIPawnLists(AFortAIDirector* AIDirector)
+{
+    return *reinterpret_cast<FLODAIPawnLists*>(reinterpret_cast<uint8_t*>(AIDirector) + Natives::AFortAIDirector_LODFreeIndicesOffset - offsetof(FLODAIPawnLists, FreeIndices));
+}
+
+void AFortAIDirector::RegisterLODAIPawn(AFortPawn* Pawn)
+{
+#if WITH_SERVER_CODE
+    // 15.50 0x1FB2170.
+    if (Natives::AFortAIDirector_LODFreeIndicesOffset < 0 || !Pawn || !(*reinterpret_cast<bool (***)(AFortPawn*)>(Pawn))[Natives::AFortPawn_IsLODAIPawnIndex](Pawn))
+    {
+        return;
+    }
+    FLODAIPawnLists& Lists = GetLODAIPawnLists(this);
+    if (!Lists.PawnToIndex.Contains(Pawn))
+    {
+        Lists.PendingPawns.AddUnique(Pawn);
+    }
+#endif
+}
+
+void AFortAIDirector::UnregisterLODAIPawn(AFortPawn* Pawn)
+{
+#if WITH_SERVER_CODE
+    // 15.50 0x1FBAC80.
+    if (Natives::AFortAIDirector_LODFreeIndicesOffset < 0 || !Pawn)
+    {
+        return;
+    }
+    FLODAIPawnLists& Lists = GetLODAIPawnLists(this);
+    if (const int32_t* const Found = Lists.PawnToIndex.Find(Pawn))
+    {
+        const int32_t Index = *Found;
+        Lists.PawnToIndex.Remove(Pawn);
+        Lists.PawnData[Index] = FLODAIPawnData();
+        Lists.FreeIndices.Add(Index);
+        return;
+    }
+    Lists.PendingPawns.RemoveSingle(Pawn);
+#endif
+}
+
+bool AFortAIDirector::ResolveStartEncounter()
+{
+    static const bool bResolved = []
+    {
+        // StartEncounter (16.00 0x403C154) logs this; the one a script calls (0x403BF6C) builds the start parameters with its
+        // first call, starts, and frees them with the next one. StartEncounter itself stops the running default encounter:
+        // mov byte ptr [rsp+20h], 1; call StopEncounter (0x403CE18).
+        UFunction* const Function = StaticFunction_StartEncounter();
+        const std::vector<uintptr_t> Refs = Finder::StringRefs(L"FortAIDirector StartEncounter %s class %s FAILED!");
+        const uintptr_t Start = Refs.size() == 1 ? Finder::FunctionStart(Refs[0]) : 0;
+        uintptr_t Construct = 0;
+        uintptr_t Destruct = 0;
+        uintptr_t Stop = 0;
+        for (const auto& [Site, Implementation] : Start && Function ? Finder::DecodedDirectCalls(reinterpret_cast<uintptr_t>(Function->GetNativeFunc())) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+        {
+            const std::vector<std::pair<uintptr_t, uintptr_t>> Calls = Finder::DecodedDirectCalls(Implementation);
+            for (size_t Index = 1; Index + 1 < Calls.size(); ++Index)
+            {
+                if (Calls[Index].second == Start)
+                {
+                    Construct = Calls.front().second;
+                    Destruct = Calls[Index + 1].second;
+                }
+            }
+        }
+        for (const auto& [Site, Target] : Start ? Finder::DecodedDirectCalls(Start) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+        {
+            const uint8_t* const Load = reinterpret_cast<const uint8_t*>(Site) - 5;
+            Stop = !Stop && Load[0] == 0xC6 && Load[1] == 0x44 && Load[2] == 0x24 && Load[3] == 0x20 && Load[4] == 1 ? Target : Stop;
+        }
+        const bool bLayout = Member_EncounterSequences.IsAvailable() && Member_BaseEncounterClass.IsAvailable() && FFortEncounterSettings::StaticStruct() && FFortEncounterSettings::StaticStruct()->GetStructureSize() == sizeof(FFortAIEncounterStartParams::EncounterSettings)
+            && FEncounterEnvironmentQueryInfo::StaticStruct() && FEncounterEnvironmentQueryInfo::StaticStruct()->GetStructureSize() == sizeof(FFortAIEncounterStartParams::EnvironmentQueryInfo)
+            && FFortGeneratedEncounterProfile::StaticStruct() && FFortGeneratedEncounterProfile::StaticStruct()->GetStructureSize() == sizeof(FFortAIEncounterStartParams::EncounterProfile);
+        if (!Construct || !Destruct || !Stop || !bLayout)
+        {
+            UE_LOG(LogFortAIDirector, Error, TEXT("Finder: AFortAIDirector::StartEncounter's parts not found (start %d, parameters %d and %d, stop %d, layout %d), missions start no encounters"),
+                Start != 0, Construct != 0, Destruct != 0, Stop != 0, bLayout);
+            return false;
+        }
+        Natives::AFortAIDirector_StartEncounter = reinterpret_cast<decltype(Natives::AFortAIDirector_StartEncounter)>(Start);
+        Natives::FFortAIEncounterStartParams_Construct = reinterpret_cast<decltype(Natives::FFortAIEncounterStartParams_Construct)>(Construct);
+        Natives::FFortAIEncounterStartParams_Destruct = reinterpret_cast<decltype(Natives::FFortAIEncounterStartParams_Destruct)>(Destruct);
+        Natives::AFortAIDirector_StopEncounter = reinterpret_cast<decltype(Natives::AFortAIDirector_StopEncounter)>(Stop);
+        UE_LOG(LogFortAIDirector, Log, TEXT("Finder: AFortAIDirector::StartEncounter +0x%llX, its parameters +0x%llX and +0x%llX, StopEncounter +0x%llX"),
+            Start - Finder::ImageBase(), Construct - Finder::ImageBase(), Destruct - Finder::ImageBase(), Stop - Finder::ImageBase());
+        return true;
+    }();
+    return bResolved;
+}
+
+UFortAIEncounterInfo* AFortAIDirector::StartEncounter(UClass* EncounterTemplate, FFortAIEncounterStartParams& StartParams)
+{
+    return Natives::AFortAIDirector_StartEncounter ? reinterpret_cast<UFortAIEncounterInfo*>(Natives::AFortAIDirector_StartEncounter(this, EncounterTemplate, &StartParams)) : nullptr;
+}
+
+// 15.50 0x1FA16E0.
+UFortAIEncounterSequence* AFortAIDirector::CreateEncounterSequence(const FFortGeneratedEncounterSequence& GeneratedEncounterSequence, AFortMission* Mission)
+{
+#if WITH_SERVER_CODE
+    UFortAIEncounterSequence* const Sequence = NewObject<UFortAIEncounterSequence>(this, UFortAIEncounterSequence::StaticClass());
+    if (Sequence)
+    {
+        Sequence->Initialize(GeneratedEncounterSequence, Mission, this);
+        EncounterSequences.Add(Sequence);
+    }
+    return Sequence;
+#else
+    return nullptr;
+#endif
+}
+
+// 15.50 0x1FB9270.
+void AFortAIDirector::StopEncounterSequence(UFortAIEncounterSequence* SequenceToStop)
+{
+#if WITH_SERVER_CODE
+    if (!SequenceToStop)
+    {
+        return;
+    }
+    SequenceToStop->StopCurrentEncounter();
+    EncounterSequences.RemoveSingle(SequenceToStop);
 #endif
 }
 

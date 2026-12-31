@@ -15,6 +15,8 @@
 
 class UEnvQuery;
 class UFortAIEncounterInfo;
+class UFortAIEncounterSequence;
+class AFortMission;
 
 class EFortAILODLevel
 {
@@ -223,9 +225,37 @@ public:
     DefineUStructArrayProperty(FDataTableRowHandle, LootDropModifierRows)
 };
 
+// What AFortAIDirector::StartEncounter starts an encounter with. Not reflected and nameless here; read on 16.00
+// (CL-15685441): built by 0x4026FF4, freed by 0x4027BB8, filled by the StartEncounter a script calls (0x403BF6C).
+struct FFortAIEncounterStartParams
+{
+    int32_t ActivationDelay;
+    alignas(8) uint8_t Assignments[0x10];
+    uint8_t EncounterSettings[0xB8];
+    uint8_t EnvironmentQueryInfo[0x28];
+    uint8_t OptionalQueryData[0x20];
+    FGameplayTagContainer InjectedTags;
+    uint8_t Unknown138[0x18];
+    uint8_t EncounterProfile[0x50];
+    // The mission's name, for the log, and its EFortMissionType.
+    uint8_t MissionName[0x10];
+    uint8_t MissionType;
+    uint8_t Unknown1B1[0xF];
+};
+static_assert(offsetof(FFortAIEncounterStartParams, EncounterSettings) == 0x18);
+static_assert(offsetof(FFortAIEncounterStartParams, EnvironmentQueryInfo) == 0xD0);
+static_assert(offsetof(FFortAIEncounterStartParams, InjectedTags) == 0x118);
+static_assert(offsetof(FFortAIEncounterStartParams, EncounterProfile) == 0x150);
+static_assert(offsetof(FFortAIEncounterStartParams, MissionType) == 0x1B0);
+static_assert(sizeof(FFortAIEncounterStartParams) == 0x1C0);
+
 class AFortAIDirector : public AActor
 {
     DefineUnrealClass(AFortAIDirector, FortniteGame)
+    DefineUFunction(StartEncounter)
+    DefineUFunction(IsAnyEncounterGoalWithinDistanceOfPoint)
+    DefineUFunction(IsAnyActiveEncounterRelevantToPlayer)
+    DefineUFunction(IsAnyActiveEncounterRelevantToDefender)
 
 public:
     DefineUStructProperty(FCurveTableRowHandle, MaxAliveCurve)
@@ -237,6 +267,7 @@ public:
     DefineUStructProperty(FFortPlayerPerformanceEstimateSettings, PlayerPerformanceEstimateSettings)
     DefineUProperty(TArray<UFortAIEncounterInfo*>, ActiveEncounters)
     DefineUProperty(UFortAIEncounterInfo*, ActiveDefaultEncounter)
+    DefineUProperty(TArray<UFortAIEncounterSequence*>, EncounterSequences)
     DefineUProperty(UFortAIEncounterInfo*, ActiveDummyDebugEncounter)
 
 protected:
@@ -269,12 +300,22 @@ public:
     DefineUProperty(float, MaxNormalLODDistanceToPlayer)
     DefineUProperty(float, AIRelevantDistanceToPlayer)
     DefineUProperty(float, EncounterRelevantDistanceToPlayer)
+    DefineOptionalUProperty(float, EncounterRelevantDistanceToDefender)
     // EDespawnAIType: Relevancy 0 (AFortAIDirector's default), Distance 1 (AAthenaAIDirector's), MAX 2.
     DefineOptionalUProperty(uint8_t, DespawnAIType)
     // From 13.20, with the list pawns wait on until UpdateAliveAIs lists them.
     DefineOptionalUProperty(bool, bUseLODSettings)
 
     static AFortAIDirector* GetCurrent(const UObject* WorldContextObject);
+
+    // Whether a goal of a running encounter's primary assignment is that near (15.50 0x1FAEA10). 16.00 (0x4035770) lost the
+    // assignment and always says no.
+    bool IsAnyEncounterGoalWithinDistance(const FVector& Location, float Distance, bool bOnlyActiveEncounters) const;
+    DECLARE_FUNCTION(execIsAnyEncounterGoalWithinDistanceOfPoint);
+    DECLARE_FUNCTION(execIsAnyActiveEncounterRelevantToPlayer);
+    DECLARE_FUNCTION(execIsAnyActiveEncounterRelevantToDefender);
+    // After AFortAIGoalManager::HookCallSites, which tells whether the goal manager's lookups are gone.
+    static void HookNatives();
     // 4.0: LootDropDenialQuery, null on builds without it.
     const FGameplayTagQuery* GetLootDropDenialQuery() const { return Member_LootDropDenialQuery.IsAvailable() ? &GetMember_LootDropDenialQuery() : nullptr; }
 
@@ -284,6 +325,15 @@ public:
     static bool CanInitPlayerLODViewConeSettings();
     static bool HasPendingAlivePawns() { return Member_bUseLODSettings.IsAvailable(); }
 
+    // The list UpdateAILOD goes through. 16.00's build has neither function any more (Finder::ResolveLODAIPawnRegistration).
+    void RegisterLODAIPawn(AFortPawn* Pawn);
+    void UnregisterLODAIPawn(AFortPawn* Pawn);
+
+    // 16.00: the director's own StartEncounter and StopEncounter, for the missions' natives whose calls of them are gone.
+    static bool ResolveStartEncounter();
+    UFortAIEncounterInfo* StartEncounter(UClass* EncounterTemplate, FFortAIEncounterStartParams& StartParams);
+    UFortAIEncounterSequence* CreateEncounterSequence(const FFortGeneratedEncounterSequence& GeneratedEncounterSequence, AFortMission* Mission);
+    void StopEncounterSequence(UFortAIEncounterSequence* SequenceToStop);
     void StopEncounter(UFortAIEncounterInfo* EncounterToStop, EFortObjectiveStatus EncounterStopReason, bool bForceKillAI = false, bool bBroadcastStop = true);
 
     // Stands in for /Game/AIDirector/AIDirector_Fortnite, which 1.10's paks don't ship: sets what its class defaults set.

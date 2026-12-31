@@ -2,10 +2,12 @@
 
 #include "AI/FortAIEncounterInfo.h"
 #include "AIController.h"
+#include "Components/ActorComponent.h"
 #include "Containers/Array.h"
 #include "FortTeamInfo.h"
 #include "GameFramework/Actor.h"
 #include "GameFramework/Controller.h"
+#include "Math/Vector.h"
 #include "ObjectLayout.h"
 #include "StructArray.h"
 #include "Templates/SharedPointer.h"
@@ -13,6 +15,7 @@
 #include "UObject/WeakObjectPtr.h"
 
 class AFortAIPawn;
+class AFortAIDirectorDataManager;
 class UObject;
 struct FEnvQueryResult;
 
@@ -26,22 +29,40 @@ class EAssignmentType
     DefineUEnumValue(NumAssignmentTypes)
 };
 
+class EAssignmentCreationResult
+{
+    DefineUnrealEnum(EAssignmentCreationResult, FortniteGame)
+    DefineUEnumValue(AssignmentNotFoundOrCreated)
+    DefineUEnumValue(AssignmentCreated)
+    DefineUEnumValue(AssignmentFound)
+};
+
 struct FFortAIAssignmentIdentifier
 {
     DefineUnrealStruct(FFortAIAssignmentIdentifier, FortniteGame)
     DefineUProperty(EAssignmentType, AssignmentType)
+    DefineUProperty(FGameplayTagContainer, AssignmentGameplayTags)
     DefineUProperty(EFortTeam, AssignmentTeam)
-};
-
-struct FFortAIGoal
-{
-    DefineUnrealStruct(FFortAIGoal, FortniteGame)
 };
 
 struct FFortAIGoalInfo
 {
     DefineUnrealStruct(FFortAIGoalInfo, FortniteGame)
     DefineUProperty(FWeakObjectPtr, Actor)
+    DefineUProperty(FVector, Location)
+
+    // 16.00 0x4016BEC: an actor, or a location that is set.
+    bool IsValid() const;
+    // 16.00 0x400A90C: the same actor and the same location.
+    bool operator==(const FFortAIGoalInfo& Other) const;
+};
+
+// A goal of an assignment: its FFortAIGoalInfo, then the components of the AI it is assigned to.
+struct FFortAIGoal
+{
+    DefineUnrealStruct(FFortAIGoal, FortniteGame)
+
+    FFortAIGoalInfo& GetGoalInfo() { return *reinterpret_cast<FFortAIGoalInfo*>(this); }
 };
 
 struct FAIDiscouragedGoalTimer
@@ -66,9 +87,11 @@ struct FAIAssignmentInfo
     DefineUnrealStruct(FAIAssignmentInfo, FortniteGame)
     DefineUStructProperty(FFortAIGoalInfo, CurrentGoal)
     DefineUProperty(bool, bSuppressGoalUpdates)
+    DefineUProperty(bool, bWaitingForQueryResponse)
     // The goal query result that came while goal updates were suppressed (unreflected; Finder::ResolveGoalQueryResultLive).
     DefineNativeMember(TSharedPtr<FEnvQueryResult>, LastQueryResult, FAIAssignmentInfo_LastQueryResult)
 
+    static ptrdiff_t WaitingForQueryResponseOffset() { return Member_bWaitingForQueryResponse.IsAvailable() ? Member_bWaitingForQueryResponse.GetOffsetChecked() : -1; }
     static ptrdiff_t SuppressGoalUpdatesOffset() { return Member_bSuppressGoalUpdates.IsAvailable() ? Member_bSuppressGoalUpdates.GetOffsetChecked() : -1; }
 
     TStructArray<FAIDiscouragedGoalTimer>& GetDiscouragedGoalTimers() const;
@@ -105,6 +128,8 @@ public:
     static ptrdiff_t MaxAIAllowedPerGoalOffset() { return Member_MaxAIAllowedPerGoal.IsAvailable() ? Member_MaxAIAllowedPerGoal.GetOffsetChecked() : -1; }
 };
 
+class UFortAIGoalProvider;
+
 class UFortAIAssignment : public UObject
 {
     DefineUnrealClass(UFortAIAssignment, FortniteGame)
@@ -112,8 +137,19 @@ class UFortAIAssignment : public UObject
 public:
     DefineUProperty(UObject*, AssignmentSettings)
     DefineUStructProperty(FFortAIAssignmentIdentifier, AssignmentIdentifier)
+    DefineUProperty(UFortAIGoalProvider*, GoalProvider)
+    DefineUStructArrayProperty(FFortAIGoal, Goals)
 
     static bool HasAssignmentIdentifier() { return Member_AssignmentIdentifier.IsAvailable(); }
+    static bool HasGoalProvider() { return Member_GoalProvider.IsAvailable(); }
+    static ptrdiff_t GoalsOffset() { return Member_Goals.IsAvailable() ? Member_Goals.GetOffsetChecked() : -1; }
+
+    // False for a goal that isn't valid or that the assignment has (16.00 0x400C4C8).
+    bool AddGoal(const FFortAIGoalInfo& GoalInfo);
+    // 15.50 0x1F8CCE0.
+    void RemoveGoal(const FFortAIGoalInfo& GoalInfo);
+    // The goals' locations, their actors' where a goal names none; goals without an actor are left out (16.00 0x4015184).
+    void GetGoalLocations(TArray<FVector>& OutGoalLocations);
     static bool HasAssignmentSettings() { return Member_AssignmentSettings.IsAvailable(); }
     UObject* GetAssignmentSettings() const { return Member_AssignmentSettings.IsAvailable() ? AssignmentSettings : nullptr; }
 
@@ -128,9 +164,12 @@ public:
 class UFortAIGoalProvider : public UObject
 {
     DefineUnrealClass(UFortAIGoalProvider, FortniteGame)
+    DefineUFunction(InitializeGoalProvider)
 
 public:
     DefineUProperty(UObject*, EncounterInfo)
+
+    bool InitializeGoalProvider(UWorld* ContextWorld, UFortAIAssignment* Assignment);
 
     UObject* GetEncounterInfo() const { return EncounterInfo; }
 };
@@ -145,14 +184,40 @@ public:
     const FFortAIAssignmentIdentifier& GetRootAssignmentIdentifier() const { return SpecificAssignmentContext; }
 };
 
+class UAIGoalComponent : public UActorComponent
+{
+    DefineUnrealClass(UAIGoalComponent, FortniteGame)
+
+public:
+    void RegisterForGoalDetection();
+    void UnregisterForGoalDetection();
+
+    // 16.00: the three virtuals that asked for the goal manager and have nothing after it (Finder::ResolveFoldedGoalManagerLive).
+    static void HookVTables();
+
+private:
+    static void RegisterForGoalDetectionHK(UAIGoalComponent* This);
+    static void UnregisterForGoalDetectionHK(UAIGoalComponent* This);
+    static void EndPlayHK(UAIGoalComponent* This, EEndPlayReason::Type EndPlayReason);
+    static inline void (*EndPlayOG)(UAIGoalComponent* This, EEndPlayReason::Type EndPlayReason) = nullptr;
+};
+
 class AFortAIGoalManager : public AActor
 {
     DefineUnrealClass(AFortAIGoalManager, FortniteGame)
     DefineUFunction(SetCurrentGoalDiscouragement)
+    DefineUFunction(AddGoalToWorldAssignment)
+    DefineUFunction(AddGoalsToWorldAssignment)
+    DefineUFunction(CreateWorldAssignment)
+    DefineUFunction(RemoveGoalFromWorldAssignment)
+    DefineUFunction(RemoveGoalsFromWorldAssignment)
+    DefineUFunction(RemoveWorldAssignment)
 
 public:
     DefineUProperty(TArray<UObject*>, WorldAssignments)
     DefineUProperty(TArray<UObject*>, WorldEnemyAssignments)
+    DefineUProperty(TArray<UObject*>, CombinedQueries)
+    static ptrdiff_t CombinedQueriesOffset() { return Member_CombinedQueries.IsAvailable() ? Member_CombinedQueries.GetOffsetChecked() : -1; }
 
     // What an assignment gets when its goal query names no settings: an encounter's and the world's, and the enemies'.
     DefineUProperty(UFortAIAssignmentSettings*, DefaultEncounterAssignmentSettings)
@@ -163,6 +228,10 @@ public:
     // FindOrCreateAssignmentForGoalComponent 0x153368F70). Only finds on builds whose FindOrCreateAssignment isn't found.
     UObject* FindOrCreateAssignmentForAI(const FFortAIAssignmentIdentifier& Identifier, AFortAIController* AI, UFortAIAssignmentSettings* OptionalAssignmentSettings, UClass* OptionalGoalProvider);
     FAIAssignmentInfo* GetAssignmentInfo(AFortAIController* AI);
+    // FindAssignment, or a new one in its list (15.50 0x1FD5420).
+    UObject* FindOrCreateAssignment(const FFortAIAssignmentIdentifier& Identifier, UFortAIEncounterInfo* EncounterInfo, UFortAIAssignmentSettings* AssignmentSettings, UClass* GoalProvider, EAssignmentCreationResult& OutResult);
+    // Whether the build lost every GetCurrent of a goal manager, and Core's own bodies stand in for what went with them (16.00).
+    static bool IsFolded();
 
     // The goals Pawn's AI can take from the assignments Pawn can use: its encounter's, then the world's, as goal items
     // of QueryInstance (6.20 CL-4497486 0xAC6B20, UFortQueryGenerator_AssignmentGoal's) or added to OutGoals (0xAC6A20,
@@ -192,9 +261,33 @@ public:
     static void HookCallSites();
     static void HookNatives();
 
+    // The world's assignments' natives (15.50 CL-15526472): these four only take identifiers of the World type.
+    static void AddGoalsToWorldAssignment(const UObject* WorldContextObject, const FFortAIAssignmentIdentifier& AssignmentIdentifier, const TStructArray<FFortAIGoalInfo>& GoalInfos);
+    static void RemoveGoalsFromWorldAssignment(const UObject* WorldContextObject, const FFortAIAssignmentIdentifier& AssignmentIdentifier, const TStructArray<FFortAIGoalInfo>& GoalInfos);
+    static void AddGoalToWorldAssignment(const UObject* WorldContextObject, const FFortAIAssignmentIdentifier& AssignmentIdentifier, const FFortAIGoalInfo& GoalInfo);
+    static void RemoveGoalFromWorldAssignment(const UObject* WorldContextObject, const FFortAIAssignmentIdentifier& AssignmentIdentifier, const FFortAIGoalInfo& GoalInfo);
+    // The identifiers are the callers' own copies: their type is set to World.
+    static EAssignmentCreationResult CreateWorldAssignment(const UObject* WorldContextObject, FFortAIAssignmentIdentifier& WorldAssignmentIdentifier, UFortAIAssignmentSettings* AssignmentSettings, UClass* GoalProvider);
+    static void RemoveWorldAssignment(const UObject* WorldContextObject, FFortAIAssignmentIdentifier& AssignmentIdentifier);
+
+    // The AI's assignment info, by its goal component (15.50 0x1FEA270, 0x1FF3BB0).
+    void RegisterGoalComponent(UAIGoalComponent* GoalComponent);
+    void UnregisterGoalComponent(UAIGoalComponent* GoalComponent);
+
     DECLARE_FUNCTION(execSetCurrentGoalDiscouragement);
+    DECLARE_FUNCTION(execAddGoalToWorldAssignment);
+    DECLARE_FUNCTION(execAddGoalsToWorldAssignment);
+    DECLARE_FUNCTION(execCreateWorldAssignment);
+    DECLARE_FUNCTION(execRemoveGoalFromWorldAssignment);
+    DECLARE_FUNCTION(execRemoveGoalsFromWorldAssignment);
+    DECLARE_FUNCTION(execRemoveWorldAssignment);
 
 private:
+    // Core's names. The encounter's list, the world's or the enemies', by the identifier's type.
+    TArray<UObject*>* AssignmentListOf(const FFortAIAssignmentIdentifier& Identifier, UFortAIEncounterInfo* EncounterInfo);
+    static UObject* FindAssignmentInList(const FFortAIAssignmentIdentifier& Identifier, const TArray<UObject*>& Assignments);
+    UObject* CreateAssignment(const FFortAIAssignmentIdentifier& Identifier, UFortAIEncounterInfo* EncounterInfo, UFortAIAssignmentSettings* AssignmentSettings, UClass* GoalProvider);
+
     // Core's name: gives an encounter's primary assignment the settings 14.10's encounters no longer do
     // (GetCurrentForEncounterAssignments).
     void SetEncounterAssignmentSettings(UFortAIEncounterInfo* Encounter);

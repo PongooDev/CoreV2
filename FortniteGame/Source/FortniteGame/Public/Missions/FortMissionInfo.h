@@ -1,6 +1,7 @@
 #pragma once
 
 #include "GameplayTagContainer.h"
+#include "StructArray.h"
 #include "UObject/Object.h"
 
 class AGameModeBase;
@@ -15,9 +16,34 @@ class EFortMissionType
     DefineUEnumValue(Max_None)
 };
 
+struct FFortGeneratedEncounterProfile
+{
+    DefineUnrealStruct(FFortGeneratedEncounterProfile, FortniteGame)
+
+public:
+    DefineUProperty(float, EncounterDifficultyLevel)
+    DefineUProperty(bool, bShouldReselectOptionsPerInstance)
+};
+
+struct FFortGeneratedEncounterSequence
+{
+    DefineUnrealStruct(FFortGeneratedEncounterSequence, FortniteGame)
+
+public:
+    DefineUProperty(int32_t, StartingGeneratedEncounterProfileIndex)
+    DefineUProperty(int32_t, NumEncountersInSequence)
+    DefineUProperty(FGameplayTagContainer, EncounterSequenceTags)
+};
+
 struct FFortGeneratedDifficultyOptions
 {
     DefineUnrealStruct(FFortGeneratedDifficultyOptions, FortniteGame)
+
+public:
+    DefineUStructArrayProperty(FFortGeneratedEncounterProfile, GeneratedEncounterProfiles)
+    DefineUStructArrayProperty(FFortGeneratedEncounterSequence, GeneratedEncounterSequences)
+
+    static bool HasGeneratedEncounters() { return Member_GeneratedEncounterProfiles.IsAvailable() && Member_GeneratedEncounterSequences.IsAvailable(); }
 };
 
 class UFortMissionInfo : public UObject

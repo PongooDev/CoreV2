@@ -100,7 +100,7 @@ void UFortBTContext_SuppressGoalUpdate::HookVTables()
 
     UObject* AIControllerDefault = AFortAIController::StaticClass() ? AFortAIController::StaticClass()->GetDefaultObject(false) : nullptr;
     void** AIControllerVTable = AIControllerDefault ? *reinterpret_cast<void***>(AIControllerDefault) : nullptr;
-    const bool bDetection = Finder::ResolveGoalDetectionLive(AIControllerVTable);
+    const bool bDetection = AFortAIGoalManager::IsFolded() || Finder::ResolveGoalDetectionLive(AIControllerVTable);
     const bool bQueryResult = Finder::ResolveGoalQueryResultLive(FAIAssignmentInfo::SuppressGoalUpdatesOffset());
     if (!bDetection || !bQueryResult || !Member_bUnregisterFromGoalManager.IsAvailable())
     {

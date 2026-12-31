@@ -5,6 +5,10 @@
 #include "UObject/Stack.h"
 
 class AFortPlayerController;
+struct FActiveGameplayModifierHandle;
+struct FTieredModifierSetData;
+template <class T>
+class TStructArray;
 class UFortWorldItemDefinition;
 
 // Challenge the Horde's Blueprint helpers. 5.0 strips the server side of these (their execs call the shared empty function
@@ -42,6 +46,8 @@ public:
     static void ForceClearAllDefenders(UObject* WorldContextObject);
     // Mission_ChallengeTheHorde: false as a tier starts, true once it is over.
     static void SetDeployableBaseMatchJoinability(UObject* WorldContextObject, bool bMatchJoinable);
+    // A Horde wave's modifiers.
+    static void ApplyTieredModifierSet(UObject* WorldContextObject, const TStructArray<FTieredModifierSetData>& ModifierSetData, int32_t Tier, int32_t WaveNum, bool bDeferTemporaryModifiers, TArray<FActiveGameplayModifierHandle>& OutAppliedModifiers);
 
     DECLARE_FUNCTION(execSetupDeployableBaseCombatZoneInventoriesOnPlayers);
     DECLARE_FUNCTION(execGrantPlayersCompletedWaveRewards);
@@ -49,6 +55,7 @@ public:
     DECLARE_FUNCTION(execForceDeployableBaseHordePlayersToResetAndRespawn);
     DECLARE_FUNCTION(execForceClearAllDefenders);
     DECLARE_FUNCTION(execSetDeployableBaseMatchJoinability);
+    DECLARE_FUNCTION(execApplyTieredModifierSet);
 
     static void HookNatives();
 };

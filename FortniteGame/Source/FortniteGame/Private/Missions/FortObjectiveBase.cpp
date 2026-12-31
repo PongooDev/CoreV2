@@ -182,6 +182,39 @@ void AFortObjectiveBase::ClearObjectiveTimer()
     Params.Call(this);
 }
 
+// 15.50's (0x2BE9D20): the owning mission's, on the authority.
+void AFortObjectiveBase::GrantRewardsByTag(FGameplayTag RewardTag, EFortRewardType RewardType)
+{
+#if WITH_SERVER_CODE
+    AFortMission* const Mission = Role == ROLE_Authority ? GetMission() : nullptr;
+    if (Mission)
+    {
+        Mission->GrantRewardsByTag(RewardTag, RewardType);
+    }
+#endif
+}
+
+DEFINE_FUNCTION(AFortObjectiveBase::execGrantRewardsByTag)
+{
+    P_GET_STRUCT(FGameplayTag, Z_Param_RewardTag);
+    P_GET_PROPERTY(UByteProperty, Z_Param_RewardType);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<AFortObjectiveBase*>(Context)->GrantRewardsByTag(Z_Param_RewardTag, EFortRewardType{ Z_Param_RewardType });
+    P_NATIVE_END;
+}
+
+void AFortObjectiveBase::HookNatives()
+{
+    UFunction* const Function = StaticFunction_GrantRewardsByTag();
+    if (!Function || Function->NumParms != 2)
+    {
+        return;
+    }
+    Function->SetNativeFunc(&execGrantRewardsByTag);
+    UE_LOG(LogFortMission, Log, TEXT("Hook AFortObjectiveBase::GrantRewardsByTag: native"));
+}
+
 void AFortObjectiveBase::HookVTables()
 {
     UObject* ObjectiveDefault = StaticClass()->GetDefaultObject(false);

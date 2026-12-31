@@ -534,7 +534,7 @@ void UFortMissionLibrary::HookNatives()
     }
 #if WITH_SERVER_CODE
     // 14.00's exec (0x307E830) steps the two parameters and calls the empty-array stub.
-    if (UFunction* Function = FindStaticFunction_FindActorsWithTags(); Function && Function->NumParms == 3 && Finder::StrippedBodyCall(Function, &Finder::IsEmptyArrayReturn))
+    if (UFunction* Function = FindStaticFunction_FindActorsWithTags(); Function && Function->NumParms == 3 && Finder::HasStrippedBody(Function, &Finder::IsEmptyArrayReturn))
     {
         Function->SetNativeFunc(&execFindActorsWithTags);
         UE_LOG(LogFort, Log, TEXT("Hook UFortMissionLibrary::FindActorsWithTags: native"));

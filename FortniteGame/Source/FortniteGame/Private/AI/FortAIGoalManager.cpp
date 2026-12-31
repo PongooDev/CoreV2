@@ -636,6 +636,13 @@ void AFortAIGoalManager::RegisterAIForGoalDetection(AFortAIController* AI)
     {
         Natives::AFortAIGoalManager_RegisterAIForGoalDetection(this, User);
     }
+    else if (IsFolded())
+    {
+        if (UAIGoalComponent* const GoalComponent = Cast<UAIGoalComponent>(User))
+        {
+            RegisterGoalComponent(GoalComponent);
+        }
+    }
 }
 
 void AFortAIGoalManager::UnregisterAIForGoalDetection(AFortAIController* AI)
@@ -644,6 +651,13 @@ void AFortAIGoalManager::UnregisterAIForGoalDetection(AFortAIController* AI)
     if (User && Natives::AFortAIGoalManager_UnregisterAIForGoalDetection)
     {
         Natives::AFortAIGoalManager_UnregisterAIForGoalDetection(this, User);
+    }
+    else if (IsFolded())
+    {
+        if (UAIGoalComponent* const GoalComponent = Cast<UAIGoalComponent>(User))
+        {
+            UnregisterGoalComponent(GoalComponent);
+        }
     }
 }
 
@@ -675,7 +689,8 @@ bool AFortAIGoalManager::SetFrustrationDiscouragement(AFortAIController* AI, flo
         FFortAIGoalInfo& DiscouragedGoalInfo = Timer.DiscouragedGoalInfo;
         if (DiscouragedGoalInfo.Actor == CurrentGoal.Actor)
         {
-            Timer.ExpirationTime = CurrentTime + DiscouragementDuration;
+            // 15.50 0x1FEDD30 keeps the later end of the two.
+            Timer.ExpirationTime = IsFolded() ? FMath::Max(static_cast<double>(Timer.ExpirationTime), CurrentTime + DiscouragementDuration) : CurrentTime + DiscouragementDuration;
             Timer.NumberOfTimesMarkedForDiscouragement = Timer.NumberOfTimesMarkedForDiscouragement + 1;
             return true;
         }
@@ -727,6 +742,27 @@ void AFortAIGoalManager::HookNatives()
         Function->SetNativeFunc(&execSetCurrentGoalDiscouragement);
         UE_LOG(LogFortAI, Log, TEXT("Hook AFortAIGoalManager::SetCurrentGoalDiscouragement: native"));
     }
+#if WITH_SERVER_CODE
+    // 16.00 (CL-15685441, execs 0x4C69964 to 0x4C6B75C): what they call only gets the world.
+    if (!IsFolded() || (!Natives::FFrame_Step && !Finder::ResolveScriptFrame()))
+    {
+        return;
+    }
+    const auto SetNative = [](UFunction* Function, FNativeFuncPtr Native)
+    {
+        if (Function)
+        {
+            Function->SetNativeFunc(Native);
+            UE_LOG(LogFortAI, Log, TEXT("Hook AFortAIGoalManager::%s: native"), *Function->GetName());
+        }
+    };
+    SetNative(FindStaticFunction_AddGoalToWorldAssignment(), &execAddGoalToWorldAssignment);
+    SetNative(FindStaticFunction_AddGoalsToWorldAssignment(), &execAddGoalsToWorldAssignment);
+    SetNative(FindStaticFunction_CreateWorldAssignment(), &execCreateWorldAssignment);
+    SetNative(FindStaticFunction_RemoveGoalFromWorldAssignment(), &execRemoveGoalFromWorldAssignment);
+    SetNative(FindStaticFunction_RemoveGoalsFromWorldAssignment(), &execRemoveGoalsFromWorldAssignment);
+    SetNative(FindStaticFunction_RemoveWorldAssignment(), &execRemoveWorldAssignment);
+#endif
 }
 
 UObject* AFortAIController::GetEncounterInfo()
@@ -735,8 +771,281 @@ UObject* AFortAIController::GetEncounterInfo()
     return Params.Call(this) ? Params.Take<UObject*>(L"ReturnValue") : nullptr;
 }
 
+bool AFortAIGoalManager::IsFolded()
+{
+    return Natives::AFortAIGoalManager_bFolded;
+}
+
+// The map's values as it holds them: FAIAssignmentInfo's (15.50 and 16.00: 0x80 bytes) moved as bytes, as the engine moves them.
+struct alignas(8) FActiveAIAssignment
+{
+    uint8_t Info[0x80];
+};
+using FActiveAIAssignments = TMap<UObject*, FActiveAIAssignment>;
+
+static FActiveAIAssignments& ActiveAIAssignmentsOf(AFortAIGoalManager* GoalManager)
+{
+    return *reinterpret_cast<FActiveAIAssignments*>(reinterpret_cast<uint8_t*>(GoalManager) + Natives::AFortAIGoalManager_ActiveAIAssignments);
+}
+
+void AFortAIGoalManager::RegisterGoalComponent(UAIGoalComponent* GoalComponent)
+{
+#if WITH_SERVER_CODE
+    if (!IsFolded() || !CallVirtual<bool>(GoalComponent, Natives::UAIGoalComponent_RegisterForGoalDetectionIndex + 2))
+    {
+        return;
+    }
+    FActiveAIAssignments& Assignments = ActiveAIAssignmentsOf(this);
+    if (Assignments.Contains(GoalComponent))
+    {
+        return;
+    }
+    FActiveAIAssignment Assignment{};
+    FAIAssignmentInfo::StaticStruct()->InitializeStruct(&Assignment);
+    Natives::AFortAIGoalManager_UpdateGoal(this, GoalComponent, &Assignment);
+    Assignments.Add(GoalComponent, Assignment);
+
+    // Core's, for the match log: the first registrations, by what they are of.
+    static int32_t Lines = 0;
+    if (Lines < 20)
+    {
+        ++Lines;
+        AActor* const Owner = GoalComponent->GetOwner();
+        UE_LOG(LogFortAI, Log, TEXT("AFortAIGoalManager: %s takes goals (%d components do)"), Owner ? *reinterpret_cast<UObject*>(Owner)->GetName() : *GoalComponent->GetName(), Assignments.Num());
+    }
+#endif
+}
+
+void AFortAIGoalManager::UnregisterGoalComponent(UAIGoalComponent* GoalComponent)
+{
+#if WITH_SERVER_CODE
+    if (!IsFolded())
+    {
+        return;
+    }
+    FActiveAIAssignments& Assignments = ActiveAIAssignmentsOf(this);
+    FActiveAIAssignment* const Assignment = Assignments.Find(GoalComponent);
+    if (!Assignment)
+    {
+        return;
+    }
+    UWorld* const World = GetWorld();
+    Natives::FAIAssignmentInfo_Clear(Assignment, GoalComponent, World ? World->GetTimeSeconds() : 0.0f);
+    FAIAssignmentInfo::StaticStruct()->DestroyStruct(Assignment);
+    Assignments.Remove(GoalComponent);
+    reinterpret_cast<TArray<UObject*>*>(reinterpret_cast<uint8_t*>(this) + Natives::AFortAIGoalManager_PendingGoalUpdates)->RemoveSingle(GoalComponent);
+#endif
+}
+
+TArray<UObject*>* AFortAIGoalManager::AssignmentListOf(const FFortAIAssignmentIdentifier& Identifier, UFortAIEncounterInfo* EncounterInfo)
+{
+    const EAssignmentType Type = Identifier.AssignmentType;
+    if (Type == EAssignmentType::GetEncounter())
+    {
+        return EncounterInfo ? &static_cast<TArray<UObject*>&>(EncounterInfo->EncounterAssignments) : nullptr;
+    }
+    return Type == EAssignmentType::GetWorld() ? &static_cast<TArray<UObject*>&>(WorldAssignments) : Type == EAssignmentType::GetEnemy() ? &static_cast<TArray<UObject*>&>(WorldEnemyAssignments) : nullptr;
+}
+
+// 15.50 0x1FD48D0.
+UObject* AFortAIGoalManager::FindAssignmentInList(const FFortAIAssignmentIdentifier& Identifier, const TArray<UObject*>& Assignments)
+{
+    const EAssignmentType Type = Identifier.AssignmentType;
+    const FGameplayTagContainer& Tags = Identifier.AssignmentGameplayTags;
+    for (UObject* const Object : Assignments)
+    {
+        if (!Object)
+        {
+            continue;
+        }
+        const FFortAIAssignmentIdentifier& Other = static_cast<UFortAIAssignment*>(Object)->AssignmentIdentifier;
+        const FGameplayTagContainer& OtherTags = Other.AssignmentGameplayTags;
+        bool bSameTags = Tags.Num() == OtherTags.Num();
+        for (int32_t Index = 0; bSameTags && Index < Tags.GameplayTags.Num(); ++Index)
+        {
+            bSameTags = OtherTags.GameplayTags.Contains(Tags.GameplayTags[Index]);
+        }
+        if (bSameTags && static_cast<EAssignmentType>(Other.AssignmentType) == Type
+            && (Type == EAssignmentType::GetEncounter() || static_cast<EFortTeam>(Other.AssignmentTeam) == static_cast<EFortTeam>(Identifier.AssignmentTeam)))
+        {
+            return Object;
+        }
+    }
+    return nullptr;
+}
+
+// 15.50 0x1F78FB0.
+UObject* AFortAIGoalManager::CreateAssignment(const FFortAIAssignmentIdentifier& Identifier, UFortAIEncounterInfo* EncounterInfo, UFortAIAssignmentSettings* AssignmentSettings, UClass* GoalProvider)
+{
+    UFortAIAssignment* const Assignment = NewObject<UFortAIAssignment>(reinterpret_cast<UObject*>(this), UFortAIAssignment::StaticClass());
+    if (!Assignment)
+    {
+        return nullptr;
+    }
+    Assignment->AssignmentSettings = reinterpret_cast<UObject*>(AssignmentSettings);
+    FFortAIAssignmentIdentifier& NewIdentifier = Assignment->AssignmentIdentifier;
+    FFortAIAssignmentIdentifier::StaticStruct()->CopyScriptStruct(&NewIdentifier, &Identifier);
+    if (GoalProvider && UFortAIAssignment::HasGoalProvider())
+    {
+        UFortAIGoalProvider* const Provider = NewObject<UFortAIGoalProvider>(Assignment, GoalProvider);
+        Assignment->GoalProvider = Provider;
+        if (Provider)
+        {
+            Provider->EncounterInfo = EncounterInfo;
+            Provider->InitializeGoalProvider(GetWorld(), Assignment);
+        }
+    }
+    return Assignment;
+}
+
+UObject* AFortAIGoalManager::FindOrCreateAssignment(const FFortAIAssignmentIdentifier& Identifier, UFortAIEncounterInfo* EncounterInfo, UFortAIAssignmentSettings* AssignmentSettings, UClass* GoalProvider, EAssignmentCreationResult& OutResult)
+{
+    OutResult = EAssignmentCreationResult::GetAssignmentNotFoundOrCreated();
+    TArray<UObject*>* const Assignments = AssignmentListOf(Identifier, EncounterInfo);
+    if (!Assignments)
+    {
+        return nullptr;
+    }
+    if (UObject* const Found = FindAssignmentInList(Identifier, *Assignments))
+    {
+        OutResult = EAssignmentCreationResult::GetAssignmentFound();
+        return Found;
+    }
+    UObject* const Assignment = AssignmentSettings ? CreateAssignment(Identifier, EncounterInfo, AssignmentSettings, GoalProvider) : nullptr;
+    if (Assignment)
+    {
+        Assignments->Add(Assignment);
+        OutResult = EAssignmentCreationResult::GetAssignmentCreated();
+        UE_LOG(LogFortAI, Log, TEXT("AFortAIGoalManager: created %s (%s) with %s, goal provider %s"), *Assignment->GetName(), *static_cast<EAssignmentType>(Identifier.AssignmentType).ToString(), *Named(reinterpret_cast<UObject*>(AssignmentSettings)),
+            *Named(GoalProvider));
+    }
+    return Assignment;
+}
+
+void AFortAIGoalManager::AddGoalsToWorldAssignment(const UObject* WorldContextObject, const FFortAIAssignmentIdentifier& AssignmentIdentifier, const TStructArray<FFortAIGoalInfo>& GoalInfos)
+{
+    for (int32_t Index = 0; Index < GoalInfos.Num(); ++Index)
+    {
+        AddGoalToWorldAssignment(WorldContextObject, AssignmentIdentifier, GoalInfos[Index]);
+    }
+}
+
+void AFortAIGoalManager::RemoveGoalsFromWorldAssignment(const UObject* WorldContextObject, const FFortAIAssignmentIdentifier& AssignmentIdentifier, const TStructArray<FFortAIGoalInfo>& GoalInfos)
+{
+    for (int32_t Index = 0; Index < GoalInfos.Num(); ++Index)
+    {
+        RemoveGoalFromWorldAssignment(WorldContextObject, AssignmentIdentifier, GoalInfos[Index]);
+    }
+}
+
+void AFortAIGoalManager::AddGoalToWorldAssignment(const UObject* WorldContextObject, const FFortAIAssignmentIdentifier& AssignmentIdentifier, const FFortAIGoalInfo& GoalInfo)
+{
+#if WITH_SERVER_CODE
+    AFortAIGoalManager* const GoalManager = static_cast<EAssignmentType>(AssignmentIdentifier.AssignmentType) == EAssignmentType::GetWorld() ? GetCurrent(WorldContextObject) : nullptr;
+    if (UFortAIAssignment* const Assignment = GoalManager ? static_cast<UFortAIAssignment*>(FindAssignmentInList(AssignmentIdentifier, GoalManager->WorldAssignments)) : nullptr)
+    {
+        Assignment->AddGoal(GoalInfo);
+    }
+#endif
+}
+
+void AFortAIGoalManager::RemoveGoalFromWorldAssignment(const UObject* WorldContextObject, const FFortAIAssignmentIdentifier& AssignmentIdentifier, const FFortAIGoalInfo& GoalInfo)
+{
+#if WITH_SERVER_CODE
+    AFortAIGoalManager* const GoalManager = static_cast<EAssignmentType>(AssignmentIdentifier.AssignmentType) == EAssignmentType::GetWorld() ? GetCurrent(WorldContextObject) : nullptr;
+    if (UFortAIAssignment* const Assignment = GoalManager ? static_cast<UFortAIAssignment*>(FindAssignmentInList(AssignmentIdentifier, GoalManager->WorldAssignments)) : nullptr)
+    {
+        Assignment->RemoveGoal(GoalInfo);
+    }
+#endif
+}
+
+EAssignmentCreationResult AFortAIGoalManager::CreateWorldAssignment(const UObject* WorldContextObject, FFortAIAssignmentIdentifier& WorldAssignmentIdentifier, UFortAIAssignmentSettings* AssignmentSettings, UClass* GoalProvider)
+{
+    EAssignmentCreationResult Result = EAssignmentCreationResult::GetAssignmentNotFoundOrCreated();
+#if WITH_SERVER_CODE
+    WorldAssignmentIdentifier.AssignmentType = EAssignmentType::GetWorld();
+    if (AFortAIGoalManager* const GoalManager = GetCurrent(WorldContextObject))
+    {
+        GoalManager->FindOrCreateAssignment(WorldAssignmentIdentifier, nullptr, AssignmentSettings, GoalProvider, Result);
+    }
+#endif
+    return Result;
+}
+
+// 15.50 0x1FEAC70, for the World type.
+void AFortAIGoalManager::RemoveWorldAssignment(const UObject* WorldContextObject, FFortAIAssignmentIdentifier& AssignmentIdentifier)
+{
+#if WITH_SERVER_CODE
+    AssignmentIdentifier.AssignmentType = EAssignmentType::GetWorld();
+    AFortAIGoalManager* const GoalManager = GetCurrent(WorldContextObject);
+    TArray<UObject*>* const Assignments = GoalManager ? GoalManager->AssignmentListOf(AssignmentIdentifier, nullptr) : nullptr;
+    if (UObject* const Assignment = Assignments ? FindAssignmentInList(AssignmentIdentifier, *Assignments) : nullptr)
+    {
+        Assignment->MarkPendingKill();
+        Assignments->RemoveSingle(Assignment);
+    }
+#endif
+}
+
+template <typename T>
+static T& Parm(Reflection::FParams& Params, const wchar_t* Name)
+{
+    return *static_cast<T*>(Params.GetSteppedAddress(Name));
+}
+
+DEFINE_FUNCTION(AFortAIGoalManager::execAddGoalToWorldAssignment)
+{
+    Reflection::FParams Params(StaticFunction_AddGoalToWorldAssignment(), true);
+    Params.Step(TheStack);
+    AddGoalToWorldAssignment(Parm<UObject*>(Params, L"WorldContextObject"), Parm<FFortAIAssignmentIdentifier>(Params, L"AssignmentIdentifier"), Parm<FFortAIGoalInfo>(Params, L"GoalInfo"));
+}
+
+DEFINE_FUNCTION(AFortAIGoalManager::execAddGoalsToWorldAssignment)
+{
+    Reflection::FParams Params(StaticFunction_AddGoalsToWorldAssignment(), true);
+    Params.Step(TheStack);
+    AddGoalsToWorldAssignment(Parm<UObject*>(Params, L"WorldContextObject"), Parm<FFortAIAssignmentIdentifier>(Params, L"AssignmentIdentifier"), Parm<TStructArray<FFortAIGoalInfo>>(Params, L"GoalInfos"));
+}
+
+DEFINE_FUNCTION(AFortAIGoalManager::execRemoveGoalFromWorldAssignment)
+{
+    Reflection::FParams Params(StaticFunction_RemoveGoalFromWorldAssignment(), true);
+    Params.Step(TheStack);
+    RemoveGoalFromWorldAssignment(Parm<UObject*>(Params, L"WorldContextObject"), Parm<FFortAIAssignmentIdentifier>(Params, L"AssignmentIdentifier"), Parm<FFortAIGoalInfo>(Params, L"GoalInfo"));
+}
+
+DEFINE_FUNCTION(AFortAIGoalManager::execRemoveGoalsFromWorldAssignment)
+{
+    Reflection::FParams Params(StaticFunction_RemoveGoalsFromWorldAssignment(), true);
+    Params.Step(TheStack);
+    RemoveGoalsFromWorldAssignment(Parm<UObject*>(Params, L"WorldContextObject"), Parm<FFortAIAssignmentIdentifier>(Params, L"AssignmentIdentifier"), Parm<TStructArray<FFortAIGoalInfo>>(Params, L"GoalInfos"));
+}
+
+DEFINE_FUNCTION(AFortAIGoalManager::execCreateWorldAssignment)
+{
+    Reflection::FParams Params(StaticFunction_CreateWorldAssignment(), true);
+    Params.Step(TheStack);
+    FFortAIAssignmentIdentifier& Identifier = Parm<FFortAIAssignmentIdentifier>(Params, L"WorldAssignmentIdentifier");
+    const EAssignmentCreationResult Result = CreateWorldAssignment(Parm<UObject*>(Params, L"WorldContextObject"), Identifier, Parm<UFortAIAssignmentSettings*>(Params, L"AssignmentSettings"), Parm<UClass*>(Params, L"GoalProvider"));
+    FFortAIAssignmentIdentifier::StaticStruct()->CopyScriptStruct(Params.GetSteppedAddress(L"AssignmentIdentifier"), &Identifier);
+    *static_cast<uint8_t*>(Params.GetSteppedAddress(L"CreationResult")) = Result;
+}
+
+DEFINE_FUNCTION(AFortAIGoalManager::execRemoveWorldAssignment)
+{
+    Reflection::FParams Params(StaticFunction_RemoveWorldAssignment(), true);
+    Params.Step(TheStack);
+    RemoveWorldAssignment(Parm<UObject*>(Params, L"WorldContextObject"), Parm<FFortAIAssignmentIdentifier>(Params, L"AssignmentIdentifier"));
+}
+
 UObject* AFortAIGoalManager::FindAssignment(const FFortAIAssignmentIdentifier& Identifier, UObject* EncounterInfo)
 {
+    if (IsFolded())
+    {
+        TArray<UObject*>* const Assignments = AssignmentListOf(Identifier, Cast<UFortAIEncounterInfo>(EncounterInfo));
+        return Assignments ? FindAssignmentInList(Identifier, *Assignments) : nullptr;
+    }
     if (!Natives::AFortAIGoalManager_FindAssignmentInList)
     {
         return nullptr;
@@ -771,7 +1080,7 @@ UObject* AFortAIGoalManager::FindOrCreateAssignmentForAI(const FFortAIAssignment
 {
     const EAssignmentType Type = Identifier.AssignmentType;
     UObject* const EncounterInfo = Type == EAssignmentType::GetEncounter() ? AI->GetEncounterInfo() : nullptr;
-    if (!Natives::AFortAIGoalManager_FindOrCreateAssignment || !Member_DefaultEncounterAssignmentSettings.IsAvailable() || !Member_DefaultEnemyAssignmentSettings.IsAvailable())
+    if ((!Natives::AFortAIGoalManager_FindOrCreateAssignment && !IsFolded()) || !Member_DefaultEncounterAssignmentSettings.IsAvailable() || !Member_DefaultEnemyAssignmentSettings.IsAvailable())
     {
         return FindAssignment(Identifier, EncounterInfo);
     }
@@ -780,6 +1089,11 @@ UObject* AFortAIGoalManager::FindOrCreateAssignmentForAI(const FFortAIAssignment
     if (!Settings)
     {
         Settings = Type == EAssignmentType::GetEnemy() ? DefaultEnemyAssignmentSettings : DefaultEncounterAssignmentSettings;
+    }
+    if (IsFolded())
+    {
+        EAssignmentCreationResult Result = EAssignmentCreationResult::GetAssignmentNotFoundOrCreated();
+        return FindOrCreateAssignment(Identifier, Cast<UFortAIEncounterInfo>(EncounterInfo), Settings, OptionalGoalProvider, Result);
     }
     uint8_t CreationResult = 0;
     return Natives::AFortAIGoalManager_FindOrCreateAssignment(reinterpret_cast<UObject*>(this), reinterpret_cast<UObject*>(static_cast<AController*>(AI)), &Identifier, EncounterInfo,
@@ -798,6 +1112,20 @@ void AFortAIGoalManager::HookCallSites()
     std::vector<uint8_t*> DirectorCalls;
     std::vector<uint8_t*> EncounterCalls;
     const std::vector<uint8_t*> GoalManagerCalls = Finder::GoalManagerGetCurrentCalls(GoalManagerVTable, DirectorVTable, StaticClass()->GetPropertiesSize(), AFortAIDirector::StaticClass()->GetPropertiesSize(), AActor::StaticClass()->GetPropertiesSize(), Natives::UObject_GetWorldIndex, UFortAIEncounterInfo::EncounterAssignmentsOffset(), Stub, DirectorCalls, EncounterCalls);
+    const auto DefaultVTable = [](UClass* Class) -> void**
+    {
+        UObject* const Default = Class ? Class->GetDefaultObject(false) : nullptr;
+        return Default ? *reinterpret_cast<void***>(Default) : nullptr;
+    };
+    if (!Stub && UFortAIAssignment::GoalsOffset() >= 0 && FAIAssignmentInfo::StaticStruct() && FAIAssignmentInfo::StaticStruct()->GetStructureSize() == sizeof(FActiveAIAssignment)
+        && Finder::ResolveFoldedGoalManagerLive(GoalManagerVTable, DefaultVTable(AActor::StaticClass()), DefaultVTable(UAIGoalComponent::StaticClass()), DefaultVTable(UActorComponent::StaticClass()), CombinedQueriesOffset(),
+            FAIAssignmentInfo::WaitingForQueryResponseOffset()))
+    {
+        Natives::UFortAIAssignment_Goals = UFortAIAssignment::GoalsOffset();
+        UFortAIEncounterInfo::HookEncounterAssignments();
+        UAIGoalComponent::HookVTables();
+        return;
+    }
     // Read before the calls are redirected: the encounter's CreateEncounterAssignment asks for the goal manager first.
     UFunction* const CreateEncounterAssignment = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortAIEncounterInfo:CreateEncounterAssignment");
     bEncounterSettingsFolded = Stub && CreateEncounterAssignment && !Finder::FirstCallInImplementation(CreateEncounterAssignment, Stub);

@@ -26,6 +26,7 @@
 #include "Pawns/FortPawn.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
+#include "Templates/Tuple.h"
 #include "TimerManager.h"
 #include "UI/FrontEnd/FortMissionGenerator.h"
 #include "UObject/StructOnScope.h"
@@ -643,18 +644,27 @@ void AFortGameStateZone::HookApplyWaveBasedModifiers()
 {
 #if WITH_SERVER_CODE
     // 3.0 to 4.5 have the library's without bDeferTemporaryModifiers, for a Horde that wasn't out yet.
-    for (const auto& [Function, Name] : { TPair<UFunction*, const wchar_t*>{ AFortMission::FindStaticFunction_ApplyTieredModifierSet(), L"AFortMission::ApplyTieredModifierSet" },
-             TPair<UFunction*, const wchar_t*>{ UFortDeployableBaseLibrary::FindStaticFunction_ApplyTieredModifierSet(), L"UFortDeployableBaseLibrary::ApplyTieredModifierSet" } })
+    for (const auto& [Function, Native, Name] : { MakeTuple(AFortMission::FindStaticFunction_ApplyTieredModifierSet(), &AFortMission::execApplyTieredModifierSet, L"AFortMission::ApplyTieredModifierSet"),
+             MakeTuple(UFortDeployableBaseLibrary::FindStaticFunction_ApplyTieredModifierSet(), &UFortDeployableBaseLibrary::execApplyTieredModifierSet, L"UFortDeployableBaseLibrary::ApplyTieredModifierSet") })
     {
         if (!Function || !Function->FindPropertyByName(FName(L"bDeferTemporaryModifiers", FNAME_Find)))
         {
             continue;
         }
         uint8_t* const Call = Finder::SharedEmptyCallInImplementation(Function);
-        if (!Call || !FTieredModifierSetData::IsAvailable() || !FActiveGameplayModifier::IsAvailable() || !FActiveGameplayModifierArray::IsAvailable() || !Member_ActiveGameplayModifiers.IsAvailable()
+        // 16.00 (CL-15685441) inlines both into their execs, whose calls are gone: the UFunctions get Core's natives.
+        const bool bInlined = !Call && Finder::HasColdPieces() && (Natives::FFrame_Step || Finder::ResolveScriptFrame());
+        if ((!Call && !bInlined) || !FTieredModifierSetData::IsAvailable() || !FActiveGameplayModifier::IsAvailable() || !FActiveGameplayModifierArray::IsAvailable() || !Member_ActiveGameplayModifiers.IsAvailable()
             || !Member_GlobalEnvironmentAbilityActor.IsAvailable() || !FindStaticFunction_RegisterGameplayModifier() || !FindStaticFunction_UnregisterGameplayModifier())
         {
-            UE_LOG(LogFort, Error, TEXT("Finder: AFortGameStateZone::ApplyWaveBasedModifiers: %s's stripped call %s, its waves have no modifiers"), Name, Call ? L"found, but a member is missing" : L"not found");
+            UE_LOG(LogFort, Error, TEXT("Finder: AFortGameStateZone::ApplyWaveBasedModifiers: %s's stripped call %s, its waves have no modifiers"), Name, Call || bInlined ? L"found, but a member is missing" : L"not found");
+            continue;
+        }
+        if (bInlined)
+        {
+            Function->SetNativeFunc(Native);
+            UE_LOG(LogFort, Log, TEXT("Hook %s: native (random lists: missions +0x%llX, deployable bases +0x%llX)"), Name, static_cast<uint64_t>(Finder::MissionModifiersRRVOffset()),
+                static_cast<uint64_t>(Finder::DeployableBaseManagerModifiersRRVOffset()));
             continue;
         }
         Hooks::RedirectCall(Name, Call, reinterpret_cast<void*>(&ApplyWaveBasedModifiersCall));

@@ -1,5 +1,9 @@
 #include "pch.h"
 #include "AI/FortAIEncounterInfo.h"
+#include "AI/FortAIDirector.h"
+#include "AI/FortAIGoalManager.h"
+#include "Building/BuildingActor.h"
+#include "Engine/World.h"
 #include "Finder.h"
 #include "FortKismetLibrary.h"
 #include "Hooks.h"
@@ -7,7 +11,9 @@
 #include "Items/FortLootPackage.h"
 #include "Natives.h"
 #include "Pawns/FortAIPawn.h"
+#include "Pawns/FortPawn.h"
 #include "ReflectionParams.h"
+#include "Templates/Casts.h"
 #include "Logging/LogMacros.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortAI, Log, All);
@@ -286,4 +292,123 @@ void UFortAIEncounterInfo::PickPawnUpgradeCall(const FFortAISpawnGroupUpgrade* U
         Capture->EnemyTags.AppendTags(EnemyTags);
     }
     Natives::FFortAISpawnGroupUpgrade_PickPawnUpgrade(Upgrade, &EnemyTags, NumPlayers, OutPawnUpgrade);
+}
+
+UFortAIAssignment* UFortAIEncounterInfo::GetPrimaryAssignment()
+{
+#if WITH_SERVER_CODE
+    AFortAIGoalManager* const GoalManager = AFortAIGoalManager::GetCurrent(this);
+    if (!GoalManager)
+    {
+        return nullptr;
+    }
+    UScriptStruct* const IdentifierStruct = FFortAIAssignmentIdentifier::StaticStruct();
+    TArray<uint8_t> Storage;
+    Storage.AddZeroed(IdentifierStruct->GetStructureSize());
+    FFortAIAssignmentIdentifier& Identifier = *reinterpret_cast<FFortAIAssignmentIdentifier*>(Storage.GetData());
+    IdentifierStruct->InitializeStruct(&Identifier);
+    Identifier.AssignmentType = EAssignmentType::GetEncounter();
+    Identifier.AssignmentTeam = EFortTeam::GetMonster();
+    UObject* const Assignment = GoalManager->FindAssignment(Identifier, this);
+    IdentifierStruct->DestroyStruct(&Identifier);
+    return static_cast<UFortAIAssignment*>(Assignment);
+#else
+    return nullptr;
+#endif
+}
+
+// 15.50's InitializeEncounter from 0x1FACC12 on. 16.00's (0x4034408) lost the lookup and all of the first branch: it always
+// makes another assignment, which has no goal, after the ones it was started with.
+UFortAIAssignment* UFortAIEncounterInfo::InitializePrimaryAssignmentCall(UFortAIEncounterInfo* This, UFortAIAssignmentSettings* AssignmentSettings, AActor* GoalActor)
+{
+#if WITH_SERVER_CODE
+    UFortAIAssignment* const Assignment = This->GetPrimaryAssignment();
+    if (!Assignment)
+    {
+        UFortAIAssignment* const Created = CreateEncounterAssignmentOG(This, AssignmentSettings, GoalActor);
+        UE_LOG(LogFortAI, Log, TEXT("UFortAIEncounterInfo: %s starts without goals of its own, assignment %s"), *This->GetName(), Created ? *Created->GetName() : TEXT("none"));
+        return Created;
+    }
+
+    TArray<AActor*> GoalActors;
+    for (int32_t Index = 0; Index < Assignment->Goals.Num(); ++Index)
+    {
+        if (UObject* const Actor = static_cast<const FWeakObjectPtr&>(Assignment->Goals[Index].GetGoalInfo().Actor).Get())
+        {
+            GoalActors.Add(reinterpret_cast<AActor*>(Actor));
+        }
+    }
+    if (!Assignment->GetAssignmentSettings())
+    {
+        AFortAIGoalManager* const GoalManager = AFortAIGoalManager::GetCurrent(This);
+        // The enemies' settings where the assignment names no goal.
+        UFortAIAssignmentSettings* Settings = GoalActors.Num() ? nullptr : static_cast<UFortAIAssignmentSettings*>(GoalManager->DefaultEnemyAssignmentSettings);
+        Settings = Settings ? Settings : static_cast<UFortAIAssignmentSettings*>(This->DefaultEncounterAssignmentSettings);
+        Settings = Settings ? Settings : static_cast<UFortAIAssignmentSettings*>(GoalManager->DefaultEncounterAssignmentSettings);
+        Assignment->AssignmentSettings = reinterpret_cast<UObject*>(Settings);
+    }
+    This->TargetObjective = Assignment->Goals.Num() ? reinterpret_cast<AActor*>(static_cast<const FWeakObjectPtr&>(Assignment->Goals[0].GetGoalInfo().Actor).Get()) : nullptr;
+
+    // The goal actors' data managers, through which the damage they take tells on the encounter's intensity.
+    AFortAIDirector* const AIDirector = This->MyAIDirector;
+    UObject* const TrackingSettings = AIDirector ? static_cast<UObject*>(AIDirector->DataTrackingSettings) : nullptr;
+    UProperty* const ManagerClassProperty = TrackingSettings ? TrackingSettings->GetClass()->FindPropertyByName(FName(L"EncounterDataManager", FNAME_Find)) : nullptr;
+    UClass* const ManagerClass = ManagerClassProperty ? *ManagerClassProperty->ContainerPtrToValuePtr<UClass*>(TrackingSettings) : nullptr;
+    UWorld* const World = AIDirector ? AIDirector->GetWorld() : nullptr;
+    UFunction* const OnGoalTakeDamage = FindStaticFunction_OnGoalTakeDamage();
+    if (ManagerClass && World && OnGoalTakeDamage && Finder::ResolveEncounterDataManagerLive(*reinterpret_cast<void***>(ManagerClass->GetDefaultObject()), AActor::StaticClass()->GetPropertiesSize()))
+    {
+        for (AActor* const Goal : GoalActors)
+        {
+            ABuildingActor* const Building = Cast<ABuildingActor>(reinterpret_cast<UObject*>(Goal));
+            AFortPawn* const Pawn = Building ? nullptr : Cast<AFortPawn>(reinterpret_cast<UObject*>(Goal));
+            if (!Building && !Pawn)
+            {
+                continue;
+            }
+            FActorSpawnParameters SpawnParameters;
+            SpawnParameters.Owner = AIDirector;
+            AActor* const Manager = World->SpawnActor(ManagerClass, nullptr, SpawnParameters);
+            if (Manager)
+            {
+                CallVirtual<void>(Manager, Natives::AFortAIDirectorDataManager_InitializeDataManagerIndex, Goal);
+            }
+            This->DataManagers.Add(FFortGoalActorEncounterDataManagerPair{ Goal, Manager });
+            if (Building)
+            {
+                Building->OnDamaged.AddDynamic(This, OnGoalTakeDamage->GetFName());
+            }
+            else
+            {
+                Pawn->OnDamaged.AddDynamic(This, OnGoalTakeDamage->GetFName());
+            }
+        }
+    }
+    AActor* const Target = This->TargetObjective;
+    UObject* const Settings = Assignment->GetAssignmentSettings();
+    UE_LOG(LogFortAI, Log, TEXT("UFortAIEncounterInfo: %s has %d goal(s), first %s, settings %s, %d tracked"), *This->GetName(), Assignment->Goals.Num(), Target ? *reinterpret_cast<UObject*>(Target)->GetName() : TEXT("none"),
+        Settings ? *Settings->GetName() : TEXT("none"), This->DataManagers.Num());
+    return Assignment;
+#else
+    return nullptr;
+#endif
+}
+
+void UFortAIEncounterInfo::HookEncounterAssignments()
+{
+#if WITH_SERVER_CODE
+    // Finder's API (std::vector out parameter), kept by rule.
+    std::vector<uint8_t*> GoalManagerCalls;
+    uint8_t* InitializeEncounterCall = nullptr;
+    if (!Finder::EncounterAssignmentCalls(FindStaticFunction_CreateEncounterAssignment(), GoalManagerCalls, InitializeEncounterCall))
+    {
+        return;
+    }
+    CreateEncounterAssignmentOG = reinterpret_cast<decltype(CreateEncounterAssignmentOG)>(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(InitializeEncounterCall), 1, 5));
+    for (uint8_t* const Call : GoalManagerCalls)
+    {
+        Hooks::RedirectCall(L"UFortAIEncounterInfo::CreateEncounterAssignment AFortAIGoalManager::GetCurrent", Call, reinterpret_cast<void*>(&AFortAIGoalManager::GetCurrent));
+    }
+    Hooks::RedirectCall(L"UFortAIEncounterInfo::InitializeEncounter CreateEncounterAssignment", InitializeEncounterCall, reinterpret_cast<void*>(&InitializePrimaryAssignmentCall));
+#endif
 }

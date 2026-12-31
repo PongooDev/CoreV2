@@ -3,8 +3,10 @@
 #include "Containers/Array.h"
 #include "GameFramework/Actor.h"
 #include "GameplayTagContainer.h"
+#include "UObject/Stack.h"
 
 class AFortMission;
+class EFortRewardType;
 class FText;
 class UFortBadgeItemDefinition;
 class UFortMissionTimerComponent;
@@ -54,6 +56,11 @@ public:
     void BlueprintOnObjectiveEnd(EFortObjectiveStatus Status);
     void SendObjectiveEndedEvent(EFortObjectiveStatus Status);
 
+    // The mission's, while it runs. Core's own where the build's has lost its call (AFortMission::HookCallSites).
+    void GrantRewardsByTag(FGameplayTag RewardTag, EFortRewardType RewardType);
+    DECLARE_FUNCTION(execGrantRewardsByTag);
+
+    static void HookNatives();
     static void HookVTables();
 
 private:

@@ -10,6 +10,7 @@
 #include "StructArray.h"
 #include "UObject/NameTypes.h"
 #include "UObject/Object.h"
+#include "UObject/ScriptDelegates.h"
 
 struct FFortGameplayEffectDeliveryInfo
 {
@@ -30,8 +31,19 @@ public:
     static bool HasPersistentGameplayEffects() { return Member_PersistentGameplayEffects.IsAvailable() && FFortGameplayEffectDeliveryInfo::IsAvailable(); }
 };
 
+class AActor;
+class AFortAIDirector;
 class AFortAIPawn;
+class UFortAIAssignment;
 class UFortAIAssignmentSettings;
+
+// A goal actor of an encounter and the data manager that tracks what happens to it.
+struct FFortGoalActorEncounterDataManagerPair
+{
+    AActor* GoalActor;
+    AActor* EncounterDataManager;
+};
+static_assert(sizeof(FFortGoalActorEncounterDataManagerPair) == 0x10);
 
 struct FFortAIPawnVariantDefinition
 {
@@ -182,8 +194,18 @@ class UFortAIEncounterInfo : public UObject
 {
     DefineUnrealClass(UFortAIEncounterInfo, FortniteGame)
     DefineUFunction(SpawnAIGroup)
+    DefineUFunction(CreateEncounterAssignment)
+    DefineUFunction(OnGoalTakeDamage)
 
 public:
+    DefineOptionalUProperty(AFortAIDirector*, MyAIDirector)
+    DefineOptionalUProperty(AActor*, TargetObjective)
+    DefineUProperty(TArray<FFortGoalActorEncounterDataManagerPair>, DataManagers)
+    DefineUProperty(FMulticastScriptDelegate, OnEncounterEnemySpawned)
+    // AssociatedMission, a weak pointer reflection doesn't have, lies 0x10 before it (16.00: +0x9A0 and +0x9B0).
+    DefineOptionalUProperty(FMulticastScriptDelegate, OnEncounterRampStarted)
+    static bool HasOnEncounterEnemySpawned() { return Member_OnEncounterEnemySpawned.IsAvailable(); }
+    static ptrdiff_t AssociatedMissionOffset() { return Member_OnEncounterRampStarted.IsAvailable() ? Member_OnEncounterRampStarted.GetOffsetChecked() - 0x10 : -1; }
     DefineUProperty(TArray<UObject*>, EncounterAssignments)
     // What an assignment of this encounter that names no settings gets before the goal manager's default.
     DefineOptionalUProperty(UFortAIAssignmentSettings*, DefaultEncounterAssignmentSettings)
@@ -218,8 +240,15 @@ public:
     void RollSpawnGroupUpgradeModifiers(const FGuid& GroupGuid, const FFortAISpawnGroupUpgrade& Upgrade, float DifficultyLevel, const FGameplayTagContainer& EnemyTags);
 
     static void HookCallSites();
+    // 16.00: gives CreateEncounterAssignment its goal manager again, and InitializeEncounter what it did with the primary
+    // assignment.
+    static void HookEncounterAssignments();
+    // The encounter's assignment of the Encounter type without tags (15.50 0x1FAA3F0; Core's name).
+    UFortAIAssignment* GetPrimaryAssignment();
 
 private:
+    static UFortAIAssignment* InitializePrimaryAssignmentCall(UFortAIEncounterInfo* This, UFortAIAssignmentSettings* AssignmentSettings, AActor* GoalActor);
+    static inline UFortAIAssignment* (*CreateEncounterAssignmentOG)(UFortAIEncounterInfo* This, UFortAIAssignmentSettings* AssignmentSettings, AActor* GoalActor) = nullptr;
     static void TryUpgradeSpawnGroupCall(UFortAIEncounterInfo* This, const FGuid& GroupGuid, bool bForEnemySpawner);
     static int32_t GetSpawnGroupCostCall(UFortAISpawnGroup* SpawnGroup, const FFortAISpawnGroupUpgrade* Upgrade, float DifficultyLevel, int32_t NumPlayers);
     static void PickPawnUpgradeCall(const FFortAISpawnGroupUpgrade* Upgrade, const FGameplayTagContainer& EnemyTags, int32_t NumPlayers, void* OutPawnUpgrade);

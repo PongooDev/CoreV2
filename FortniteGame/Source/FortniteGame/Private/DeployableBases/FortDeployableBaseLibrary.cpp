@@ -454,6 +454,38 @@ DEFINE_FUNCTION(UFortDeployableBaseLibrary::execResetDeployableBaseHordePlayerIn
     P_NATIVE_END;
 }
 
+// 15.50's (0x2FD3C80), 16.00's is inlined into its exec (0x4D38C94) and has lost its call.
+void UFortDeployableBaseLibrary::ApplyTieredModifierSet(UObject* WorldContextObject, const TStructArray<FTieredModifierSetData>& ModifierSetData, int32_t Tier, int32_t WaveNum, bool bDeferTemporaryModifiers, TArray<FActiveGameplayModifierHandle>& OutAppliedModifiers)
+{
+#if WITH_SERVER_CODE
+    AFortDeployableBaseManager* const Manager = ModifierSetData.Num() > 0 ? AFortDeployableBaseManager::GetCurrent(WorldContextObject) : nullptr;
+    UWorld* const World = Manager ? Manager->GetWorld() : nullptr;
+    AFortGameStateZone* const GameStateZone = World ? Cast<AFortGameStateZone>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    if (GameStateZone)
+    {
+        const ptrdiff_t RandomList = Finder::DeployableBaseManagerModifiersRRVOffset();
+        GameStateZone->ApplyWaveBasedModifiers(ModifierSetData, Tier, WaveNum, bDeferTemporaryModifiers, RandomList > 0 ? reinterpret_cast<FFortBuildingRandomList*>(reinterpret_cast<uint8_t*>(Manager) + RandomList) : nullptr, OutAppliedModifiers);
+    }
+#endif
+}
+
+DEFINE_FUNCTION(UFortDeployableBaseLibrary::execApplyTieredModifierSet)
+{
+    P_GET_OBJECT(UObject, Z_Param_WorldContextObject);
+    TStructArray<FTieredModifierSetData> Z_Param_ModifierSetDataTemp{};
+    const TStructArray<FTieredModifierSetData>& Z_Param_Out_ModifierSetData = P_STACK.StepCompiledInRef<UArrayProperty, TStructArray<FTieredModifierSetData>>(&Z_Param_ModifierSetDataTemp);
+    P_GET_PROPERTY(UIntProperty, Z_Param_Tier);
+    P_GET_PROPERTY(UIntProperty, Z_Param_WaveNum);
+    P_GET_UBOOL(Z_Param_bDeferTemporaryModifiers);
+    TArray<FActiveGameplayModifierHandle> Z_Param_OutAppliedModifiersTemp;
+    TArray<FActiveGameplayModifierHandle>& Z_Param_Out_OutAppliedModifiers = P_STACK.StepCompiledInRef<UArrayProperty, TArray<FActiveGameplayModifierHandle>>(&Z_Param_OutAppliedModifiersTemp);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    ApplyTieredModifierSet(Z_Param_WorldContextObject, Z_Param_Out_ModifierSetData, Z_Param_Tier, Z_Param_WaveNum, Z_Param_bDeferTemporaryModifiers, Z_Param_Out_OutAppliedModifiers);
+    P_NATIVE_END;
+    Z_Param_ModifierSetDataTemp.Empty();
+}
+
 void UFortDeployableBaseLibrary::HookNatives()
 {
     // Only 5.0's deployable base library has these, and only where the exec's native call is a stub (stripped).
@@ -480,7 +512,7 @@ void UFortDeployableBaseLibrary::HookNatives()
     {
         UFunction* const Function = Entry.Function;
         uint8_t* Call = Function ? Finder::ImplementationCall(Function) : nullptr;
-        if (!Call || !Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(Call), 1, 5)))
+        if (!Finder::ExecHasNoBody(Function) && (!Call || !Finder::IsStubFunction(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(Call), 1, 5))))
         {
             if (Function)
             {

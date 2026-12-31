@@ -160,6 +160,7 @@
 #include "AI/FortBTTask_SetFrustrationDiscouragement.h"
 #include "AI/FortQueryContexts.h"
 #include "AI/FortQueryGenerators.h"
+#include "AI/FortQueryTests.h"
 #include "Missions/FortObjectiveBase.h"
 #include "Items/FortSchematicItem.h"
 #include "Items/FortQuickBars.h"
@@ -822,6 +823,8 @@ static void InstallHooks()
         AFortPlayerController::HookDropItemsOnPawnDestruction();
         AFortAIGoalManager::HookCallSites();
         AFortAIGoalManager::HookNatives();
+        AFortMission::HookEncounterAssignmentNatives();
+        AFortAIDirector::HookNatives();
         UFortAIEncounterInfo::HookCallSites();
         UFortBTTask_SetFrustrationDiscouragement::HookVTables();
         UFortQueryGenerator_Enemies::HookVTables();
@@ -829,6 +832,7 @@ static void InstallHooks()
         UFortQueryContext_EncounterPrimaryAssignmentGoals::HookVTables();
         // After the two above, which find the EQS slots and the goal checks these need.
         UFortQueryGenerator_AssignmentGoal::HookVTables();
+        UFortQueryTest_HasNearbyEncounterGoals::HookVTables();
         UFortQueryContext_AllGoals::HookVTables();
         UFortBTContext_SuppressGoalUpdate::HookVTables();
         AFortAIPawn::HookVTables();

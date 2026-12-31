@@ -100,6 +100,7 @@
 #include "Player/FortCheatManagerSTW.h"
 #include "Player/FortCheatManager_Quests.h"
 #include "Player/FortControllerComponent_Collections.h"
+#include "Player/FortControllerComponent_InventoryService.h"
 #include "Player/FortControllerComponent_TransientQuests.h"
 #include "Player/FortPlayerController.h"
 #include "Player/FortPlayerState.h"
@@ -922,6 +923,8 @@ static constexpr FCoreCheat CoreCheats[] = {
     { L"Items", L"ListWeapons", L"listweapons", L"item names (listammo, listtraps)", ECheatMode::Both },
     { L"Items", nullptr, L"clearequippeditem", L"remove the item you hold", ECheatMode::Both },
     { L"Items", nullptr, L"infiniteconsumables [on | off]", L"potions, medkits, grenades aren't used up", ECheatMode::Both },
+    { L"Items", L"GiveGlobalCurrency", L"giveglobalcurrency <amount>", L"gold bars, kept on your account", ECheatMode::BattleRoyale },
+    { L"Items", L"RemoveGlobalCurrency", L"removeglobalcurrency <amount>", L"take gold bars away, off your account too", ECheatMode::BattleRoyale },
     { L"Player", L"God", L"god", L"invulnerable, toggles", ECheatMode::Both },
     { L"Player", nullptr, L"unlimitedhealth [on | off]", L"take no damage", ECheatMode::Both },
     { L"Player", L"ToggleInfiniteStamina", L"infinitestamina", L"stamina never runs out, toggles", ECheatMode::SaveTheWorld },
@@ -9189,6 +9192,35 @@ void UFortCheatManager::TeleportToBountyTarget()
 #endif
 }
 
+// Both empty in the builds that have bars (15.21: the shared exec 0xBB3490).
+void UFortCheatManager::GiveGlobalCurrency(int32_t Amount)
+{
+#if WITH_SERVER_CODE
+    UFortControllerComponent_InventoryService* const InventoryService = UFortControllerComponent_InventoryService::GetInventoryServiceComponent(GetPlayerController());
+    if (!InventoryService || !LivePawnOf(GetPlayerController()) || Amount <= 0)
+    {
+        Reply(Amount <= 0 ? TEXT("Usage: giveglobalcurrency <amount>") : TEXT("You have no pawn to hold bars"));
+        return;
+    }
+    InventoryService->ModifyGlobalCurrency(Amount);
+    Reply(FString::Printf(TEXT("You have %d bars"), InventoryService->GetGlobalCurrencyBalance()));
+#endif
+}
+
+void UFortCheatManager::RemoveGlobalCurrency(int32_t Amount)
+{
+#if WITH_SERVER_CODE
+    UFortControllerComponent_InventoryService* const InventoryService = UFortControllerComponent_InventoryService::GetInventoryServiceComponent(GetPlayerController());
+    if (!InventoryService || Amount <= 0)
+    {
+        Reply(Amount <= 0 ? TEXT("Usage: removeglobalcurrency <amount>") : TEXT("You have no bars here"));
+        return;
+    }
+    InventoryService->ModifyGlobalCurrency(-FMath::Min(Amount, InventoryService->GetGlobalCurrencyBalance()));
+    Reply(FString::Printf(TEXT("You have %d bars"), InventoryService->GetGlobalCurrencyBalance()));
+#endif
+}
+
 void UFortCheatManager::DBNO()
 {
 #if WITH_SERVER_CODE
@@ -9525,6 +9557,24 @@ DEFINE_FUNCTION(UFortCheatManager::execCollection_NpcBulkUpdateCollections)
     P_NATIVE_END;
 }
 
+DEFINE_FUNCTION(UFortCheatManager::execGiveGlobalCurrency)
+{
+    P_GET_PROPERTY(UIntProperty, Z_Param_Amount);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UFortCheatManager*>(Context)->GiveGlobalCurrency(Z_Param_Amount);
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(UFortCheatManager::execRemoveGlobalCurrency)
+{
+    P_GET_PROPERTY(UIntProperty, Z_Param_Amount);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UFortCheatManager*>(Context)->RemoveGlobalCurrency(Z_Param_Amount);
+    P_NATIVE_END;
+}
+
 DEFINE_FUNCTION(UFortCheatManager::execCheatMountExitVan)
 {
     P_FINISH;
@@ -9812,6 +9862,8 @@ TArray<TTuple<UFunction*, FNativeFuncPtr, const wchar_t*>> UFortCheatManager::Re
         MakeTuple(FindStaticFunction_Collection_NpcBulkUpdateCollections(), &execCollection_NpcBulkUpdateCollections, L"UFortCheatManager::Collection_NpcBulkUpdateCollections"),
         MakeTuple(FindStaticFunction_SetVehicleFuel(), &execSetVehicleFuel, L"UFortCheatManager::SetVehicleFuel"),
         MakeTuple(FindStaticFunction_Collection_ShowNpcCount(), &execCollection_ShowNpcCount, L"UFortCheatManager::Collection_ShowNpcCount"),
+        MakeTuple(FindStaticFunction_GiveGlobalCurrency(), &execGiveGlobalCurrency, L"UFortCheatManager::GiveGlobalCurrency"),
+        MakeTuple(FindStaticFunction_RemoveGlobalCurrency(), &execRemoveGlobalCurrency, L"UFortCheatManager::RemoveGlobalCurrency"),
     };
 }
 

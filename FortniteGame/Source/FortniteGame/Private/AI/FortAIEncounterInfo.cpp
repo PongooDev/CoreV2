@@ -3,6 +3,7 @@
 #include "AI/FortAIDirector.h"
 #include "AI/FortAIGoalManager.h"
 #include "Building/BuildingActor.h"
+#include "Building/BuildingRift.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "FortKismetLibrary.h"
@@ -331,13 +332,7 @@ UFortAIAssignment* UFortAIEncounterInfo::InitializePrimaryAssignmentCall(UFortAI
     }
 
     TArray<AActor*> GoalActors;
-    for (int32_t Index = 0; Index < Assignment->Goals.Num(); ++Index)
-    {
-        if (UObject* const Actor = static_cast<const FWeakObjectPtr&>(Assignment->Goals[Index].GetGoalInfo().Actor).Get())
-        {
-            GoalActors.Add(reinterpret_cast<AActor*>(Actor));
-        }
-    }
+    Assignment->GetGoalActors(GoalActors);
     if (!Assignment->GetAssignmentSettings())
     {
         AFortAIGoalManager* const GoalManager = AFortAIGoalManager::GetCurrent(This);
@@ -410,5 +405,48 @@ void UFortAIEncounterInfo::HookEncounterAssignments()
         Hooks::RedirectCall(L"UFortAIEncounterInfo::CreateEncounterAssignment AFortAIGoalManager::GetCurrent", Call, reinterpret_cast<void*>(&AFortAIGoalManager::GetCurrent));
     }
     Hooks::RedirectCall(L"UFortAIEncounterInfo::InitializeEncounter CreateEncounterAssignment", InitializeEncounterCall, reinterpret_cast<void*>(&InitializePrimaryAssignmentCall));
+
+    if (uint8_t* const SpawnTransformCall = ABuildingRift::HasSpawnUsingRiftRotation() ? Finder::EncounterSpawnTransformCall(ABuildingRift::SpawnUsingRiftRotationOffset()) : nullptr)
+    {
+        FindSpawnTransformOG = reinterpret_cast<decltype(FindSpawnTransformOG)>(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(SpawnTransformCall), 1, 5));
+        Hooks::RedirectCall(L"UFortAIEncounterInfo's spawn transform", SpawnTransformCall, reinterpret_cast<void*>(&FindSpawnTransformCall));
+    }
 #endif
+}
+
+bool UFortAIEncounterInfo::GetPrimaryGoalsCenter(FVector& OutCenter)
+{
+    OutCenter = FVector(0.0f, 0.0f, 0.0f);
+    TArray<AActor*> GoalActors;
+    if (UFortAIAssignment* const Assignment = GetPrimaryAssignment())
+    {
+        Assignment->GetGoalActors(GoalActors);
+    }
+    for (AActor* const Goal : GoalActors)
+    {
+        OutCenter = OutCenter + Goal->GetTransform().GetLocation();
+    }
+    if (GoalActors.Num() > 0)
+    {
+        OutCenter = OutCenter * (1.0f / static_cast<float>(GoalActors.Num()));
+    }
+    return GoalActors.Num() > 0;
+}
+
+// 16.00 kept what 15.50 does for an encounter without goals: a random direction, or away from the rift. With goals the pawn
+// faces their middle, unless its rift gives the direction.
+bool UFortAIEncounterInfo::FindSpawnTransformCall(UFortAIEncounterInfo* This, void* SpawnGroup, uint8_t* SpawnPoint)
+{
+    const bool bFound = FindSpawnTransformOG(This, SpawnGroup, SpawnPoint);
+#if WITH_SERVER_CODE
+    // The spawn point's location, rotation and rift (16.00: movsd [rbx+14h], [rbx+20h]; mov [rbx+30h], rax). It has no rift where
+    // the encounter names its places.
+    ABuildingRift* const Rift = bFound ? Cast<ABuildingRift>(*reinterpret_cast<UObject**>(SpawnPoint + 0x30)) : nullptr;
+    FVector Center;
+    if (bFound && !(Rift && Rift->bSpawnUsingRiftRotation) && This->GetPrimaryGoalsCenter(Center))
+    {
+        *reinterpret_cast<FRotator*>(SpawnPoint + 0x20) = (Center - *reinterpret_cast<const FVector*>(SpawnPoint + 0x14)).Rotation();
+    }
+#endif
+    return bFound;
 }

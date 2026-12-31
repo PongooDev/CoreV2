@@ -1,6 +1,8 @@
 #include "pch.h"
 #include "AI/FortQueryContexts.h"
+#include "AI/FortAIEncounterInfo.h"
 #include "AI/FortAIGoalManager.h"
+#include "ReflectionParams.h"
 #include "Containers/ScriptArray.h"
 #include "Containers/Set.h"
 #include "Containers/UnrealString.h"
@@ -230,4 +232,149 @@ void UFortQueryContext_EncounterPrimaryAssignmentGoals::ProvideContextHK(UFortQu
 void UFortQueryContext_GoalProviderRootAssignmentGoals::ProvideContextHK(UFortQueryContext_GoalProviderRootAssignmentGoals* This, void* QueryInstance, void* ContextData)
 {
     This->ProvideContext(QueryInstance, ContextData);
+}
+
+// The encounter itself or its rift manager's.
+static UFortAIEncounterInfo* QueryEncounterOf(void* QueryInstance)
+{
+    static UClass* const RiftManagerClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortAIEncounterRiftManager");
+    UObject* const QueryOwner = QueryOwnerOf(QueryInstance);
+    if (QueryOwner && RiftManagerClass && QueryOwner->IsA(RiftManagerClass))
+    {
+        void* const EncounterInfoOwner = Natives::UObject_GetInterfaceAddress(QueryOwner, UFortAIEncounterInfoOwnerInterface::StaticClass());
+        return EncounterInfoOwner ? Cast<UFortAIEncounterInfo>(CallVirtual<UObject*>(EncounterInfoOwner, Natives::IFortAIEncounterInfoOwnerInterface_GetEncounterInfoIndex)) : nullptr;
+    }
+    return Cast<UFortAIEncounterInfo>(QueryOwner);
+}
+
+// UEnvQueryItemType_Point's and UEnvQueryItemType_Actor's SetContextHelper: FEnvQueryContextData's ValueType, NumValues, RawData.
+static void SetContextValues(void* ContextData, const wchar_t* ItemType, const void* Values, int32_t NumValues, int32_t ValueSize)
+{
+    struct FEnvQueryContextData
+    {
+        UClass* ValueType;
+        int32_t NumValues;
+        TArray<uint8_t> RawData;
+    };
+    FEnvQueryContextData& Data = *static_cast<FEnvQueryContextData*>(ContextData);
+    Data.ValueType = FindObject<UClass>(nullptr, ItemType);
+    Data.NumValues = NumValues;
+    Data.RawData.Empty();
+    Data.RawData.AddZeroed(NumValues * ValueSize);
+    if (NumValues > 0)
+    {
+        FMemory::Memcpy(Data.RawData.GetData(), Values, static_cast<size_t>(NumValues) * ValueSize);
+    }
+}
+
+static void SetActorContext(void* ContextData, const TArray<AActor*>& Actors)
+{
+    TArray<FWeakObjectPtr> Values;
+    for (AActor* const Actor : Actors)
+    {
+        Values.Add(FWeakObjectPtr(reinterpret_cast<UObject*>(Actor)));
+    }
+    SetContextValues(ContextData, L"/Script/AIModule.EnvQueryItemType_Actor", Values.GetData(), Values.Num(), sizeof(FWeakObjectPtr));
+}
+
+void UFortQueryContext_EncounterGoalsCenterLocation::ProvideContext(void* QueryInstance, void* ContextData) const
+{
+#if WITH_SERVER_CODE
+    // FNavLocation.
+    struct
+    {
+        FVector Location;
+        uint64_t NodeRef = 0;
+    } Point;
+    static_assert(sizeof(Point) == 0x18);
+    UFortAIEncounterInfo* const Encounter = QueryEncounterOf(QueryInstance);
+    if (Encounter && Encounter->GetPrimaryGoalsCenter(Point.Location))
+    {
+        SetContextValues(ContextData, L"/Script/AIModule.EnvQueryItemType_Point", &Point, 1, sizeof(Point));
+    }
+#endif
+}
+
+void UFortQueryContext_EncounterGoalsOnGround::ProvideContext(void* QueryInstance, void* ContextData) const
+{
+#if WITH_SERVER_CODE
+    UFortAIEncounterInfo* const Encounter = QueryEncounterOf(QueryInstance);
+    if (!Encounter)
+    {
+        return;
+    }
+    TArray<AActor*> GoalActors;
+    if (UFortAIAssignment* const Assignment = Encounter->GetPrimaryAssignment())
+    {
+        Assignment->GetGoalActors(GoalActors);
+    }
+    for (int32_t Index = GoalActors.Num() - 1; Index >= 0; --Index)
+    {
+        // IFortAIEncounterTargetInterface's event.
+        UObject* const Goal = reinterpret_cast<UObject*>(GoalActors[Index]);
+        UFunction* const IsFloatingTarget = Goal->FindFunction(FName(L"IsFloatingTarget", FNAME_Find));
+        if (!IsFloatingTarget)
+        {
+            continue;
+        }
+        Reflection::FParams Params(IsFloatingTarget, true);
+        Params.Call(Goal);
+        const uint8_t* const Floating = static_cast<const uint8_t*>(Params.GetAddress(L"ReturnValue"));
+        if (Floating && (*Floating & 1))
+        {
+            GoalActors.RemoveAt(Index);
+        }
+    }
+    SetActorContext(ContextData, GoalActors);
+#endif
+}
+
+void UFortQueryContext_EncounterGoalsCenterLocation::ProvideContextHK(UFortQueryContext_EncounterGoalsCenterLocation* This, void* QueryInstance, void* ContextData)
+{
+    This->ProvideContext(QueryInstance, ContextData);
+}
+
+void UFortQueryContext_EncounterGoalsOnGround::ProvideContextHK(UFortQueryContext_EncounterGoalsOnGround* This, void* QueryInstance, void* ContextData)
+{
+    This->ProvideContext(QueryInstance, ContextData);
+}
+
+void UFortQueryContext_EncounterTargetObjective::ProvideContextHK(UFortQueryContext_EncounterTargetObjective* This, void* QueryInstance, void* ContextData)
+{
+#if WITH_SERVER_CODE
+    UFortAIEncounterInfo* const Encounter = QueryEncounterOf(QueryInstance);
+    if (UFortAIAssignment* const Assignment = Encounter ? Encounter->GetPrimaryAssignment() : nullptr)
+    {
+        TArray<AActor*> GoalActors;
+        Assignment->GetGoalActors(GoalActors);
+        SetActorContext(ContextData, GoalActors);
+        return;
+    }
+#endif
+    ProvideContextOG(This, QueryInstance, ContextData);
+}
+
+void UFortQueryContext_EncounterGoalsCenterLocation::HookVTables()
+{
+#if WITH_SERVER_CODE
+    const int32_t Index = Natives::UEnvQueryContext_ProvideContextIndex;
+    if (!AFortAIGoalManager::IsFolded() || Index < 0 || Natives::FEnvQueryInstance_Owner < 0 || !Natives::UObject_GetInterfaceAddress || Natives::IFortAIEncounterInfoOwnerInterface_GetEncounterInfoIndex < 0)
+    {
+        return;
+    }
+    const auto VTableOf = [](UClass* Class) { return Class && Class->GetDefaultObject(false) ? *reinterpret_cast<void***>(Class->GetDefaultObject(false)) : nullptr; };
+    void** const Center = VTableOf(StaticClass());
+    void** const OnGround = VTableOf(UFortQueryContext_EncounterGoalsOnGround::StaticClass());
+    void** const TargetObjective = VTableOf(UFortQueryContext_EncounterTargetObjective::StaticClass());
+    // 16.00 0x4088464 has no more than the query owner's casts: push rbx; sub rsp, 20h, so it doesn't even keep ContextData.
+    if (!Center || !OnGround || !TargetObjective || !Finder::BodyIs(reinterpret_cast<uintptr_t>(Center[Index]), { 0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x44, 0x8B, 0x4A }))
+    {
+        UE_LOG(LogFortAI, Log, TEXT("UFortQueryContext_EncounterGoalsCenterLocation::ProvideContext isn't the folded one, the encounters' goal contexts are left as the build has them"));
+        return;
+    }
+    Hooks::SwapVTable(L"UFortQueryContext_EncounterGoalsCenterLocation::ProvideContext", Center, Index, reinterpret_cast<void*>(&ProvideContextHK));
+    Hooks::SwapVTable(L"UFortQueryContext_EncounterGoalsOnGround::ProvideContext", OnGround, Index, reinterpret_cast<void*>(&UFortQueryContext_EncounterGoalsOnGround::ProvideContextHK));
+    UFortQueryContext_EncounterTargetObjective::ProvideContextOG = reinterpret_cast<decltype(UFortQueryContext_EncounterTargetObjective::ProvideContextOG)>(TargetObjective[Index]);
+    Hooks::SwapVTable(L"UFortQueryContext_EncounterTargetObjective::ProvideContext", TargetObjective, Index, reinterpret_cast<void*>(&UFortQueryContext_EncounterTargetObjective::ProvideContextHK));
+#endif
 }

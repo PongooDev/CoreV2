@@ -14,6 +14,11 @@ class ABuildingRift : public ABuildingActor
     DefineUFunction(BlueprintHideRift)
 
 public:
+    // A pawn faces as the rift does, not its encounter's goals.
+    DefineUProperty(bool, bSpawnUsingRiftRotation)
+    static bool HasSpawnUsingRiftRotation() { return StaticClass() && Member_bSpawnUsingRiftRotation.IsAvailable(); }
+    static int32_t SpawnUsingRiftRotationOffset() { return static_cast<int32_t>(Member_bSpawnUsingRiftRotation.GetOffsetChecked()); }
+
     // How far around the rift its spawn slots are searched for (EnvironmentQuery's radius).
     DefineUProperty(float, QueryRadius)
     // The overlap sphere a pawn starts the rift's encounter in, and its radius by level: BeginPlay sizes it at the game's

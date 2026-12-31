@@ -243,10 +243,15 @@ public:
     // 16.00: gives CreateEncounterAssignment its goal manager again, and InitializeEncounter what it did with the primary
     // assignment.
     static void HookEncounterAssignments();
+    // The middle of the primary assignment's goal actors, false without one (15.50 0x1FA7320; the name is Core's).
+    bool GetPrimaryGoalsCenter(FVector& OutCenter);
     // The encounter's assignment of the Encounter type without tags (15.50 0x1FAA3F0; Core's name).
     UFortAIAssignment* GetPrimaryAssignment();
 
 private:
+    // Where a pawn spawns and which way it faces (15.50 0x1FAB2B0, 16.00 0x4033114).
+    static bool FindSpawnTransformCall(UFortAIEncounterInfo* This, void* SpawnGroup, uint8_t* SpawnPoint);
+    static inline bool (*FindSpawnTransformOG)(UFortAIEncounterInfo* This, void* SpawnGroup, uint8_t* SpawnPoint) = nullptr;
     static UFortAIAssignment* InitializePrimaryAssignmentCall(UFortAIEncounterInfo* This, UFortAIAssignmentSettings* AssignmentSettings, AActor* GoalActor);
     static inline UFortAIAssignment* (*CreateEncounterAssignmentOG)(UFortAIEncounterInfo* This, UFortAIAssignmentSettings* AssignmentSettings, AActor* GoalActor) = nullptr;
     static void TryUpgradeSpawnGroupCall(UFortAIEncounterInfo* This, const FGuid& GroupGuid, bool bForEnemySpawner);

@@ -35587,6 +35587,27 @@ bool Finder::ResolveQueryTestLive(void** IsCloseToHotspotSlotVTable)
     return false;
 }
 
+uint8_t* Finder::EncounterSpawnTransformCall(int32_t SpawnUsingRiftRotationOffset)
+{
+    // 16.00 (CL-15685441) 0x4033114, called at 0x403860D: cmp byte ptr [rsi+bSpawnUsingRiftRotation], 0 after movsd [rbx+14h],
+    // xmm0; mov [rbx+1Ch], eax. The rift itself: mov [rbx+30h], rax.
+    if (!HasColdPieces())
+    {
+        return nullptr;
+    }
+    const uintptr_t Site = FindInstructionInRange(TextBegin(), TextEnd(), { 0xF2, 0x0F, 0x11, 0x43, 0x14, 0x89, 0x43, 0x1C, 0x80, 0xBE, SpawnUsingRiftRotationOffset & 0xFF, (SpawnUsingRiftRotationOffset >> 8) & 0xFF, 0x00, 0x00, 0x00 });
+    const uintptr_t Function = Site ? FunctionStart(Site) : 0;
+    const uintptr_t Rift = Function ? FindInstructionInRange(Function, Site, { 0x48, 0x89, 0x43, 0x30 }) : 0;
+    const std::vector<uintptr_t> Calls = Rift ? CallsTo(Function, false) : std::vector<uintptr_t>{};
+    if (Calls.size() != 1)
+    {
+        Log::Error(L"Finder: the encounter's spawn transform not found (function 0x{:X}, {} calls): its pawns face a random direction", Function ? Function - ImageBase() : 0, Calls.size());
+        return nullptr;
+    }
+    Log::Info(L"Finder: the encounter's spawn transform is 0x{:X}, called at 0x{:X}", Function - ImageBase(), Calls[0] - ImageBase());
+    return reinterpret_cast<uint8_t*>(Calls[0]);
+}
+
 bool Finder::IsAnyEncounterGoalWithinDistanceFolded(UFunction* IsAnyEncounterGoalWithinDistanceOfPoint)
 {
     // 16.00 (CL-15685441) 0x4C65C78 -> 0x4035770: mulss xmm2, xmm2 (the distance), then only comiss xmm2, [FLT_MAX].

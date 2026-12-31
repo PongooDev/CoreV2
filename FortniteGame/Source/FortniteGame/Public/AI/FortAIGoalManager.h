@@ -150,6 +150,8 @@ public:
     void RemoveGoal(const FFortAIGoalInfo& GoalInfo);
     // The goals' locations, their actors' where a goal names none; goals without an actor are left out (16.00 0x4015184).
     void GetGoalLocations(TArray<FVector>& OutGoalLocations);
+    // The goals' actors (15.50 0x1F80460; the name is Core's).
+    void GetGoalActors(TArray<AActor*>& OutGoalActors);
     static bool HasAssignmentSettings() { return Member_AssignmentSettings.IsAvailable(); }
     UObject* GetAssignmentSettings() const { return Member_AssignmentSettings.IsAvailable() ? AssignmentSettings : nullptr; }
 

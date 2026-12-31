@@ -88,3 +88,14 @@ bool UFortAIGoalProvider::InitializeGoalProvider(UWorld* ContextWorld, UFortAIAs
     Params.Set(L"Assignment", Assignment);
     return Params.Call(this) && Params.Take<bool>(L"ReturnValue");
 }
+
+void UFortAIAssignment::GetGoalActors(TArray<AActor*>& OutGoalActors)
+{
+    for (int32_t Index = 0; Index < Goals.Num(); ++Index)
+    {
+        if (UObject* const Actor = static_cast<const FWeakObjectPtr&>(Goals[Index].GetGoalInfo().Actor).Get())
+        {
+            OutGoalActors.Add(reinterpret_cast<AActor*>(Actor));
+        }
+    }
+}

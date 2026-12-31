@@ -4,6 +4,7 @@
 #include "Containers/UnrealString.h"
 #include "Engine/NetSerialization.h"
 #include "GameplayTagContainer.h"
+#include "Math/Vector.h"
 #include "Player/FortControllerComponent_Aircraft.h"
 #include "Reflection.h"
 #include "StructArray.h"
@@ -32,6 +33,8 @@ struct FIndicatedActorData
     DefineOptionalUProperty(uint8_t, IndicatedType)
     DefineOptionalUProperty(bool, bIncludeSquad)
     DefineOptionalUProperty(uint8_t, ShareActorWith)
+    // Where the icon sits from the actor's location; the reveals pass 90 up (15.21).
+    DefineOptionalUProperty(FVector, IndicatorOffset)
 };
 
 struct FIndicatedActorInfoEntry : public FFastArraySerializerItem

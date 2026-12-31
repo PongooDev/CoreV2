@@ -225,6 +225,9 @@ public:
     // Core's "cheat switchteam [team]" (#1279): that team, counted from 1, or the next one. The game's own exec has no
     // parameter.
     void SwitchTeam(const FString& Arguments);
+    // Core's own command, "cheat showenemies [on | off]" (#1279): the player alone sees an icon on every living enemy
+    // their game has (12.00+, their IndicatedActorManagementComponent's list), until it is turned off or the match ends.
+    void ShowEnemies(const FString& Arguments);
     // The match ends: the player's team wins it, or without bVictory another team still in it.
     void AthenaForceVictory(bool bVictory);
     void AthenaForceVictory_Delayed(bool bVictory, float DelayTime);

@@ -4236,9 +4236,10 @@ void AFortPlayerController::RunServerCheat(const FString& Msg)
     // "toggleinfinitedurability", whose answer only reached the server's console, and "unlimitedhealth" (or
     // "toggleunlimitedhealth"), which the game's flips without a word, and "buildwith", whose material and level never
     // reached the pieces (its client runs it too) and which answered nothing, and "switchteam [team]" (#1279), whose
-    // exec has no parameter. "killscore <kills>" (or "setkillscore"; Core-Backend #145) sets their kill count, for
-    // trying what reads it. "stoptimer [on | off]" and "resumetimer" (#186) stop and resume Save the World's mission
-    // timer, for every player in the world.
+    // exec has no parameter. "showenemies [on | off]" (#1279) marks the living enemies for them alone (12.00+).
+    // "killscore <kills>" (or "setkillscore"; Core-Backend #145) sets their kill count, for trying what reads it.
+    // "stoptimer [on | off]" and "resumetimer" (#186) stop and resume Save the World's mission timer, for every player
+    // in the world.
     using FCoreCommand = void (UFortCheatManager::*)(const FString&);
     static constexpr TPair<const wchar_t*, FCoreCommand> CoreCommands[] = {
         { L"spawnactor", &UFortCheatManager::SpawnActor },
@@ -4291,6 +4292,7 @@ void AFortPlayerController::RunServerCheat(const FString& Msg)
         { L"disguise", &UFortCheatManager::Disguise },
         { L"undisguise", &UFortCheatManager::Undisguise },
         { L"switchteam", &UFortCheatManager::SwitchTeam },
+        { L"showenemies", &UFortCheatManager::ShowEnemies },
     };
     static constexpr auto IsCoreCommand = [](const FString& Candidate)
     {

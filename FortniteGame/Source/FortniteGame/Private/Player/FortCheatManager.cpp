@@ -17,6 +17,7 @@
 #include "Athena/AthenaMarkerComponent.h"
 #include "Athena/FortAthenaExitCraft.h"
 #include "Athena/FortAthenaMapInfo.h"
+#include "Athena/FortControllerComponent_IndicatedActorManagement.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
 #include "Athena/FortPlayerControllerAthena.h"
@@ -113,6 +114,7 @@
 #include "Templates/ValueOrError.h"
 #include "TimerManager.h"
 #include "UObject/Class.h"
+#include "UObject/StructOnScope.h"
 #include "UObject/UnrealType.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
@@ -985,6 +987,7 @@ static constexpr FCoreCheat CoreCheats[] = {
     { L"World", L"KillPawns", L"killpawns [class]", L"kill every pawn", ECheatMode::Both },
     { L"World", L"SimulateLoot", L"simulateloot <group> <tier> <level>", L"roll a loot group", ECheatMode::Both },
     { L"Match", L"SwitchTeam", L"switchteam [team]", L"to that team (1, 2...), the next one without a number", ECheatMode::BattleRoyale },
+    { L"Match", nullptr, L"showenemies [on | off]", L"an icon on every enemy near you, for you alone (12.00+)", ECheatMode::BattleRoyale },
     { L"Match", L"AthenaForceVictory", L"athenaforcevictory <1 | 0>", L"end the match, your team wins (1) or loses (0)", ECheatMode::BattleRoyale },
     { L"Match", L"StartMinigame", L"startminigame", L"start your island's game", ECheatMode::BattleRoyale },
     { L"Match", L"StartLavaMovement", L"startlavamovement", L"The Floor Is Lava: the lava rises (startfillfloormovement)", ECheatMode::BattleRoyale },
@@ -8837,6 +8840,183 @@ void UFortCheatManager::SwitchTeam(const FString& Arguments)
     }
     const bool bJoinedSquad = GameMode->JoinSquadOfNewTeam(Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerController->PlayerState))));
     Reply(FString::Printf(TEXT("You are on team %d now (it was %d; teams 1 to %d)%s"), NewNumber, Number, NumTeams, bJoinedSquad ? TEXT("") : TEXT(". Its squad is full, so you're in a squad of your own")));
+#endif
+}
+
+#if WITH_SERVER_CODE
+// The players who see their enemies in this world (showenemies), and the timer that keeps their lists up to date.
+static TArray<TWeakObjectPtr<AFortPlayerController>> EnemyViewers;
+static FTimerHandle EnemyViewTimer;
+static TWeakObjectPtr<UWorld> EnemyViewWorld;
+// Tells the cheat's entries from a reveal's.
+static constexpr const wchar_t* EnemyViewGroup = L"CoreShowEnemies";
+
+static UFortControllerComponent_IndicatedActorManagement* IndicatedActorsOf(AFortPlayerController* Player)
+{
+    AFortPlayerControllerAthena* const Athena = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Player));
+    return Athena && UFortControllerComponent_IndicatedActorManagement::StaticClass() && FIndicatedActorData::StaticStruct() ? Athena->IndicatedActorManagementComponent : nullptr;
+}
+
+// The pawns of the living players and bots on other teams.
+static TArray<AActor*> LivingEnemiesOf(AFortPlayerController* Player)
+{
+    TArray<AActor*> Enemies;
+    AFortGameModeAthena* const GameMode = BattleRoyaleMatchOf(Player);
+    AFortGameStateAthena* const GameState = GameMode ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(GameMode->GetWorld()->GetGameState())) : nullptr;
+    if (!GameState)
+    {
+        return Enemies;
+    }
+    const uint8_t Team = TeamOf(Player);
+    for (APlayerState* const PlayerState : static_cast<const TArray<APlayerState*>&>(GameState->PlayerArray))
+    {
+        AController* const Controller = PlayerState ? Cast<AController>(reinterpret_cast<UObject*>(PlayerState->GetOwner())) : nullptr;
+        APawn* const Pawn = Controller != static_cast<AController*>(Player) ? LivePawnOf(Controller) : nullptr;
+        if (Pawn && TeamOf(Controller) != Team && !UFortServerBotManagerAthena::IsNonParticipant(reinterpret_cast<const UObject*>(Controller)))
+        {
+            Enemies.AddUnique(reinterpret_cast<AActor*>(Pawn));
+        }
+    }
+    return Enemies;
+}
+
+// Brings the player's list to Enemies. The client draws each entry at its actor's own place every frame (15.21
+// STeamIndicatorLayer::BuildIndicators 0x58F8200), so an entry is only sent as an enemy comes in or goes out, never for a
+// move, and one whose pawn isn't relevant to the player yet shows once it is. A reveal's entry stays as it is.
+static void UpdateEnemyView(AFortPlayerController* Player, const TArray<AActor*>& Enemies)
+{
+    UFortControllerComponent_IndicatedActorManagement* const Component = IndicatedActorsOf(Player);
+    if (!Component)
+    {
+        return;
+    }
+    const FString Group(EnemyViewGroup);
+    FStructOnScope DataScope(FIndicatedActorData::StaticStruct());
+    FIndicatedActorData& Data = *reinterpret_cast<FIndicatedActorData*>(DataScope.GetStructMemory());
+    Data.GroupIdentifier = Group;
+    Data.Duration = 0.0f;
+    Data.StepTime = 0.0f;
+    Data.bIncludeSquad = false;
+    Data.ShareActorWith = 0;
+    Data.IndicatorOffset = FVector(0.0f, 0.0f, 90.0f);
+    if (Enemies.Num() == 0)
+    {
+        Component->RemoveGroupFromIndicatedList(Group, Data.IndicatedType, false);
+        return;
+    }
+    TArray<AActor*> Missing = Enemies;
+    TArray<AActor*> Gone;
+    TStructArray<FIndicatedActorInfoEntry>& Entries = Component->GetMember_IndicatedActorList().Entries;
+    for (int32_t Index = 0; Index < Entries.Num(); ++Index)
+    {
+        AActor* const Actor = Entries[Index].Actor;
+        FIndicatedActorData& Shown = Entries[Index].Data;
+        if (Enemies.Contains(Actor))
+        {
+            Missing.RemoveSingle(Actor);
+        }
+        else if (Shown.GroupIdentifier == Group)
+        {
+            Gone.Add(Actor);
+        }
+    }
+    for (AActor* const Actor : Gone)
+    {
+        Component->RemoveActorFromIndicatedList(Actor, Data.IndicatedType, false);
+    }
+    if (Missing.Num() > 0)
+    {
+        Component->AddActorsToIndicatedList(Missing, Data);
+    }
+}
+
+static void UpdateEnemyViews()
+{
+    UWorld* const World = EnemyViewWorld.Get();
+    AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    const bool bMatchOver = !GameState || GameState->GamePhase == EAthenaGamePhase::GetEndGame();
+    for (const TWeakObjectPtr<AFortPlayerController>& Viewer : EnemyViewers)
+    {
+        if (AFortPlayerController* const Player = Viewer.Get())
+        {
+            UpdateEnemyView(Player, bMatchOver ? TArray<AActor*>() : LivingEnemiesOf(Player));
+        }
+    }
+    EnemyViewers.RemoveAll([bMatchOver](const TWeakObjectPtr<AFortPlayerController>& Viewer) { return bMatchOver || !Viewer.Get(); });
+    if (World && EnemyViewers.Num() == 0)
+    {
+        World->GetTimerManager().ClearTimer(EnemyViewTimer);
+    }
+}
+#endif
+
+void UFortCheatManager::ShowEnemies(const FString& Arguments)
+{
+#if WITH_SERVER_CODE
+    const TArray<FString> Words = SplitWords(Arguments);
+    const FString Word = Words.Num() == 0 ? FString() : Words[0].ToLower();
+    if (Words.Num() > 1 || (!Word.IsEmpty() && !Word.Equals(TEXT("on")) && !Word.Equals(TEXT("off"))))
+    {
+        Reply(TEXT("Usage: showenemies [on | off], an icon on every enemy near you that only you see; without on or off it toggles"));
+        return;
+    }
+    AFortPlayerController* const PlayerController = GetPlayerController();
+    AFortGameModeAthena* const GameMode = BattleRoyaleMatchOf(PlayerController);
+    if (!GameMode)
+    {
+        Reply(TEXT("ShowEnemies needs a Battle Royale match"));
+        return;
+    }
+    // Before 12.00 nothing the server sends to one player draws an actor: a squad marker goes to the whole squad and stays
+    // where it was put.
+    if (!IndicatedActorsOf(PlayerController))
+    {
+        Reply(TEXT("This version of Fortnite can't show you where enemies are (12.00 and later can)"));
+        return;
+    }
+    UWorld* const World = GameMode->GetWorld();
+    if (EnemyViewWorld.Get() != World)
+    {
+        EnemyViewers.Empty();
+        EnemyViewTimer = FTimerHandle();
+        EnemyViewWorld = World;
+    }
+    const bool bWasOn = EnemyViewers.ContainsByPredicate([PlayerController](const TWeakObjectPtr<AFortPlayerController>& Viewer) { return Viewer.Get() == PlayerController; });
+    const bool bEnable = Word.IsEmpty() ? !bWasOn : Word.Equals(TEXT("on"));
+    AFortGameStateAthena* const GameState = Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState()));
+    if (bEnable && (!GameState || GameState->GamePhase == EAthenaGamePhase::GetEndGame()))
+    {
+        Reply(TEXT("The match is over"));
+        return;
+    }
+    const TArray<AActor*> Enemies = bEnable ? LivingEnemiesOf(PlayerController) : TArray<AActor*>();
+    UpdateEnemyView(PlayerController, Enemies);
+    if (!bEnable)
+    {
+        EnemyViewers.RemoveAll([PlayerController](const TWeakObjectPtr<AFortPlayerController>& Viewer) { return !Viewer.Get() || Viewer.Get() == PlayerController; });
+        if (EnemyViewers.Num() == 0)
+        {
+            World->GetTimerManager().ClearTimer(EnemyViewTimer);
+        }
+        Reply(TEXT("Enemies OFF: you no longer see where they are"));
+        return;
+    }
+    if (!bWasOn)
+    {
+        EnemyViewers.Emplace(PlayerController);
+    }
+    // Who is in, out or on another team is looked at once a second.
+    constexpr float UpdateInterval = 1.0f;
+    World->GetTimerManager().SetTimer(EnemyViewTimer, FTimerDelegate::CreateLambda([]() { UpdateEnemyViews(); }), UpdateInterval, true);
+    APawn* const Pawn = LivePawnOf(PlayerController);
+    float Nearest = -1.0f;
+    for (AActor* const Enemy : Enemies)
+    {
+        const float Distance = Pawn ? FVector::Dist(Pawn->GetTransform().GetLocation(), Enemy->GetTransform().GetLocation()) : -1.0f;
+        Nearest = Nearest < 0.0f || Distance < Nearest ? Distance : Nearest;
+    }
+    Reply(FString::Printf(TEXT("Enemies ON: an icon marks each one near enough for your game to know, only you see it (%d left%s; showenemies off ends it)"), Enemies.Num(),
+        Nearest >= 0.0f ? *FString::Printf(TEXT(", the nearest %.0f m away"), Nearest / 100.0f) : TEXT("")));
 #endif
 }
 

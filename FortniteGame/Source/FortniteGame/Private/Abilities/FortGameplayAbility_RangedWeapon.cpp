@@ -4,11 +4,14 @@
 #include "Engine/World.h"
 #include "Finder.h"
 #include "GameFramework/Actor.h"
+#include "HAL/IConsoleManager.h"
 #include "Items/FortItemDefinition.h"
 #include "Log.h"
+#include "Natives.h"
 #include "Pawns/FortPawn.h"
 #include "Player/FortPlayerController.h"
 #include "Templates/Casts.h"
+#include "Templates/SharedPointer.h"
 #include "UObject/Class.h"
 #include "UObject/WeakObjectPtr.h"
 #include "Weapons/FortWeapon.h"
@@ -36,8 +39,7 @@ static void* TargetDataVTable(const wchar_t* StructPath)
     return VTable;
 }
 
-// Epic's static_cast of a shot's target data; a shot's are the Fort struct. Anything else has no bHitReplaced.
-static const FGameplayAbilityTargetData_SingleTargetHit* AsSingleTargetHit(const FGameplayAbilityTargetData* Data)
+const FGameplayAbilityTargetData_SingleTargetHit* UFortGameplayAbility_RangedWeapon::AsSingleTargetHit(const FGameplayAbilityTargetData* Data)
 {
     static void* const FortVTable = TargetDataVTable(L"/Script/FortniteGame.FortGameplayAbilityTargetData_SingleTargetHit");
     static void* const EngineVTable = TargetDataVTable(L"/Script/GameplayAbilities.GameplayAbilityTargetData_SingleTargetHit");
@@ -146,5 +148,62 @@ void UFortGameplayAbility_RangedWeapon::BindConfirmTargetData(UAbilitySystemComp
     {
         ConfirmTargetDataAbilitySystems.Add(TWeakObjectPtr<UAbilitySystemComponent>(AbilitySystem));
     }
+#endif
+}
+
+// Nothing in the builds reads the two variables: the call was server code. Epic's is likely in OnTargetDataReadyCallback, on
+// the copy it makes of the client's target data (15.20 0x1D3DAD0). That copy moves out of what the RPC broadcasts, and the
+// delegate runs the last bound first, so a binding made after the ability's own changes the shot before the ability takes it.
+void UFortGameplayAbility_RangedWeapon::InstallShotgunFixup()
+{
+#if WITH_SERVER_CODE
+    IConsoleVariable* const UseMinNumberOfHits = Natives::IConsoleManager_Singleton ? IConsoleManager::Get().FindConsoleVariable(L"Weapon.UseShotgunMinNumberOfHits") : nullptr;
+    if (!UseMinNumberOfHits || UseMinNumberOfHits->GetInt() == 0)
+    {
+        return;
+    }
+    if (!Finder::ResolveReplicatedTargetDataLive())
+    {
+        UE_LOG(LogFortAbility, Warning, TEXT("Shotguns: the replicated target data wasn't found, a shot that hits with fewer pellets than the minimum counts as it is"));
+        return;
+    }
+    UAbilitySystemComponent::OnServerActivatedAbility = &BindShotgunFixup;
+    UE_LOG(LogFortAbility, Log, TEXT("Shotguns: a client's shot that hits a player counts at least the build's minimum of pellets"));
+#endif
+}
+
+void UFortGameplayAbility_RangedWeapon::BindShotgunFixup(UAbilitySystemComponent* AbilitySystem, UGameplayAbility* Ability)
+{
+#if WITH_SERVER_CODE
+    UFortGameplayAbility_RangedWeapon* const RangedAbility = Cast<UFortGameplayAbility_RangedWeapon>(reinterpret_cast<UObject*>(Ability));
+    AFortWeaponRanged* const Weapon = RangedAbility ? static_cast<AFortWeaponRanged*>(RangedAbility->CurrentWeapon) : nullptr;
+    if (!Weapon || Weapon->GetMinHitsPerCartridge() <= 1)
+    {
+        return;
+    }
+    UAbilitySystemComponent::FAbilityTargetDataSetDelegate* const TargetDataSet = AbilitySystem->AbilityTargetDataSetDelegate(Ability);
+    if (!TargetDataSet)
+    {
+        return;
+    }
+    // The ability system uses a cache again for a later activation, of any ability, with the delegate as it is: a binding
+    // whose activation is over takes itself off (its own copies only from there, the lambda goes with it).
+    const int32_t ActivationKey = Ability->CurrentActivationInfo.PredictionKeyWhenActivated.Current;
+    const TSharedPtr<FDelegateHandle> Handle = MakeShared<FDelegateHandle>();
+    *Handle = TargetDataSet->AddLambda([WeakAbility = TWeakObjectPtr<UFortGameplayAbility_RangedWeapon>(RangedAbility), ActivationKey, Handle, TargetDataSet](const FGameplayAbilityTargetDataHandle& ClientData, FGameplayTag)
+    {
+        UFortGameplayAbility_RangedWeapon* const Shot = WeakAbility.Get();
+        if (!Shot || !Shot->IsActive() || Shot->CurrentActivationInfo.PredictionKeyWhenActivated.Current != ActivationKey)
+        {
+            UAbilitySystemComponent::FAbilityTargetDataSetDelegate* const Delegate = TargetDataSet;
+            const FDelegateHandle OwnHandle = *Handle;
+            Delegate->Remove(OwnHandle);
+            return;
+        }
+        if (AFortWeaponRanged* const ShotWeapon = Shot->CurrentWeapon)
+        {
+            ShotWeapon->AttemptShotgunFixupForMinNumberOfHits(const_cast<FGameplayAbilityTargetDataHandle&>(ClientData));
+        }
+    });
 #endif
 }

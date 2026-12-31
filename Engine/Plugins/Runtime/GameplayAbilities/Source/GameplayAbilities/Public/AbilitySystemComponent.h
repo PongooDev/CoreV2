@@ -161,6 +161,15 @@ public:
     // hasn't consumed yet (ConsumeClientReplicatedTargetData), or null. Core's: the ability's own spec handle is
     // unreflected, so the cache is found by its activation's prediction key and its spec's ability.
     const FGameplayAbilityTargetDataHandle* FindReplicatedTargetData(const UGameplayAbility* Ability);
+    // DECLARE_MULTICAST_DELEGATE_TwoParams(FAbilityTargetDataSetDelegate, const FGameplayAbilityTargetDataHandle&,
+    // FGameplayTag).
+    using FAbilityTargetDataSetDelegate = TMulticastDelegate<const FGameplayAbilityTargetDataHandle&, FGameplayTag>;
+    // Epic's name (it takes the spec handle and the prediction key): what ServerSetReplicatedTargetData broadcasts with the
+    // client's target data for the ability's current activation, last bound first. Null where the ability hasn't bound it.
+    FAbilityTargetDataSetDelegate* AbilityTargetDataSetDelegate(const UGameplayAbility* Ability);
+    // Core's: called by InternalServerTryActiveAbility once a client's activation has gone through, before any target data
+    // of it arrives.
+    static inline void (*OnServerActivatedAbility)(UAbilitySystemComponent* AbilitySystem, UGameplayAbility* Ability) = nullptr;
 
     void IncrementAbilityListLock();
     void DecrementAbilityListLock();
@@ -187,6 +196,9 @@ private:
     // info, the avatar's role, UserAbilityActivationInhibited, input blocking, the ability's tag requirements, its blocked
     // tags and what can block them: the active abilities, the owned tags, the movement mode).
     FString DescribeActivationFailure(const FGameplayAbilitySpec& Spec) const;
+
+    // AbilityTargetDataMap's cache of the ability's current activation that Predicate takes, or null.
+    const uint8_t* FindReplicatedDataCache(const UGameplayAbility* Ability, TFunctionRef<bool(const uint8_t* Cache)> Predicate);
 
     static void InternalServerTryActiveAbilityHK(UAbilitySystemComponent* This, FGameplayAbilitySpecHandle AbilityToActivate, bool InputPressed, const FPredictionKey& PredictionKey, const FGameplayEventData* TriggerEventData);
 };

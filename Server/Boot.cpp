@@ -762,6 +762,7 @@ static void InstallHooks()
         }
         // The shots' hit markers (8.30 on), bound as each player possesses a pawn.
         UFortGameplayAbility_RangedWeapon::CanConfirmTargetData();
+        UFortGameplayAbility_RangedWeapon::InstallShotgunFixup();
         UFortKismetLibrary::HookNatives();
         ABuildingSMActor::HookVTables();
         ABuildingContainer::HookVTables();

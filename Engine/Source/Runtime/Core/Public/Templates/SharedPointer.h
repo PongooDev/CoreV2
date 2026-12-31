@@ -92,6 +92,26 @@ namespace SharedPointerInternals
         alignas(ObjectType) unsigned char ObjectStorage[sizeof(ObjectType)];
     };
 
+    // Epic's TReferenceControllerWithDeleter: an object of its own allocation, handed to DeleterType at the end.
+    template <typename ObjectType, typename DeleterType>
+    class TReferenceControllerWithDeleter : public FReferenceControllerBase
+    {
+    public:
+        TReferenceControllerWithDeleter(ObjectType* InObject, DeleterType&& InDeleter)
+            : Object(InObject), Deleter(std::move(InDeleter))
+        {
+        }
+
+        void DestroyObject() override
+        {
+            Deleter(Object);
+        }
+
+    private:
+        ObjectType* Object;
+        DeleterType Deleter;
+    };
+
     // A reference already counted for the pointer made with it (MakeShared's first).
     struct FAdoptReferenceTag
     {
@@ -110,6 +130,13 @@ public:
     TSharedPtr() = default;
 
     TSharedPtr(std::nullptr_t)
+    {
+    }
+
+    // Epic's: takes InObject over; InDeleter(InObject) destroys it with the last reference.
+    template <class DeleterType, typename = std::enable_if_t<std::is_invocable_v<DeleterType&, ObjectType*>>>
+    TSharedPtr(ObjectType* InObject, DeleterType InDeleter)
+        : Object(InObject), ReferenceController(new SharedPointerInternals::TReferenceControllerWithDeleter<ObjectType, DeleterType>(InObject, std::move(InDeleter)))
     {
     }
 

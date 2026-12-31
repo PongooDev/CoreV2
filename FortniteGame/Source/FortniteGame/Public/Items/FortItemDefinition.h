@@ -452,6 +452,16 @@ struct FFortBaseWeaponStats
     DefineOptionalUProperty(FName, NamedWeightRow)
 };
 
+struct FFortRangedWeaponStats : FFortBaseWeaponStats
+{
+    DefineUnrealStruct(FFortRangedWeaponStats, FortniteGame)
+    // A shot's pellets.
+    DefineOptionalUProperty(int32_t, BulletsPerCartridge)
+    // After 15.20; before it, Weapon.NumberOfMinHitsForShotguns for every weapon.
+    DefineOptionalUProperty(int32_t, MinHitsPerCartridge)
+    static bool HasMinHitsPerCartridge() { return Member_MinHitsPerCartridge.IsAvailable(); }
+};
+
 // The rows of the game data's perk (alteration) tables, Save the World's (4.2 on; the names and types are 11.31's).
 // A slot of a weapon's perk loadout: the level and rarity that unlock it, and the rarities its first perk is between
 // (SlotRarityInitRow weighs them, but its rows are cooked out of the client).

@@ -1,6 +1,8 @@
 #pragma once
 
+#include "HAL/UnrealMemory.h"
 #include "Reflection.h"
+#include "Templates/SharedPointer.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -31,6 +33,25 @@ struct FGameplayAbilityTargetDataHandle
     {
         const FSharedTargetData* const Allocation = SecondaryData ? SecondaryData : &InlineData;
         return Index >= 0 && Index < ArrayNum ? Allocation[Index].Object : nullptr;
+    }
+    // Epic's: the handle shares the target data.
+    void Add(const TSharedPtr<FGameplayAbilityTargetData>& DataPtr)
+    {
+        if (ArrayNum >= ArrayMax)
+        {
+            const int32_t NewMax = ArrayNum + 4;
+            FSharedTargetData* const NewData = static_cast<FSharedTargetData*>(FMemory::Malloc(sizeof(FSharedTargetData) * NewMax, alignof(FSharedTargetData)));
+            FMemory::Memcpy(NewData, SecondaryData ? SecondaryData : &InlineData, sizeof(FSharedTargetData) * ArrayNum);
+            if (SecondaryData)
+            {
+                FMemory::Free(SecondaryData);
+            }
+            SecondaryData = NewData;
+            ArrayMax = NewMax;
+        }
+        static_assert(sizeof(TSharedPtr<FGameplayAbilityTargetData>) == sizeof(FSharedTargetData));
+        new (static_cast<void*>((SecondaryData ? SecondaryData : &InlineData) + ArrayNum)) TSharedPtr<FGameplayAbilityTargetData>(DataPtr);
+        ++ArrayNum;
     }
 
 private:

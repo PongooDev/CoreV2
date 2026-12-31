@@ -36,6 +36,7 @@ public:
     static bool HasFightListHandles() { return Member_FightListHandles.IsAvailable(); }
 };
 
+struct FGameplayAbilityTargetDataHandle;
 class AFortWeapon : public AActor
 {
     DefineUnrealClass(AFortWeapon, FortniteGame)
@@ -142,6 +143,13 @@ public:
 class AFortWeaponRanged : public AFortWeapon
 {
     DefineUnrealClass(AFortWeaponRanged, FortniteGame)
+
+public:
+    // The fewest pellets a shot that hits a player counts: the build's minimum, no more than the shot has; 1 for any weapon
+    // but a shotgun.
+    int32_t GetMinHitsPerCartridge() const;
+    // Adds what is missing to it to a client's shot, for each player it hits (FortWeaponRanged.cpp). Server only.
+    void AttemptShotgunFixupForMinNumberOfHits(FGameplayAbilityTargetDataHandle& ClientData);
 };
 
 class AFortWeaponRangedDual : public AFortWeaponRanged

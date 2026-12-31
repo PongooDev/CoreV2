@@ -4490,6 +4490,9 @@
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Vehicles\FortVehicleSeatWeaponComponent.cpp">
       <Filter>FortniteGame\Source\FortniteGame\Private\Vehicles</Filter>
     </ClCompile>
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Weapons\FortWeaponRanged.cpp">
+      <Filter>FortniteGame\Source\FortniteGame\Private\Weapons</Filter>
+    </ClCompile>
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Weapons\FortWeaponRangedMountedCannon.cpp">
       <Filter>FortniteGame\Source\FortniteGame\Private\Weapons</Filter>
     </ClCompile>

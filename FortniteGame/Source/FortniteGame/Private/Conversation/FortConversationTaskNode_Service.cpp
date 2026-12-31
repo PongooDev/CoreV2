@@ -348,15 +348,11 @@ FConversationTaskResult UFortConversationTaskNode_UpgradeItem::ExecuteTaskNode_I
     }
     UFortWorldItemDefinition* const Upgraded = Weapon ? UFortKismetLibrary::GetUpgradedWeaponItemVerticalToRarity(Weapon, Weapon->GetRarity() + 1) : nullptr;
     const TOptional<int32_t> Price = Upgraded && Upgraded != Weapon ? FindServicePrice(FName(L"UpgradeItem"), Upgraded->GetRarity()) : TOptional<int32_t>();
-    if (!Price.IsSet() || !ModifyCurrency(Player, -Price.GetValue()))
+    if (!CanAfford(Context, Price) || UFortKismetLibrary::K2_RemoveItemFromPlayerByGuid(Player, HeldGuid, -1, true) <= 0)
     {
         return ReturnToCurrentClientChoice();
     }
-    if (UFortKismetLibrary::K2_RemoveItemFromPlayerByGuid(Player, HeldGuid, -1, true) <= 0)
-    {
-        ModifyCurrency(Player, Price.GetValue());
-        return ReturnToCurrentClientChoice();
-    }
+    ModifyCurrency(Player, -Price.GetValue());
     const TArray<UFortWorldItem*> Before = Items;
     UFortKismetLibrary::K2_GiveItemToPlayer(Player, Upgraded, 1, true, 1, true);
     for (UFortWorldItem* const Item : Items)
@@ -380,16 +376,16 @@ FConversationTaskResult UFortConversationTaskNode_HireNPC::ExecuteTaskNode_Imple
     UFortPawnComponent_Convert* const Converter = UFortPawnComponent_Convert::Get(GetPlayerPawn(Player));
     AFortPawn* const Character = Cast<AFortPawn>(reinterpret_cast<UObject*>(UFortConversationContextLibrary::GetParticipantActorNPC(Context)));
     const TOptional<int32_t> Price = Converter && Character ? FindServicePrice(FName(L"HireNPC"), 0) : TOptional<int32_t>();
-    if (!Price.IsSet() || !ModifyCurrency(Player, -Price.GetValue()))
+    if (!CanAfford(Context, Price))
     {
         return ReturnToCurrentClientChoice();
     }
     if (!Converter->ConvertPawn(Character))
     {
-        UE_LOG(LogFortConversation, Warning, TEXT("%s can't take %s into service, the %d bars go back"), *Player->GetName(), *Character->GetName(), Price.GetValue());
-        ModifyCurrency(Player, Price.GetValue());
+        UE_LOG(LogFortConversation, Warning, TEXT("%s can't take %s into service, the %d bars stay"), *Player->GetName(), *Character->GetName(), Price.GetValue());
         return ReturnToCurrentClientChoice();
     }
+    ModifyCurrency(Player, -Price.GetValue());
     UE_LOG(LogFortConversation, Log, TEXT("%s hires %s for %d bars"), *Player->GetName(), *Character->GetName(), Price.GetValue());
     SendServiceStatEvent(Player, L"Athena.Quests.TandemService.Hire");
     return AdvanceConversation();

@@ -38,6 +38,12 @@ void AFortAthenaMutator_MarkerUtilities::HookNatives()
     {
         return;
     }
+    // 15.50: 0xC89CD0, an empty function's exec.
+    UFunction* const Function = FindStaticFunction_UpdateRankedTeams();
+    if (Function && Finder::ExecRunsStub(Function) && (Natives::FFrame_Step || Finder::ResolveScriptFrame()))
+    {
+        Function->SetNativeFunc(&execUpdateRankedTeams);
+    }
     void** const VTable = *reinterpret_cast<void***>(Default);
     uint8_t* Bind = nullptr;
     int32_t NumBinds = 0;
@@ -54,12 +60,23 @@ void AFortAthenaMutator_MarkerUtilities::HookNatives()
         UE_LOG(LogFortMutatorMarkerUtilities, Log, TEXT("Finder: AFortAthenaMutator_MarkerUtilities::BeginPlay binds %d stripped functions, not one: the best teams stay off the map"), NumBinds);
         return;
     }
-    void (AFortAthenaMutator_MarkerUtilities::*const Callback)() = &AFortAthenaMutator_MarkerUtilities::UpdateTopScoringTeams;
-    Hooks::RedirectAddress(L"AFortAthenaMutator_MarkerUtilities::BeginPlay -> UpdateTopScoringTeams", Bind, *reinterpret_cast<void* const*>(&Callback));
+    void (AFortAthenaMutator_MarkerUtilities::*const Callback)(uint8_t, int32_t) = &AFortAthenaMutator_MarkerUtilities::OnTeamScoreUpdated;
+    Hooks::RedirectAddress(L"AFortAthenaMutator_MarkerUtilities::BeginPlay -> OnTeamScoreUpdated", Bind, *reinterpret_cast<void* const*>(&Callback));
 #endif
 }
 
-void AFortAthenaMutator_MarkerUtilities::UpdateTopScoringTeams()
+DEFINE_FUNCTION(AFortAthenaMutator_MarkerUtilities::execUpdateRankedTeams)
+{
+    P_FINISH;
+    static_cast<AFortAthenaMutator_MarkerUtilities*>(Context)->UpdateRankedTeams();
+}
+
+void AFortAthenaMutator_MarkerUtilities::OnTeamScoreUpdated(uint8_t TeamId, int32_t NewScore)
+{
+    UpdateRankedTeams();
+}
+
+void AFortAthenaMutator_MarkerUtilities::UpdateRankedTeams()
 {
 #if WITH_SERVER_CODE
     // Stripped in every build on hand; Core's best guess, from what the client's icon code (15.10 0x22951B0) reads: a special
@@ -105,6 +122,22 @@ void AFortAthenaMutator_MarkerUtilities::UpdateTopScoringTeams()
         }
         return Place;
     };
+    if (Member_ReplicatedTeamPlacements.IsAvailable())
+    {
+        TArray<FMarkerUtilitiesTeamPlacement> Placements;
+        for (APlayerState* const Player : Players)
+        {
+            AFortPlayerStateAthena* const PlayerState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(Player));
+            const int32_t Score = GetTeamScore(PlayerState);
+            const int32_t TeamId = Score > 0 ? static_cast<int32_t>(PlayerState->TeamIndex) : 0;
+            if (Score > 0 && !Placements.ContainsByPredicate([TeamId](const FMarkerUtilitiesTeamPlacement& Placement) { return Placement.TeamId == TeamId; }))
+            {
+                Placements.Add({ TeamId, GetPlace(Score) });
+            }
+        }
+        ReplicatedTeamPlacements = Placements;
+        ForceNetUpdate();
+    }
     const int32_t NumTeams = FMath::RoundToInt(NumTopScoringTeamsToShowOnMap.GetValueAtLevel(0.0f));
 
     TArray<FTopScoringPlayer> Shown;
@@ -148,7 +181,7 @@ void AFortAthenaMutator_MarkerUtilities::UpdateTopScoringTeams()
             reinterpret_cast<FSlateBrush*>(InitData.CompassIconBrush)->DrawAs = FSlateBrush::NoDrawType;
         }
         SpecialActorData->AddActorToReplicationList(InitData);
-        UE_LOG(LogFortMutatorMarkerUtilities, Log, TEXT("UpdateTopScoringTeams: %s is on every map (%d of the best teams' players, the best %d teams)"), *Pawn->GetName(), Shown.Num(), NumTeams);
+        UE_LOG(LogFortMutatorMarkerUtilities, Log, TEXT("UpdateRankedTeams: %s is on every map (%d of the best teams' players, the best %d teams)"), *Pawn->GetName(), Shown.Num(), NumTeams);
     }
     TopScoringPlayers = MoveTemp(Shown);
 #endif

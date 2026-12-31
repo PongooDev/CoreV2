@@ -151,12 +151,17 @@ void AFortPlayerController::HookBuildingVTables()
         }
     }
 
+    UFunction* EditFunction = StaticFunction_ServerEditBuildingActor();
+    const UProperty* RotationIterations = EditFunction ? EditFunction->FindPropertyByName(FName(L"RotationIterations", FNAME_Find)) : nullptr;
     const TTuple<UFunction*, void*, const wchar_t*> Restorations[] = {
         MakeTuple(StaticFunction_ServerCreateBuildingActor(), FCreateBuildingActorData::StaticStruct()
             ? reinterpret_cast<void*>(static_cast<void (*)(AFortPlayerController*, const FCreateBuildingActorData&)>(&ServerCreateBuildingActor_ImplementationHK))
             : reinterpret_cast<void*>(static_cast<void (*)(AFortPlayerController*, const FBuildingClassData&, const FVector&, const FRotator&, bool)>(&ServerCreateBuildingActor_ImplementationHK)),
             L"AFortPlayerController::ServerCreateBuildingActor_Implementation"),
-        MakeTuple(StaticFunction_ServerEditBuildingActor(), reinterpret_cast<void*>(&ServerEditBuildingActor_ImplementationHK), L"AFortPlayerController::ServerEditBuildingActor_Implementation"),
+        MakeTuple(StaticFunction_ServerEditBuildingActor(), RotationIterations && RotationIterations->ElementSize == sizeof(uint8_t)
+            ? reinterpret_cast<void*>(static_cast<void (*)(AFortPlayerController*, ABuildingSMActor*, UClass*, uint8_t, bool)>(&ServerEditBuildingActor_ImplementationHK))
+            : reinterpret_cast<void*>(static_cast<void (*)(AFortPlayerController*, ABuildingSMActor*, UClass*, int32_t, bool)>(&ServerEditBuildingActor_ImplementationHK)),
+            L"AFortPlayerController::ServerEditBuildingActor_Implementation"),
         MakeTuple(StaticFunction_ServerBeginEditingBuildingActor(), reinterpret_cast<void*>(&ServerBeginEditingBuildingActor_ImplementationHK), L"AFortPlayerController::ServerBeginEditingBuildingActor_Implementation"),
         MakeTuple(StaticFunction_ServerEndEditingBuildingActor(), reinterpret_cast<void*>(&ServerEndEditingBuildingActor_ImplementationHK), L"AFortPlayerController::ServerEndEditingBuildingActor_Implementation"),
         MakeTuple(StaticFunction_ServerRepairBuildingActor(), reinterpret_cast<void*>(&ServerRepairBuildingActor_ImplementationHK), L"AFortPlayerController::ServerRepairBuildingActor_Implementation"),
@@ -776,6 +781,11 @@ ABuildingSMActor* AFortPlayerController::ServerCreateBuildingAndSpawnDecoCreateB
 }
 
 void AFortPlayerController::ServerEditBuildingActor_ImplementationHK(AFortPlayerController* This, ABuildingSMActor* BuildingActorToEdit, UClass* NewBuildingClass, int32_t RotationIterations, bool bMirrored)
+{
+    This->ServerEditBuildingActor_Implementation(BuildingActorToEdit, NewBuildingClass, RotationIterations, bMirrored);
+}
+
+void AFortPlayerController::ServerEditBuildingActor_ImplementationHK(AFortPlayerController* This, ABuildingSMActor* BuildingActorToEdit, UClass* NewBuildingClass, uint8_t RotationIterations, bool bMirrored)
 {
     This->ServerEditBuildingActor_Implementation(BuildingActorToEdit, NewBuildingClass, RotationIterations, bMirrored);
 }

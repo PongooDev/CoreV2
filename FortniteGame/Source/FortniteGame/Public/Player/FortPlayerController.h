@@ -584,6 +584,8 @@ private:
     // Empty in every build (21.40's name): AFortDecoTool::SpawnDeco calls it with the actor it placed and the item.
     static void PostPlaceDecoActorHK(AFortPlayerController* This, ABuildingActor* DecoActor, const UFortItemDefinition* DecoItemDef);
     static void ServerEditBuildingActor_ImplementationHK(AFortPlayerController* This, ABuildingSMActor* BuildingActorToEdit, UClass* NewBuildingClass, int32_t RotationIterations, bool bMirrored);
+    // 16.00 (CL-15685441): RotationIterations is a byte, and the caller leaves the rest of its register as it was.
+    static void ServerEditBuildingActor_ImplementationHK(AFortPlayerController* This, ABuildingSMActor* BuildingActorToEdit, UClass* NewBuildingClass, uint8_t RotationIterations, bool bMirrored);
     static void ServerBeginEditingBuildingActor_ImplementationHK(AFortPlayerController* This, ABuildingSMActor* BuildingActorToEdit);
     static void ServerEndEditingBuildingActor_ImplementationHK(AFortPlayerController* This, ABuildingSMActor* BuildingActorToStopEditing);
     static void ServerRepairBuildingActor_ImplementationHK(AFortPlayerController* This, ABuildingSMActor* BuildingActorToRepair);

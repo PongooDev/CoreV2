@@ -22,6 +22,7 @@
 #include "Athena/FortAthenaSupplyDrop.h"
 #include "Athena/Mutators/FortAthenaMutator_Barrier.h"
 #include "Athena/Mutators/FortAthenaMutator_Cobalt.h"
+#include "Athena/Mutators/FortAthenaMutator_Wax.h"
 #include "Athena/Mutators/FortAthenaMutator_Payback.h"
 #include "Configuration.h"
 #include "Engine/Level.h"
@@ -991,11 +992,14 @@ void FCoreAthenaBotManager::NotifyNativeBotRestarted(AController* Controller)
         return;
     }
 #if WITH_SERVER_CODE
-    // Knockout: its team's fight, and a player's squad it fills, are where it comes back to (#1265). Not every mode: some
-    // move a respawning bot to another team.
+    // Knockout: its team's fight, and a player's squad it fills, are where it comes back to (#1265). Wick's and Mando's
+    // Bounty: its squad's credits and lives (a 15.30 squad's four came back on teams 15 to 18, and the squad counted as out
+    // with its first member's last life). Not every mode: some move a respawning bot to another team.
     const AFortGameStateAthena* const GameState = Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState()));
-    const AFortAthenaMutator_Cobalt* const Knockout = GameState && GameState->GamePhase >= EAthenaGamePhase::GetAircraft() ? AFortAthenaMutator_Cobalt::GetCurrent(Bot) : nullptr;
-    if (UFortServerBotManagerAthena* const Manager = Knockout && Knockout->RespawnsPlayers() ? UFortServerBotManagerAthena::GetServerBotManager(Bot) : nullptr)
+    const bool bInMatch = GameState && GameState->GamePhase >= EAthenaGamePhase::GetAircraft();
+    const AFortAthenaMutator_Cobalt* const Knockout = bInMatch ? AFortAthenaMutator_Cobalt::GetCurrent(Bot) : nullptr;
+    const bool bKeepsTeam = Knockout ? Knockout->RespawnsPlayers() : bInMatch && AFortAthenaMutator_Wax::GetCurrent(World);
+    if (UFortServerBotManagerAthena* const Manager = bKeepsTeam ? UFortServerBotManagerAthena::GetServerBotManager(Bot) : nullptr)
     {
         Manager->KeepTeamAfterRespawn(Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(Controller->PlayerState))));
     }

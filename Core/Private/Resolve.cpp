@@ -36892,7 +36892,8 @@ bool Finder::ResolveQueryTestLive(void** IsCloseToHotspotSlotVTable)
         {
             break;
         }
-        if (!FindInstructionInRange(RunTest, RunTest + 0x40, { 0x48, 0x8B, 0x4A, 0x58 }))
+        // The query's owner: mov rcx, [rdx+58h]. 16.20 (CL-15987165 0x4334574) has the slot's cast inlined: mov rsi, [rdx+58h].
+        if (!FindInstructionInRange(RunTest, RunTest + 0x40, { 0x48, 0x8B, 0x4A, 0x58 }) && !FindInstructionInRange(RunTest, RunTest + 0x40, { 0x48, 0x8B, 0x72, 0x58 }))
         {
             continue;
         }

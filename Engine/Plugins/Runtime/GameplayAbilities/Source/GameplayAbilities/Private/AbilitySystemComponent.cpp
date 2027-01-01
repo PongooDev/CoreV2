@@ -87,15 +87,20 @@ bool UAbilitySystemComponent::ResolveNatives()
     const std::vector<uintptr_t> AddedRefs = Finder::StringRefs(L"AddActiveGameplayEffectGrantedTagsAndModifiers called with null Def!");
     const uintptr_t AddTagsAndModifiers = AddedRefs.empty() ? 0 : Finder::FunctionStart(AddedRefs.front());
     ptrdiff_t AddedDelegate = AddTagsAndModifiers ? Finder::LastBroadcastDelegateOffset(AddTagsAndModifiers) : -1;
-    if (AddTagsAndModifiers && Finder::HasColdPieces() && (AddedDelegate <= SuperSize || AddedDelegate >= ContainerOffset))
-    {
-        // 16.00 calls the broadcast again, before other code of the function.
-        AddedDelegate = Finder::CalledBroadcastDelegateOffset(AddTagsAndModifiers, SuperSize, ContainerOffset);
-    }
     // The ability system's default object has it as Epic's constructor left it.
     UObject* const AbilitySystemDefault = StaticClass() ? StaticClass()->GetDefaultObject(false) : nullptr;
-    if (AddedDelegate > SuperSize && ContainerOffset > AddedDelegate && AbilitySystemDefault
-        && FMulticastDelegateBase::IsDefaultConstructedAt(reinterpret_cast<const uint8_t*>(AbilitySystemDefault) + AddedDelegate))
+    const auto IsAddedDelegate = [&]()
+    {
+        return AddedDelegate > SuperSize && ContainerOffset > AddedDelegate && AbilitySystemDefault
+            && FMulticastDelegateBase::IsDefaultConstructedAt(reinterpret_cast<const uint8_t*>(AbilitySystemDefault) + AddedDelegate);
+    };
+    if (AddTagsAndModifiers && Finder::HasColdPieces() && !IsAddedDelegate())
+    {
+        // 16.00 calls the broadcast again, before other code of the function. 16.20 (CL-15987165 0x150127C: lea rcx, [rbx+1B0h]; call
+        // 0x150181C) has a list at +0x248 after it, which LastBroadcastDelegateOffset takes.
+        AddedDelegate = Finder::CalledBroadcastDelegateOffset(AddTagsAndModifiers, SuperSize, ContainerOffset);
+    }
+    if (IsAddedDelegate())
     {
         Natives::UAbilitySystemComponent_OnActiveGameplayEffectAddedDelegateToSelf = AddedDelegate;
     }

@@ -774,9 +774,57 @@ void AFortAIPawn::HookDeathVTables()
 #endif
 }
 
+// The pawn binds the slot to its health set's damage delegate as its attributes are made (14.60 0x2AB9CCD), and
+// UFortHealthSet::PreGameplayEffectExecute (0x22D2C10) takes the answer as the damage. 21.40's class
+// has a BlueprintModifyIncomingDamage too, likely asked here next; 13.20, 14.60 and 16.20 have none.
+float AFortAIPawn::ModifyIncomingDamage(float Damage, const FGameplayTagContainer& InTags, const FGameplayEffectContextHandle& EffectContext, AController* EventInstigator, AActor* DamageCauser)
+{
+    return ModifyIncomingDamageSuper(this, Damage, InTags, EffectContext, EventInstigator, DamageCauser);
+}
+
+float AFortAIPawn::ModifyIncomingDamageHK(AFortAIPawn* This, float Damage, const FGameplayTagContainer& InTags, const FGameplayEffectContextHandle& EffectContext, AController* EventInstigator, AActor* DamageCauser)
+{
+    return This->ModifyIncomingDamage(Damage, InTags, EffectContext, EventInstigator, DamageCauser);
+}
+
+void AFortAIPawn::HookModifyIncomingDamageVTables()
+{
+#if WITH_SERVER_CODE
+    UObject* const PawnDefault = AFortPawn::StaticClass()->GetDefaultObject(false);
+    UObject* const AIPawnDefault = StaticClass()->GetDefaultObject(false);
+    if (!PawnDefault || !AIPawnDefault || !HasInvulnerable() || CanBeDamagedOffset() < 0)
+    {
+        return;
+    }
+    void** const PawnVTable = *reinterpret_cast<void***>(PawnDefault);
+    void** const AIPawnVTable = *reinterpret_cast<void***>(AIPawnDefault);
+    const int32_t Index = Finder::StrippedAIPawnModifyIncomingDamageIndex(PawnVTable, AIPawnVTable, CanBeDamagedOffset(), CanBeDamagedMask(), InvulnerableOffset(), InvulnerableMask());
+    if (Index < 0)
+    {
+        UE_LOG(LogFortAI, Log, TEXT("Finder: AFortAIPawn::ModifyIncomingDamage isn't stripped the known way in this build, left as it is"));
+        return;
+    }
+    ModifyIncomingDamageSuper = reinterpret_cast<decltype(ModifyIncomingDamageSuper)>(PawnVTable[Index]);
+    void* const Stub = AIPawnVTable[Index];
+    int32_t Swapped = 0;
+    for (TObjectIterator<UClass> It; It; ++It)
+    {
+        UObject* const ClassDefault = It->IsChildOf(StaticClass()) ? It->GetDefaultObject(false) : nullptr;
+        void** const VTable = ClassDefault ? *reinterpret_cast<void***>(ClassDefault) : nullptr;
+        if (VTable && VTable[Index] == Stub)
+        {
+            Hooks::SwapVTable(L"AFortAIPawn::ModifyIncomingDamage", VTable, Index, reinterpret_cast<void*>(&ModifyIncomingDamageHK));
+            ++Swapped;
+        }
+    }
+    UE_LOG(LogFortAI, Log, TEXT("Finder: AFortAIPawn::ModifyIncomingDamage is slot 0x%X, restored in %d vtables"), Index, Swapped);
+#endif
+}
+
 void AFortAIPawn::HookVTables()
 {
     HookDeathVTables();
+    HookModifyIncomingDamageVTables();
 
     UObject* PawnDefault = StaticClass()->GetDefaultObject(false);
     void* InventoryOwner = PawnDefault && Natives::UObject_GetInterfaceAddress ? Natives::UObject_GetInterfaceAddress(PawnDefault, UFortInventoryOwnerInterface::StaticClass()) : nullptr;

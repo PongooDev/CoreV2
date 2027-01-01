@@ -12262,6 +12262,40 @@ bool Finder::ResolveAIPawnDeathLive(void** PawnVTable, ptrdiff_t UsesDBNOOffset,
     return true;
 }
 
+int32_t Finder::StrippedAIPawnModifyIncomingDamageIndex(void** PawnVTable, void** AIPawnVTable, ptrdiff_t CanBeDamagedOffset, uint8_t CanBeDamagedMask, ptrdiff_t InvulnerableOffset, uint8_t InvulnerableMask)
+{
+    if (!PawnVTable || !AIPawnVTable || CanBeDamagedOffset <= 0 || InvulnerableOffset <= 0 || !CanBeDamagedMask || !InvulnerableMask)
+    {
+        return -1;
+    }
+    // test byte ptr [reg+Offset], Mask (F6 /0, disp8 or disp32, imm8, no SIB) in the function's first bytes.
+    const auto TestsBit = [](uintptr_t Function, ptrdiff_t Offset, uint8_t Mask)
+    {
+        const bool bShort = Offset < 0x80;
+        for (uintptr_t Site = Function; Site < Function + 0x40; ++Site)
+        {
+            const uint8_t ModRm = Byte(Site + 1);
+            if (Byte(Site) != 0xF6 || (ModRm & 0xF8) != (bShort ? 0x40 : 0x80) || (ModRm & 0x07) == 0x04)
+            {
+                continue;
+            }
+            if (bShort ? Byte(Site + 2) == Offset && Byte(Site + 3) == Mask : *reinterpret_cast<const int32_t*>(Site + 2) == Offset && Byte(Site + 6) == Mask)
+            {
+                return true;
+            }
+        }
+        return false;
+    };
+    // AFortPawn's starts with bCanBeDamaged and bIsInvulnerable (14.60 0x2AD6BC0, slot 0x15A). AFortAIPawn's is
+    // `movaps xmm0, xmm1; ret` in every build looked at from 13.30 to 16.20 (14.60 0x1FCFBF0).
+    const int32_t Index = FirstVTableIndexWhere(PawnVTable, [&](uintptr_t Entry)
+        {
+            const uintptr_t Function = Finder::Unthunk(Entry);
+            return TestsBit(Function, CanBeDamagedOffset, CanBeDamagedMask) && TestsBit(Function, InvulnerableOffset, InvulnerableMask);
+        });
+    return Index >= 0 && Finder::BodyIs(reinterpret_cast<uintptr_t>(AIPawnVTable[Index]), { 0x0F, 0x28, 0xC1, 0xC3 }) ? Index : -1;
+}
+
 bool Finder::ResolveAssignmentGoalChecksLive(ptrdiff_t MaxAIForAssignmentOffset, ptrdiff_t MaxAIPerGoalOffset)
 {
     if (Natives::UFortAIAssignment_CanPawnUse && Natives::FFortAIGoal_CanAIUse)

@@ -136,6 +136,14 @@ private:
     static inline void (*HandleDeathOG)(AFortAIPawn* This, float Damage, const FGameplayTagContainer& DamageTags, const FVector& Momentum, const void* HitInfo, void* Arg5, void* Arg6) = nullptr;
     static void HookDeathVTables();
 
+    // Stripped to returning Damage, so nothing an AI pawn was told not to take (bIsInvulnerable, bCanBeDamaged) counted:
+    // Mission_SurvivorLostItem's survivor, which the mission makes invulnerable as it spawns it, died to the husks (#1300).
+    float ModifyIncomingDamage(float Damage, const FGameplayTagContainer& InTags, const FGameplayEffectContextHandle& EffectContext, AController* EventInstigator, AActor* DamageCauser);
+    static float ModifyIncomingDamageHK(AFortAIPawn* This, float Damage, const FGameplayTagContainer& InTags, const FGameplayEffectContextHandle& EffectContext, AController* EventInstigator, AActor* DamageCauser);
+    // AFortPawn's.
+    static inline float (*ModifyIncomingDamageSuper)(AFortPawn* This, float Damage, const FGameplayTagContainer& InTags, const FGameplayEffectContextHandle& EffectContext, AController* EventInstigator, AActor* DamageCauser) = nullptr;
+    static void HookModifyIncomingDamageVTables();
+
     // At the empty function's calls in the execs, which other classes' natives may share.
     static void RegisterAdditionalGameplayModifiersCall(UObject* This, const TArray<UFortGameplayModifierItemDefinition*>* ModifierDefinitions);
     static void SetDisplayNameCall(UObject* This, const FText* Name);

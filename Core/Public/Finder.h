@@ -733,6 +733,9 @@ namespace Finder
     bool ResolveQueryGeneratorsLive(void** EnemiesVTable);
     // 4.0: AFortAIPawn's death handler's slot in PawnVTable (AFortAIPawn's), from the bUsesDBNO test in it.
     bool ResolveAIPawnDeathLive(void** PawnVTable, ptrdiff_t UsesDBNOOffset, uint8_t UsesDBNOMask);
+    // ModifyIncomingDamage's slot where AFortPawn's has its body and AFortAIPawn's override is stripped to returning the
+    // damage it got. -1 on a build that is different.
+    int32_t StrippedAIPawnModifyIncomingDamageIndex(void** PawnVTable, void** AIPawnVTable, ptrdiff_t CanBeDamagedOffset, uint8_t CanBeDamagedMask, ptrdiff_t InvulnerableOffset, uint8_t InvulnerableMask);
     bool ResolveAssignmentGoalChecksLive(ptrdiff_t MaxAIForAssignmentOffset, ptrdiff_t MaxAIPerGoalOffset);
     bool ResolveQueryContextsLive(void** EncounterPrimaryAssignmentGoalsVTable, UClass* GoalItemType);
     // Whether Function (a vtable entry of a goal manager user) has lost its AFortAIGoalManager::GetCurrent: its body can

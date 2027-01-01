@@ -161,6 +161,8 @@ public:
     // check (3.3 0xE6AB30) makes every hit 0 while it, or bCanBeDamaged off, says so.
     DefineBitfieldUProperty(bIsInvulnerable)
     static bool HasInvulnerable() { return Member_bIsInvulnerable.IsAvailable(); }
+    static ptrdiff_t InvulnerableOffset() { return Member_bIsInvulnerable.IsAvailable() ? Member_bIsInvulnerable.GetOffsetChecked() : -1; }
+    static uint8_t InvulnerableMask() { return Member_bIsInvulnerable.IsAvailable() ? Member_bIsInvulnerable.GetFieldMask() : 0; }
     // The pawn's weapon is put away (replicated, OnRep_bWeaponHolstered) while any holster id is in its WeaponHolsterIds:
     // AFortPlayerPawnAthena::Tick adds HolsterSkydiving while bLocalIsSkydiving is set (6.20 0x1240170, slot 0x83,
     // SetHolsterWeapon at 0x12411E0, not on a simulated proxy), and the skydive's end takes it out (0x1216670). In the

@@ -3,6 +3,7 @@
 #include "GameFramework/Actor.h"
 #include "Reflection.h"
 
+class UFortWaterInteractionComponent;
 class UProjectileMovementComponent;
 class UScriptStruct;
 
@@ -12,6 +13,7 @@ class AFortProjectileBase : public AActor
 
 public:
     DefineUProperty(UProjectileMovementComponent*, ProjectileMovementComponent)
+    DefineOptionalUProperty(UFortWaterInteractionComponent*, WaterInteractionComponent)
 
     // The speed a shot of this projectile starts at (12.21's UFunction; 11.50 body 0xFFFF80089B1EF550): its
     // ChargeUpInitialSpeed curve row at InChargePercent, else its InitialSpeed row at 0 (a rocket's is AthenaProjectiles

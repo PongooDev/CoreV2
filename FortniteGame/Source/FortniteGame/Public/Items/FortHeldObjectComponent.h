@@ -15,7 +15,9 @@ class AController;
 class AFortPlayerController;
 class AFortPlayerPawn;
 class AFortProjectileBase;
+class AFortWaterBodyActor;
 class AFortWeapon;
+class UFortWaterInteractionComponent;
 class UFortWeaponItemDefinition;
 class UFortWorldItem;
 class UPrimitiveComponent;
@@ -76,6 +78,7 @@ class UFortHeldObjectComponent : public UActorComponent
     DefineUFunction(DropHeldObject)
     DefineUFunction(GetGravityScale)
     DefineUFunction(GetMaxSpeed)
+    DefineUFunction(GuideProjectileStopped)
     DefineUFunction(HandleGuideProjectileDestroyed)
     DefineUFunction(HandleOwnerAsBuildingActorDestroyed)
     DefineUFunction(HandleOwnerDestroyed)
@@ -85,6 +88,7 @@ class UFortHeldObjectComponent : public UActorComponent
     DefineUFunction(PickupHeldObject)
     DefineUFunction(PlaceHeldObject)
     DefineUFunction(ThrowHeldObject)
+    DefineUFunction(ThrownObjectEnteredWater)
     DefineUFunction(ThrownObjectStopped)
 
 public:
@@ -118,6 +122,11 @@ public:
     DefineOptionalUProperty(FVector, GuideAttachLocationOffset)
     DefineOptionalUProperty(FRotator, GuideAttachRotationOffset)
     DefineOptionalUProperty(AFortProjectileBase*, GuideProjectile)
+    // 16.10 (CL-15913292) on. The chicken's Blueprint (NPC_Pawn_Irwin_Prey_Nug) is thrown from Started to Stopped: only
+    // Stopped gives it its legs and collision back and lets it be picked up again.
+    DefineUProperty(FMulticastScriptDelegate, OnHeldObjectGuideProjectileStarted)
+    DefineUProperty(FMulticastScriptDelegate, OnHeldObjectGuideProjectileStopped)
+    DefineUProperty(FMulticastScriptDelegate, OnHeldObjectEnteredWater)
 
     void PickupHeldObject(AFortPlayerPawn* PlayerPawn);
     void ThrowHeldObject(const FVector& DetachLocation, const FRotator& ThrowDirection);
@@ -129,6 +138,8 @@ public:
     void PlaceHeldObject();
     void ThrownObjectStopped(const FHitResult& ImpactResult);
     void OnThrowComplete();
+    void GuideProjectileStopped(const FHitResult& ImpactResult);
+    void ThrownObjectEnteredWater(AFortWaterBodyActor* WaterBody, UFortWaterInteractionComponent* WaterInteractionComponent, bool bIsFirstBody);
     void HandleGuideProjectileDestroyed(AActor* DestroyedActor);
     void OnWeaponUnequipped();
     void HandleOwnerDestroyed(AActor* DestroyedActor);
@@ -146,6 +157,8 @@ public:
     DECLARE_FUNCTION(execPlaceHeldObject);
     DECLARE_FUNCTION(execThrownObjectStopped);
     DECLARE_FUNCTION(execOnThrowComplete);
+    DECLARE_FUNCTION(execGuideProjectileStopped);
+    DECLARE_FUNCTION(execThrownObjectEnteredWater);
     DECLARE_FUNCTION(execHandleGuideProjectileDestroyed);
     DECLARE_FUNCTION(execOnWeaponUnequipped);
     DECLARE_FUNCTION(execHandleOwnerDestroyed);
@@ -161,8 +174,10 @@ private:
     void RemoveGrantedWeapon(AFortPlayerController* Controller);
     void AttachToOwningPawn();
     void ApplyMovementHeldObjectData();
-    // Core's name: the guide projectile goes and leaves the object where it is.
-    void DestroyGuideProjectile();
+    // Core's names, these two: the guide projectile goes and leaves the object where it is (false without one); and that with
+    // OnHeldObjectGuideProjectileStopped.
+    bool DestroyGuideProjectile();
+    void EndGuideProjectile();
     void BindOwningPawnWeaponUnequipped(bool bBind);
     // LastOwningPawn: a parameter from 14.20, whose body (0x23D05D0) tells that pawn it no longer holds the object.
     void OnRep_OwningPawn(AFortPlayerPawn* LastOwningPawn);

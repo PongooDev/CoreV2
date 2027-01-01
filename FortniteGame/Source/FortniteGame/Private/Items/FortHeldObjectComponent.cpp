@@ -20,6 +20,7 @@
 #include "Templates/Casts.h"
 #include "Weapons/FortProjectileAthena.h"
 #include "Weapons/FortProjectileMovementComponent.h"
+#include "Weapons/FortWaterInteractionComponent.h"
 #include "Weapons/FortWeapon.h"
 #include "UObject/Class.h"
 #include "UObject/ScriptInterface.h"
@@ -362,9 +363,26 @@ void UFortHeldObjectComponent::ApplyMovementHeldObjectData()
             {
                 Guide->OnDestroyed.AddUniqueDynamic(this, Destroyed->GetFName());
             }
-            if (UFunction* const Stopped = FindStaticFunction_ThrownObjectStopped())
+            if (Member_OnHeldObjectGuideProjectileStarted.IsAvailable())
+            {
+                static_cast<FMulticastScriptDelegate&>(OnHeldObjectGuideProjectileStarted).ProcessMulticastDelegate(nullptr);
+            }
+            // 16.00 has no GuideProjectileStopped yet.
+            if (UFunction* const Stopped = FindStaticFunction_GuideProjectileStopped() ? FindStaticFunction_GuideProjectileStopped() : FindStaticFunction_ThrownObjectStopped())
             {
                 static_cast<FMulticastScriptDelegate&>(GuideMovement->OnProjectileStop).AddUniqueDynamic(this, Stopped->GetFName());
+            }
+            UFortWaterInteractionComponent* const Water = Guide->WaterInteractionComponent;
+            if (UFunction* const EnteredWater = FindStaticFunction_ThrownObjectEnteredWater(); EnteredWater && Water && UFortWaterInteractionComponent::HasOnEnterWaterEvent())
+            {
+                // 21.40 overlaps the detach location with the guide's collision before it spawns one; in water the object stays
+                // there, started and stopped at once.
+                if (Water->IsInWater())
+                {
+                    EndGuideProjectile();
+                    return;
+                }
+                static_cast<FMulticastScriptDelegate&>(Water->OnEnterWaterEvent).AddUniqueDynamic(this, EnteredWater->GetFName());
             }
             return;
         }
@@ -387,25 +405,13 @@ void UFortHeldObjectComponent::ApplyMovementHeldObjectData()
 #endif
 }
 
-void UFortHeldObjectComponent::DestroyGuideProjectile()
+bool UFortHeldObjectComponent::DestroyGuideProjectile()
 {
 #if WITH_SERVER_CODE
-    if (AFortProjectileBase* const Guide = Member_GuideProjectile.IsAvailable() ? static_cast<AFortProjectileBase*>(GuideProjectile) : nullptr)
+    AFortProjectileBase* const Guide = Member_GuideProjectile.IsAvailable() ? static_cast<AFortProjectileBase*>(GuideProjectile) : nullptr;
+    if (!Guide)
     {
-        HandleGuideProjectileDestroyed(Guide);
-        Guide->K2_DestroyActor();
-    }
-#endif
-}
-
-// Best guess at the stripped body: the object leaves the guide where it is. A dropped or placed chicken's guide destroys itself
-// once it stops (B_Prj_NugGuide's PrimeToKillOnStop, from the chicken's KillGuideProjectile).
-void UFortHeldObjectComponent::HandleGuideProjectileDestroyed(AActor* DestroyedActor)
-{
-#if WITH_SERVER_CODE
-    if (!DestroyedActor || static_cast<AFortProjectileBase*>(GuideProjectile) != DestroyedActor)
-    {
-        return;
+        return false;
     }
     GuideProjectile = nullptr;
     if (AActor* const HeldActor = GetOwner())
@@ -413,6 +419,53 @@ void UFortHeldObjectComponent::HandleGuideProjectileDestroyed(AActor* DestroyedA
         HeldActor->DetachFromActor(EAttachmentRule::KeepWorld, EAttachmentRule::KeepWorld, EAttachmentRule::KeepWorld);
         HeldActor->ForceNetUpdate();
     }
+    Guide->K2_DestroyActor();
+    return true;
+#else
+    return false;
+#endif
+}
+
+void UFortHeldObjectComponent::EndGuideProjectile()
+{
+#if WITH_SERVER_CODE
+    if (DestroyGuideProjectile() && Member_OnHeldObjectGuideProjectileStopped.IsAvailable())
+    {
+        static_cast<FMulticastScriptDelegate&>(OnHeldObjectGuideProjectileStopped).ProcessMulticastDelegate(nullptr);
+    }
+#endif
+}
+
+// Best guess at the stripped body (16.10 on; 21.40's 0x149852FD0 is empty too). From 16.10 the chicken's Blueprint no longer
+// ends its guide itself (16.00's KillGuideProjectile, B_Prj_NugGuide's PrimeToKillOnStop are gone) and waits for
+// OnHeldObjectGuideProjectileStopped after a throw, a drop and a placement alike.
+void UFortHeldObjectComponent::GuideProjectileStopped(const FHitResult& ImpactResult)
+{
+    EndGuideProjectile();
+}
+
+// Best guess at the stripped body, from what 21.40 does with an object let go of in water (ApplyMovementHeldObjectData).
+void UFortHeldObjectComponent::ThrownObjectEnteredWater(AFortWaterBodyActor* WaterBody, UFortWaterInteractionComponent* WaterInteractionComponent, bool bIsFirstBody)
+{
+#if WITH_SERVER_CODE
+    if (Member_OnHeldObjectEnteredWater.IsAvailable())
+    {
+        static_cast<FMulticastScriptDelegate&>(OnHeldObjectEnteredWater).ProcessMulticastDelegate(nullptr);
+    }
+    EndGuideProjectile();
+#endif
+}
+
+// Best guess at the stripped body: the object leaves the guide where it is. A dropped or placed chicken's guide destroys itself
+// once it stops on 16.00 (B_Prj_NugGuide's PrimeToKillOnStop, from the chicken's KillGuideProjectile).
+void UFortHeldObjectComponent::HandleGuideProjectileDestroyed(AActor* DestroyedActor)
+{
+#if WITH_SERVER_CODE
+    if (!DestroyedActor || static_cast<AFortProjectileBase*>(GuideProjectile) != DestroyedActor)
+    {
+        return;
+    }
+    EndGuideProjectile();
 #endif
 }
 
@@ -649,6 +702,27 @@ DEFINE_FUNCTION(UFortHeldObjectComponent::execThrownObjectStopped)
     P_NATIVE_END;
 }
 
+DEFINE_FUNCTION(UFortHeldObjectComponent::execGuideProjectileStopped)
+{
+    // As execThrownObjectStopped.
+    const FHitResult& Z_Param_Out_ImpactResult = *reinterpret_cast<const FHitResult*>(P_STACK.Locals);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UFortHeldObjectComponent*>(Context)->GuideProjectileStopped(Z_Param_Out_ImpactResult);
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(UFortHeldObjectComponent::execThrownObjectEnteredWater)
+{
+    P_GET_OBJECT(AFortWaterBodyActor, Z_Param_WaterBody);
+    P_GET_OBJECT(UFortWaterInteractionComponent, Z_Param_WaterInteractionComponent);
+    P_GET_UBOOL(Z_Param_bIsFirstBody);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<UFortHeldObjectComponent*>(Context)->ThrownObjectEnteredWater(Z_Param_WaterBody, Z_Param_WaterInteractionComponent, Z_Param_bIsFirstBody);
+    P_NATIVE_END;
+}
+
 DEFINE_FUNCTION(UFortHeldObjectComponent::execHandleGuideProjectileDestroyed)
 {
     P_GET_OBJECT(AActor, Z_Param_DestroyedActor);
@@ -706,6 +780,8 @@ void UFortHeldObjectComponent::HookNatives()
         { FindStaticFunction_PlaceHeldObject(), &execPlaceHeldObject },
         { FindStaticFunction_OnThrowComplete(), &execOnThrowComplete },
         { FindStaticFunction_OnWeaponUnequipped(), &execOnWeaponUnequipped },
+        { FindStaticFunction_GuideProjectileStopped(), &execGuideProjectileStopped },
+        { FindStaticFunction_ThrownObjectEnteredWater(), &execThrownObjectEnteredWater },
         { FindStaticFunction_HandleGuideProjectileDestroyed(), &execHandleGuideProjectileDestroyed },
         { FindStaticFunction_HandleOwnerDestroyed(), &execHandleOwnerDestroyed },
         { FindStaticFunction_HandleOwnerAsBuildingActorDestroyed(), &execHandleOwnerAsBuildingActorDestroyed },

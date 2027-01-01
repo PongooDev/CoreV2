@@ -16833,6 +16833,11 @@ bool Finder::ResolveLODAIPawnRegistration()
     int32_t Slot = -1;
     for (int32_t Index = 0x100; AIPawnVTable && PlayerPawnVTable && AthenaVTable && PlayerState > 0 && Index < 0x280; ++Index)
     {
+        // Core's own swaps come before it (16.00's AFortAIPawn death handler, slot 0x157).
+        if (IsCoreFunction(reinterpret_cast<uintptr_t>(AIPawnVTable[Index])) || IsCoreFunction(reinterpret_cast<uintptr_t>(PlayerPawnVTable[Index])) || IsCoreFunction(reinterpret_cast<uintptr_t>(AthenaVTable[Index])))
+        {
+            continue;
+        }
         const uintptr_t AIPawn = VTableEntry(AIPawnVTable, Index);
         const uintptr_t PlayerPawn = VTableEntry(PlayerPawnVTable, Index);
         const uintptr_t Athena = VTableEntry(AthenaVTable, Index);

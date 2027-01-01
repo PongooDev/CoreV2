@@ -1435,6 +1435,17 @@ static TArray<uintptr_t> RedirectedSubclassLogins;
 
 void AFortGameModeZone::HookVTables()
 {
+#if WITH_SERVER_CODE
+    // 16.10's exe ends itself 5 s after a server's code has run, in every mode: AFortPlayerPawn's slot 0x253 (0x1ACE64C, the Save
+    // the World pawns' too) with authority and a controller, AFortPlayerPawnAthena's 0xD7 (0x4437548) at its first NPC, and this
+    // class's 0x67 (0x4769AB0) without a net mode. Intact code: nothing was stripped there, the timers just must not be set.
+    static constexpr uint8_t Return[] = { 0xC3 };
+    for (const uintptr_t Timer : Finder::ServerCodeExitTimers())
+    {
+        Hooks::WriteBytes(L"AFortPlayerPawn and AFortGameModeZone: the timer that ends a server", reinterpret_cast<void*>(Timer), Return);
+    }
+#endif
+
     // The spawn pad's placement query's OnQueryFinishedEvent calls this native (FEQSQueryDoneSignature's parameters)
     // on the game mode, through the game mode's class's FuncMap.
     const UFunction* QueryFinishedSignature = Finder::ResolveClassFunctionMap() ? UEnvQueryInstanceBlueprintWrapper::GetQueryFinishedSignature() : nullptr;

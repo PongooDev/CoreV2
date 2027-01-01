@@ -2771,7 +2771,7 @@ std::vector<uintptr_t> Finder::ServerCodeExitTimers()
 {
     // 16.10 (CL-15913292): a delegate whose Execute is only mov cl, 1; jmp RequestExit (0x40911A4, in the table at 0x7878528). The two
     // functions that make one (0x409022C, 0x40902F8) are each called by one that sets a 5 s timer with it on the world's timer
-    // manager and does nothing else: 0x4092E2C (from AFortPlayerPawnAthena's slots 0xD7 and 0x253, in code a server alone runs) and
+    // manager and does nothing else: 0x4092E2C (from AFortPlayerPawnAthena's slot 0xD7 and AFortPlayerPawn's 0x253, in code a server alone runs) and
     // 0x4092FE0 (AFortGameModeZone's slot 0x67, without a net mode). 16.00 has no such delegate.
     std::vector<uintptr_t> Timers;
     if (!Finder::HasColdPieces())

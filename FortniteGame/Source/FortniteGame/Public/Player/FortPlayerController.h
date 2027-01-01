@@ -578,7 +578,8 @@ private:
     bool ShouldDestroyBuildingsOnPlacement() const;
     static void ServerCreateBuildingActor_ImplementationHK(AFortPlayerController* This, const FBuildingClassData& BuildingClassData, const FVector& BuildLoc, const FRotator& BuildRot, bool bMirrored);
     static void ServerCreateBuildingActor_ImplementationHK(AFortPlayerController* This, const FCreateBuildingActorData& CreateBuildingData);
-    // ... and where AFortDecoTool::ServerCreateBuildingAndSpawnDeco_Implementation does.
+    // ... and where AFortDecoTool::ServerCreateBuildingAndSpawnDeco_Implementation does (16.00: where it did).
+    friend class AFortDecoTool;
     static ABuildingSMActor* ServerCreateBuildingAndSpawnDecoCreateBuildingCall(AFortPlayerController* This, const FBuildingClassData& BuildingClassData, const FVector& BuildLoc, const FRotator& BuildRot, bool bMirrored, float SyncKey,
         bool bIgnoreInteractBuildCheck, bool bIgnoreCost, bool bIgnoreBuildingValidity);
     // Empty in every build (21.40's name): AFortDecoTool::SpawnDeco calls it with the actor it placed and the item.

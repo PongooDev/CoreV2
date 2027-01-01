@@ -834,6 +834,7 @@
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Vehicles\FortVehicleManager.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Vehicles\FortCharacterVehicle_Ostrich.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Vehicles\FortVehicleSeatWeaponComponent.h" />
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Weapons\FortDecoTool.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Weapons\FortWeaponRangedMountedCannon.h" />
     <ClInclude Include="..\ThirdParty\Memcury\memcury.h" />
   </ItemGroup>
@@ -1352,6 +1353,7 @@
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Vehicles\FortCharacterVehicle_Ostrich.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Vehicles\FortVehicleSeatWeaponComponent.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Weapons\FortWeaponRanged.cpp" />
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Weapons\FortDecoTool.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Weapons\FortWeaponRangedMountedCannon.cpp" />
     <ClCompile Include="..\ThirdParty\MinHook\src\buffer.c">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>

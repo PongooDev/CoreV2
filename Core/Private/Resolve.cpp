@@ -24946,6 +24946,57 @@ bool Finder::ResolveCreateBuildingAndSpawnDecoLive()
     return true;
 }
 
+bool Finder::FindCreateBuildingAndSpawnDecoRemnants(int32_t& OutIndex, int32_t& OutSpawnDecoIndex, uintptr_t& OutToolCall, uintptr_t& OutContextTrapCall, uintptr_t& OutPickBuildingClass)
+{
+    UFunction* const Function = HasColdPieces() ? FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortDecoTool:ServerCreateBuildingAndSpawnDeco") : nullptr;
+    UFunction* const SpawnDeco = Function ? FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortDecoTool:ServerSpawnDeco") : nullptr;
+    if (!SpawnDeco)
+    {
+        return false;
+    }
+    OutIndex = ImplementationIndex(Function);
+    OutSpawnDecoIndex = ImplementationIndex(SpawnDeco);
+    const uintptr_t Tool = VTableEntry(CdoVTable(L"/Script/FortniteGame.FortDecoTool"), OutIndex);
+    const uintptr_t ContextTrap = VTableEntry(CdoVTable(L"/Script/FortniteGame.FortDecoTool_ContextTrap"), OutIndex);
+    if (!Tool || !ContextTrap || Tool == ContextTrap || OutSpawnDecoIndex < 0 || IsStubFunction(Tool) || IsStubFunction(ContextTrap))
+    {
+        Log::Error(L"Finder: AFortDecoTool::ServerCreateBuildingAndSpawnDeco_Implementation not found (slots {}, {}), so a trap placed with no floor gets none", OutIndex, OutSpawnDecoIndex);
+        return false;
+    }
+    // The class' call (16.00 0x4BE0EF5, 0x4BE1053 -> 0x499AFE0): the piece's level at [rsp+28h] and whether it is free at
+    // [rsp+20h], mov byte ptr [rsp+28h], cl ... mov byte ptr [rsp+20h], al. The first call after them.
+    const auto FindPick = [](uintptr_t Body, uintptr_t& OutCall)
+    {
+        for (const auto& [Site, Target] : Finder::DecodedDirectCalls(Body))
+        {
+            if (FindInstruction(Site - 0x20, Site, { 0x88, 0x4C, 0x24, 0x28 }) && FindInstruction(Site - 0x20, Site, { 0x88, 0x44, 0x24, 0x20 }))
+            {
+                OutCall = Site;
+                return Target;
+            }
+        }
+        return uintptr_t(0);
+    };
+    const uintptr_t Pick = FindPick(Tool, OutToolCall);
+    bool bSpawns = false;
+    for (const uintptr_t Body : { Tool, ContextTrap })
+    {
+        for (const int32_t Displacement : DecodedVirtualCallDisplacements(Body))
+        {
+            bSpawns |= Displacement == OutSpawnDecoIndex * static_cast<int32_t>(sizeof(void*));
+        }
+    }
+    if (!Pick || Pick != FindPick(ContextTrap, OutContextTrapCall) || bSpawns)
+    {
+        Log::Error(L"Finder: AFortDecoTool::ServerCreateBuildingAndSpawnDeco_Implementation (0x{:X}, the context traps' 0x{:X}) is not the one 16.00 has, so a trap placed with no floor gets none", Tool - Finder::ImageBase(), ContextTrap - Finder::ImageBase());
+        return false;
+    }
+    OutPickBuildingClass = Pick;
+    Log::Info(L"Finder: AFortDecoTool::ServerCreateBuildingAndSpawnDeco_Implementation (slot 0x{:X}, 0x{:X}, the context traps' 0x{:X}) ends after the class of the trap's piece (0x{:X}), the rest restored", OutIndex,
+        Tool - Finder::ImageBase(), ContextTrap - Finder::ImageBase(), Pick - Finder::ImageBase());
+    return true;
+}
+
 bool Finder::ResolveOctopusTowhookLive()
 {
     static bool bSearched = false;

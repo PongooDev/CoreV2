@@ -1398,6 +1398,9 @@ namespace Finder
     bool ResolveSafeZoneWhitelistedPlayersLive(ptrdiff_t FutureReplicatorOffset);
     bool ResolvePostPlaceDecoActorLive();
     bool ResolveCreateBuildingAndSpawnDecoLive();
+    // 16.00, where the rest of AFortDecoTool::ServerCreateBuildingAndSpawnDeco_Implementation went with that call: its slot and
+    // ServerSpawnDeco_Implementation's, and the call in it and in AFortDecoTool_ContextTrap's that picks the piece's class.
+    bool FindCreateBuildingAndSpawnDecoRemnants(int32_t& OutIndex, int32_t& OutSpawnDecoIndex, uintptr_t& OutToolCall, uintptr_t& OutContextTrapCall, uintptr_t& OutPickBuildingClass);
     bool ResolveOctopusTowhookLive();
     // 8.10+: what AFortOctopusVehicle::DispatchPhysicsCollisionHit still calls round the building damage the builds cut out
     // of it. A function is virtual (an index) or direct (an address), by build. False (with an error) where they aren't found.

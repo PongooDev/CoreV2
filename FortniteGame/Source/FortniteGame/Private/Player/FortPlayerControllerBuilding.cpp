@@ -33,6 +33,7 @@
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "UObject/UObjectIterator.h"
+#include "Weapons/FortDecoTool.h"
 #include "Weapons/FortWeapon.h"
 #include "Templates/Tuple.h"
 
@@ -228,6 +229,12 @@ void AFortPlayerController::HookBuildingVTables()
                 Natives::AFortDecoTool_ContextTrap_ServerCreateBuildingAndSpawnDeco_CreateBuildingCall, reinterpret_cast<void*>(&ServerCreateBuildingAndSpawnDecoCreateBuildingCall));
         }
     }
+#if WITH_SERVER_CODE
+    else
+    {
+        AFortDecoTool::HookServerCreateBuildingAndSpawnDeco();
+    }
+#endif
 }
 
 void AFortPlayerController::HookPostPlaceDecoActor()

@@ -1490,6 +1490,9 @@ namespace Natives
     // 12.00 (CL-11556442 0x1C017B0): CanAddActors takes a 12-byte value before the actors and a pointer after them
     // (this, const <12 bytes>&, const TArray<AActor*>&, void*), and reads neither.
     inline bool bFortCreativeBudgetCanAddActorsTakesKey = false;
+    // 16.20 (CL-15987165) cut the budget's checks and costs out (16.10's CanAddActors 0x474F678 had callers nothing called), with
+    // Creative.Budget.Enabled and the asset cost's log: nothing limits what an island takes.
+    inline bool bFortCreativeBudgetCutOut = false;
     // The global table of asset costs FFortCreativeBudgetTracker reads (TMap<FCreativeActorId, FCreativeAssetCost>).
     inline void* FortCreativeAssetCosts = nullptr;
     // 12.00+ (Finder::ResolveCreativeBudgetTrackingLive): what the restored FFortCreativeBudgetTracker::AddActorInternal and

@@ -775,8 +775,10 @@ static AActor* SpawnActorFromTemplate(UWorld* World, const FActorTemplateRecord&
         {
             // The copy isn't in the island's save yet: ULevelSaveRecord::AddActorToSave (12.00 0x1E1FBF0) gives it a
             // new saved GUID when it joins, so it starts with none, as a freshly spawned actor does.
-            reinterpret_cast<void (*)(AActor*, FGuid, const FTransform*, const FActorTemplateRecord*, void*)>(Natives::LevelSave_ApplyTemplate)(Spawned, FGuid(), &TargetTransform, &Template,
-                nullptr);
+            // 16.20 (CL-15987165 0x49C6B74) adds the record spawner's delegate (+0x50) as a sixth, broadcast with the actor: none here.
+            FMulticastDelegateBase NoListeners;
+            reinterpret_cast<void (*)(AActor*, FGuid, const FTransform*, const FActorTemplateRecord*, void*, FMulticastDelegateBase*)>(Natives::LevelSave_ApplyTemplate)(Spawned, FGuid(),
+                &TargetTransform, &Template, nullptr, &NoListeners);
         }
         else
         {

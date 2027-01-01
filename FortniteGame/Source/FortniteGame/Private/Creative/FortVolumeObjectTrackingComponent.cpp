@@ -291,6 +291,11 @@ void UFortVolumeObjectTrackingComponent::HookNatives()
         UE_LOG(LogFortVolume, Log, TEXT("Finder: UFortVolumeObjectTrackingComponent::AddActorAtLocation and RemoveActor are intact in this build"));
         return;
     }
+    if (Natives::bFortCreativeBudgetCutOut)
+    {
+        UE_LOG(LogFortVolume, Log, TEXT("Finder: this build has no Creative budget costs or checks left, so the island's memory stays at 0 and limits nothing"));
+        return;
+    }
     if (Add->NumParms != 2 || Remove->NumParms != 4 || !Member_ParentVolume.IsAvailable() || !Member_bRunNewVersion.IsAvailable() || !FFortCreativeBudgetTracker::HasBudgets()
         || !FFortCreativeBudget::StaticStruct() || !AFortVolume::HasNeverAllowSaving() || AFortVolume::VolumeStateOffset() < 0 || !Finder::ResolveCreativeBudgetTrackingLive())
     {

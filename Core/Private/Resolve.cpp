@@ -43033,6 +43033,8 @@ bool Finder::ResolveCreativeMoveToolLive(const FCreativeMoveToolAnchors& Anchors
         }
     }
 
+    Natives::bFortCreativeBudgetCutOut = Finder::HasColdPieces() && ChildOffset < 0 && ParentOffset < 0 && BudgetNames.empty() && CostLogs.empty();
+
     // The level save's actor template (FActorTemplateRecord), taken from an actor and put onto one: their stat names.
     const std::vector<uintptr_t> CreateTemplate = Finder::StringRefs(L"STAT_Level_Save_CreateTemplate");
     const std::vector<uintptr_t> AddActorToSave = Finder::StringRefs(L"ULevelSaveRecord::AddActorToSave - %s IS NOT A WHITELISTED CLASS");
@@ -43442,7 +43444,7 @@ bool Finder::ResolveCreativeMoveToolLive(const FCreativeMoveToolAnchors& Anchors
         Rva(Natives::ABuildingSMActor_ApplySavedSupportStatus), Rva(Natives::ABuildingSMActor_AddToStructuralGrid), Rva(Natives::ABuildingSMActor_PrepareForMove),
         Rva(reinterpret_cast<uintptr_t>(Natives::BuildingActorRelevancyChanged)), Natives::ABuildingActor_ResolveCollisionTouchesIndex, Natives::AActor_GetComponentsBoundingBoxIndex);
     return Natives::AFortCreativeMoveTool_DetermineActorMoveMode && Natives::AFortCreativeMoveTool_GetInteractionBehaviorForActor
-        && Natives::AFortCreativeMoveTool_IsOverlappingIdenticalActor && Natives::FFortCreativeBudgetTracker_CanAddActors
+        && Natives::AFortCreativeMoveTool_IsOverlappingIdenticalActor && (Natives::FFortCreativeBudgetTracker_CanAddActors || Natives::bFortCreativeBudgetCutOut)
         && Natives::LevelSave_CreateTemplate && Natives::LevelSave_ApplyTemplate
         && (Natives::KismetSystemLibrary_ConfigureCollisionParams || (Natives::FCollisionQueryParams_Constructor && Natives::FCollisionQueryParams_AddIgnoredActors))
         && Natives::UWorld_LineTraceSingleByChannel && Natives::UWorld_LineTraceMultiByChannel && Natives::ABuildingSMActor_ApplySavedSupportStatus

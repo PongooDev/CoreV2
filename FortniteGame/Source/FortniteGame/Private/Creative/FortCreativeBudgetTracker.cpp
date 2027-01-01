@@ -35,7 +35,7 @@ bool FFortCreativeBudgetTracker::CanAddActors(const TArray<AActor*>& NewActors) 
     // The build's own body reads Creative.Budget.Enabled first.
     if (!Natives::FFortCreativeBudgetTracker_CanAddActors)
     {
-        return false;
+        return Natives::bFortCreativeBudgetCutOut;
     }
     if (Natives::bFortCreativeBudgetCanAddActorsTakesKey)
     {

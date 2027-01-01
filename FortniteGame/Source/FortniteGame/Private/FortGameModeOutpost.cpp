@@ -355,10 +355,19 @@ void AFortGameModeOutpost::HookVTables()
     {
         return;
     }
-    // The two slots, from the game mode's own UFunction: its exec calls exactly them, in that order.
+    // The two slots, from the game mode's own UFunction: its exec calls exactly them, in that order. 16.00's exec
+    // (0x4D45E6C) calls DoesOutpostStatusAllowMissionStart (0x4A6C684) itself, which makes the two calls.
     UFunction* const Function = FindStaticFunction_DoesOutpostStatusAllowMissionStart();
     const uintptr_t Exec = Function ? reinterpret_cast<uintptr_t>(Function->GetNativeFunc()) : 0;
-    const std::vector<int32_t> Slots = Exec ? Finder::DecodedVirtualCallDisplacements(Exec) : std::vector<int32_t>();
+    std::vector<int32_t> Slots = Exec ? Finder::DecodedVirtualCallDisplacements(Exec) : std::vector<int32_t>();
+    if (Slots.empty() && Exec)
+    {
+        const std::vector<std::pair<uintptr_t, uintptr_t>> Calls = Finder::DecodedDirectCalls(Exec);
+        if (Calls.size() == 1)
+        {
+            Slots = Finder::DecodedVirtualCallDisplacements(Calls[0].second);
+        }
+    }
     // AGameMode::Tick logs this; its slot is the actors' Tick.
     const std::vector<uintptr_t> Refs = Finder::StringRefs(L"GameMode returned ReadyToStartMatch");
     const uintptr_t GameModeTick = Refs.size() == 1 ? Finder::FunctionStart(Refs[0]) : 0;

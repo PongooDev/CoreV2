@@ -28620,6 +28620,15 @@ int32_t Finder::VehicleSpringHitResultOffset(int32_t SpringsOffset)
                 Offset = *reinterpret_cast<const int32_t*>(Hit + 9);
                 return true;
             }
+            // 16.00 (CL-15685441): slot 0x18B (0x127B8F4) -> 0x11D0108, whose piece at 0x2F27A19 has it: mov rax, [rbx+Springs]; add rax,
+            // HitResult.
+            const uintptr_t ColdHit = Finder::HasColdPieces() && IsInText(Target) && FunctionStart(Target) == Target
+                ? FindInstruction(Target, FunctionEnd(Target), { 0x48, 0x8B, -1, Offset0, Offset1, Offset2, Offset3, 0x48, 0x05, -1, -1, 0x00, 0x00 }) : 0;
+            if (ColdHit)
+            {
+                Offset = *reinterpret_cast<const int32_t*>(ColdHit + 9);
+                return true;
+            }
         }
         const uintptr_t Hit = FindOwnHit(Entry);
         if (Hit)

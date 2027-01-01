@@ -850,23 +850,9 @@ TArray<UObject*>* AFortAIGoalManager::AssignmentListOf(const FFortAIAssignmentId
 // 15.50 0x1FD48D0.
 UObject* AFortAIGoalManager::FindAssignmentInList(const FFortAIAssignmentIdentifier& Identifier, const TArray<UObject*>& Assignments)
 {
-    const EAssignmentType Type = Identifier.AssignmentType;
-    const FGameplayTagContainer& Tags = Identifier.AssignmentGameplayTags;
     for (UObject* const Object : Assignments)
     {
-        if (!Object)
-        {
-            continue;
-        }
-        const FFortAIAssignmentIdentifier& Other = static_cast<UFortAIAssignment*>(Object)->AssignmentIdentifier;
-        const FGameplayTagContainer& OtherTags = Other.AssignmentGameplayTags;
-        bool bSameTags = Tags.Num() == OtherTags.Num();
-        for (int32_t Index = 0; bSameTags && Index < Tags.GameplayTags.Num(); ++Index)
-        {
-            bSameTags = OtherTags.GameplayTags.Contains(Tags.GameplayTags[Index]);
-        }
-        if (bSameTags && static_cast<EAssignmentType>(Other.AssignmentType) == Type
-            && (Type == EAssignmentType::GetEncounter() || static_cast<EFortTeam>(Other.AssignmentTeam) == static_cast<EFortTeam>(Identifier.AssignmentTeam)))
+        if (Object && Identifier == static_cast<UFortAIAssignment*>(Object)->AssignmentIdentifier)
         {
             return Object;
         }

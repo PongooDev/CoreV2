@@ -217,6 +217,12 @@ float ABuildingActor::GetHealth() const
     return Params.Call(const_cast<ABuildingActor*>(this)) ? Params.Take<float>(L"ReturnValue") : 0.0f;
 }
 
+float ABuildingActor::GetHealthPercent() const
+{
+    Reflection::FParams Params(StaticFunction_GetHealthPercent());
+    return Params.Call(const_cast<ABuildingActor*>(this)) ? Params.Take<float>(L"ReturnValue") : 0.0f;
+}
+
 FVector ABuildingActor::GetCentroid() const
 {
     Reflection::FParams Params(StaticFunction_GetCentroid());

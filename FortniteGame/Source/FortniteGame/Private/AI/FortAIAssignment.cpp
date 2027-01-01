@@ -7,6 +7,20 @@
 
 #include <cfloat>
 
+bool FFortAIAssignmentIdentifier::operator==(const FFortAIAssignmentIdentifier& Other) const
+{
+    const EAssignmentType Type = AssignmentType;
+    const FGameplayTagContainer& Tags = AssignmentGameplayTags;
+    const FGameplayTagContainer& OtherTags = Other.AssignmentGameplayTags;
+    bool bSameTags = Tags.Num() == OtherTags.Num();
+    for (int32_t Index = 0; bSameTags && Index < Tags.GameplayTags.Num(); ++Index)
+    {
+        bSameTags = OtherTags.GameplayTags.Contains(Tags.GameplayTags[Index]);
+    }
+    return bSameTags && static_cast<EAssignmentType>(Other.AssignmentType) == Type
+        && (Type == EAssignmentType::GetEncounter() || static_cast<EFortTeam>(Other.AssignmentTeam) == static_cast<EFortTeam>(AssignmentTeam));
+}
+
 bool FFortAIGoalInfo::IsValid() const
 {
     if (static_cast<const FWeakObjectPtr&>(Actor).IsValid())
@@ -23,6 +37,16 @@ bool FFortAIGoalInfo::operator==(const FFortAIGoalInfo& Other) const
     const FVector& A = Location;
     const FVector& B = Other.Location;
     return static_cast<const FWeakObjectPtr&>(Actor) == static_cast<const FWeakObjectPtr&>(Other.Actor) && A.X == B.X && A.Y == B.Y && A.Z == B.Z;
+}
+
+bool FAIHotSpotUseInfo::IsUsingHotSpot() const
+{
+    if (!HotSpot)
+    {
+        return false;
+    }
+    const TArray<UObject*>& Slots = HotSpot->Slots;
+    return HotSpot->bAllowSlotlessAssignment || (SlotIndex >= 0 && SlotIndex < Slots.Num() && Slots[SlotIndex]);
 }
 
 static int32_t IndexOfGoal(TStructArray<FFortAIGoal>& Goals, const FFortAIGoalInfo& GoalInfo)

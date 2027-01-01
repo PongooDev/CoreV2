@@ -733,6 +733,12 @@ bool AFortAIDirector::IsAnyEncounterGoalWithinDistance(const FVector& Location, 
     return false;
 }
 
+bool AFortAIDirector::IsPointTooCloseToPatrolWards(const FVector& Point, uint8_t WardEffectTypeFilter) const
+{
+    Reflection::FParams Params(FindStaticFunction_IsPointTooCloseToPatrolWards());
+    return Params.Set(L"Point", Point) && Params.Set(L"WardEffectTypeFilter", WardEffectTypeFilter) && Params.Call(const_cast<AFortAIDirector*>(this)) && Params.Take<bool>(L"ReturnValue");
+}
+
 DEFINE_FUNCTION(AFortAIDirector::execIsAnyEncounterGoalWithinDistanceOfPoint)
 {
     Reflection::FParams Params(StaticFunction_IsAnyEncounterGoalWithinDistanceOfPoint(), true);

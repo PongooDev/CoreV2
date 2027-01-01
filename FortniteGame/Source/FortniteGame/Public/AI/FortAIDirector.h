@@ -260,6 +260,7 @@ class AFortAIDirector : public AActor
 {
     DefineUnrealClass(AFortAIDirector, FortniteGame)
     DefineUFunction(StartEncounter)
+    DefineUFunction(IsPointTooCloseToPatrolWards)
     DefineUFunction(IsAnyEncounterGoalWithinDistanceOfPoint)
     DefineUFunction(IsAnyActiveEncounterRelevantToPlayer)
     DefineUFunction(IsAnyActiveEncounterRelevantToDefender)
@@ -324,6 +325,8 @@ public:
     // Whether a goal of a running encounter's primary assignment is that near (15.50 0x1FAEA10). 16.00 (0x4035770) lost the
     // assignment and always says no.
     bool IsAnyEncounterGoalWithinDistance(const FVector& Location, float Distance, bool bOnlyActiveEncounters) const;
+    // The game's own. WardEffectTypeFilter (EWardEffectType) 0: any ward's.
+    bool IsPointTooCloseToPatrolWards(const FVector& Point, uint8_t WardEffectTypeFilter) const;
     DECLARE_FUNCTION(execIsAnyEncounterGoalWithinDistanceOfPoint);
     DECLARE_FUNCTION(execIsAnyActiveEncounterRelevantToPlayer);
     DECLARE_FUNCTION(execIsAnyActiveEncounterRelevantToDefender);

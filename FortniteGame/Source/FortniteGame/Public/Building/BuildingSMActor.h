@@ -62,6 +62,14 @@ struct FFortBuildingRandomList
     int32_t Num;
 };
 
+class UBuildingEditModeMetadata : public UObject
+{
+    DefineUnrealClass(UBuildingEditModeMetadata, FortniteGame)
+
+public:
+    DefineBitfieldUProperty(bHasNavigableOpening)
+};
+
 class ABuildingSMActor : public ABuildingActor
 {
     DefineUnrealClass(ABuildingSMActor, FortniteGame)
@@ -98,6 +106,12 @@ public:
     DefineBitfieldUProperty(bRegisterWithStructuralGrid)
     DefineBitfieldUProperty(bIsForPreviewing)
     DefineUProperty(uint8_t, SavedDirectlySupportedStatus)
+    DefineBitfieldUProperty(bSupportedDirectly)
+    DefineBitfieldUProperty(bForciblyStructurallySupported)
+    // The virtual a goal's score asks (15.21 0x23DBF90; the name is Core's): the piece stands on the ground or is made to hold.
+    bool IsSupportedDirectly() const { return bSupportedDirectly || bForciblyStructurallySupported; }
+    // Whether a trap is attached to the piece (15.21 0x23D91C0; the name is Core's).
+    bool HasAttachedTrap() const;
     // The actors attached to this piece (not reflected in every build).
     DefineOptionalUProperty(TArray<ABuildingActor*>, AttachedBuildingActors)
     TArray<ABuildingActor*> GetAttachedBuildingActors() const { return Member_AttachedBuildingActors.IsAvailable() ? AttachedBuildingActors : TArray<ABuildingActor*>(); }

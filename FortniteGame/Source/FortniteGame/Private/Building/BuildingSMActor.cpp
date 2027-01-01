@@ -5,6 +5,7 @@
 #include "Athena/AI/AthenaNavSystem.h"
 #include "Athena/AI/CoreAthenaBotManager.h"
 #include "Building/BuildingContainer.h"
+#include "Building/BuildingTrap.h"
 #include "AbilitySystemBlueprintLibrary.h"
 #include "Components/PrimitiveComponent.h"
 #include "Abilities/FortPlayerAttrSet.h"
@@ -39,6 +40,18 @@
 #include <vector>
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortBuilding, Log, All);
+
+bool ABuildingSMActor::HasAttachedTrap() const
+{
+    for (ABuildingActor* const Attached : GetAttachedBuildingActors())
+    {
+        if (Attached && !Attached->IsPendingKill() && Attached->IsA(ABuildingTrap::StaticClass()))
+        {
+            return true;
+        }
+    }
+    return false;
+}
 
 bool ABuildingSMActor::CanBeEditedInto(UClass* NewBuildingClass) const
 {

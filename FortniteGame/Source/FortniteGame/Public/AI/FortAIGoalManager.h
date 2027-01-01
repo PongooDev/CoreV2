@@ -14,6 +14,7 @@
 #include "UObject/Stack.h"
 #include "UObject/WeakObjectPtr.h"
 
+class AAIHotSpot;
 class AFortAIPawn;
 class AFortAIDirectorDataManager;
 class UObject;
@@ -43,6 +44,9 @@ struct FFortAIAssignmentIdentifier
     DefineUProperty(EAssignmentType, AssignmentType)
     DefineUProperty(FGameplayTagContainer, AssignmentGameplayTags)
     DefineUProperty(EFortTeam, AssignmentTeam)
+
+    // The same type and tags, and the same team except for an encounter's (15.21 0x1DDFC20).
+    bool operator==(const FFortAIAssignmentIdentifier& Other) const;
 };
 
 struct FFortAIGoalInfo
@@ -61,6 +65,8 @@ struct FFortAIGoalInfo
 struct FFortAIGoal
 {
     DefineUnrealStruct(FFortAIGoal, FortniteGame)
+    // From 10.20.
+    DefineUProperty(TArray<UObject*>, GoalComponentsAssignedToGoal)
 
     FFortAIGoalInfo& GetGoalInfo() { return *reinterpret_cast<FFortAIGoalInfo*>(this); }
 };
@@ -85,6 +91,10 @@ static_assert(sizeof(FFortAIAssignmentGoalInfo) == 0x20);
 struct FAIAssignmentInfo
 {
     DefineUnrealStruct(FAIAssignmentInfo, FortniteGame)
+    DefineUProperty(FWeakObjectPtr, CurrentAssignment)
+    DefineUProperty(float, TimeCurrentGoalWasChosen)
+    // float[EAssignmentType::NumAssignmentTypes], negative for a type the AI never left: element 0.
+    DefineUProperty(float, TimeExitedLastAssignmentOfType)
     DefineUStructProperty(FFortAIGoalInfo, CurrentGoal)
     DefineUProperty(bool, bSuppressGoalUpdates)
     DefineUProperty(bool, bWaitingForQueryResponse)
@@ -98,6 +108,28 @@ struct FAIAssignmentInfo
     void ClearExpiredFrustrationDiscouragements(double CurrentTime);
 };
 
+// The hot spot an AI attacks or works from and its slot there. None of it is reflected (16.00 CL-15685441, 0x18 bytes).
+struct FAIHotSpotUseInfo
+{
+    DefineUnrealStruct(FAIHotSpotUseInfo, FortniteGame)
+
+    // Whether the AI has a place at the hot spot: a slot, or one that takes AI without any (15.21 0x1D6EC70; the name is Core's).
+    bool IsUsingHotSpot() const;
+
+private:
+    AAIHotSpot* HotSpot;
+    int32_t SlotIndex;
+};
+
+class AAIHotSpot : public AActor
+{
+    DefineUnrealClass(AAIHotSpot, FortniteGame)
+
+public:
+    DefineBitfieldUProperty(bAllowSlotlessAssignment)
+    DefineUProperty(TArray<UObject*>, Slots)
+};
+
 class AFortAIController : public AAIController
 {
     DefineUnrealClass(AFortAIController, FortniteGame)
@@ -108,6 +140,8 @@ public:
 
     // 10.20 (CL-8456527): the AI takes goals through this component (FFortAIGoal::GoalComponentsAssignedToGoal).
     DefineUProperty(UObject*, AIGoalComponent)
+
+    DefineUStructProperty(FAIHotSpotUseInfo, CurrentHotSpot)
 
     static bool HasMyFortPawn() { return Member_MyFortPawn.IsAvailable(); }
     UObject* GetEncounterInfo();
@@ -139,6 +173,8 @@ public:
     DefineUStructProperty(FFortAIAssignmentIdentifier, AssignmentIdentifier)
     DefineUProperty(UFortAIGoalProvider*, GoalProvider)
     DefineUStructArrayProperty(FFortAIGoal, Goals)
+    // From 10.20.
+    DefineUProperty(TArray<UObject*>, GoalComponentsOnAssignment)
 
     static bool HasAssignmentIdentifier() { return Member_AssignmentIdentifier.IsAvailable(); }
     static bool HasGoalProvider() { return Member_GoalProvider.IsAvailable(); }

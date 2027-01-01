@@ -73,6 +73,8 @@ public:
     DefineUStructProperty(FTeamSpottedActorInfoArray, TeamSpottedActors)
 
     void AddSpottedActor(AFortPlayerController* Spotter, AActor* SpottedActor);
+    // 15.21 0x27E3C50.
+    bool IsActorSpotted(const AActor* Actor) const;
 };
 
 // Battle Royale's team. Its score is native (21.40's CurrentTeamScore, PrevTeamScore, PrevPlacement, bTeamIsDead,

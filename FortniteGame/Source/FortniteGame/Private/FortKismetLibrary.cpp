@@ -432,6 +432,14 @@ int32_t UFortKismetLibrary::K2_RemoveItemsFromPlayerByIntStateValue(AFortPlayerC
 #endif
 }
 
+AFortTeamInfo* UFortKismetLibrary::GetActorTeamInfo(AActor* Actor)
+{
+    UFunction* const Function = FindStaticFunction_GetActorTeamInfo();
+    UObject* const LibraryDefault = Function ? StaticClass()->GetDefaultObject(false) : nullptr;
+    Reflection::FParams Params(Function);
+    return LibraryDefault && Params.Set(L"Actor", Actor) && Params.Call(LibraryDefault) ? Params.Take<AFortTeamInfo*>(L"ReturnValue") : nullptr;
+}
+
 uint8_t UFortKismetLibrary::GetActorTeam(const AActor* Actor)
 {
     UFunction* Function = FindStaticFunction_GetActorTeam();

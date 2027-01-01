@@ -48,6 +48,7 @@ class ABuildingActor : public AActor
 {
     DefineUnrealClass(ABuildingActor, FortniteGame)
     DefineUFunction(GetHealth)
+    DefineUFunction(GetHealthPercent)
     DefineUFunction(GetMaxHealth)
     DefineUFunction(GetCentroid)
     DefineUFunction(GetOwningPlayerState)
@@ -97,6 +98,7 @@ public:
     static bool HasInvulnerable() { return Member_bIsInvulnerable.IsAvailable(); }
 
     float GetHealth() const;
+    float GetHealthPercent() const;
     // Whether the zone's structure count includes this piece: one alive, player built (IsPlayerBuilt, 1.8 0x47F850: an
     // OwnerPersistentID or bPlayerPlaced) and with bFireBuiltAndDestroyedEvents, which every ABuildingActor has by default
     // (1.8 0x458440), traps included. InitializeBuildingActor counts such a piece (1.8 0x47BED0) and OnDeathServer takes it

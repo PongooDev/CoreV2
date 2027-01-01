@@ -94,6 +94,9 @@ public:
     DefineUProperty(TArray<AFortPickup*>, IncomingPickups)
     static bool HasIncomingPickups() { return Member_IncomingPickups.IsAvailable(); }
     DefineUProperty(TArray<AFortWeapon*>, CurrentWeaponList)
+    // Where the pawn came from.
+    DefineUProperty(AActor*, SpawnSpot)
+    static bool HasSpawnSpot() { return Member_SpawnSpot.IsAvailable(); }
     DefineUProperty(FMulticastScriptDelegate, OnDied)
     static bool HasOnDied() { return Member_OnDied.IsAvailable(); }
     // The pawn took a hit, broadcast before its death (12.61 0x2316710: the damager is added at 0x2317F16, this follows).

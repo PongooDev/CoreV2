@@ -40,9 +40,13 @@ class UEnvQueryTest : public UObject
     DefineUnrealClass(UEnvQueryTest, AIModule)
 
 public:
-    // EEnvTestFilterType.
+    // EEnvTestPurpose: Filter 0, Score 1, FilterAndScore 2.
+    DefineUProperty(uint8_t, TestPurpose)
+    // EEnvTestFilterType: Minimum 0, Maximum 1, Range 2, Match 3.
     DefineUProperty(uint8_t, FilterType)
     DefineUStructProperty(FAIDataProviderBoolValue, BoolValue)
+    DefineUStructProperty(FAIDataProviderFloatValue, FloatValueMin)
+    DefineUStructProperty(FAIDataProviderFloatValue, FloatValueMax)
 };
 
 class UEnvQueryGenerator_ActorsOfClass : public UObject

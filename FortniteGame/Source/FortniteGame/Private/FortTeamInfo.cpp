@@ -85,6 +85,19 @@ bool AFortTeamPrivateInfo::RemovePlayerState(AFortPlayerStateZone* PlayerState)
 #endif
 }
 
+bool AFortTeamInfo::IsActorSpotted(const AActor* Actor) const
+{
+    TStructArray<FTeamSpottedActorInfo>& Infos = TeamSpottedActors.SpottedActorInfo;
+    for (int32_t Index = 0; Role == ROLE_Authority && Actor && Index < Infos.Num(); ++Index)
+    {
+        if (static_cast<AActor*>(Infos[Index].SpottedActor) == Actor)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 void AFortTeamInfo::AddSpottedActor(AFortPlayerController* Spotter, AActor* SpottedActor)
 {
 #if WITH_SERVER_CODE

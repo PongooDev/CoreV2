@@ -55,7 +55,7 @@ public:
     // asked for, spawned (its controller gets the path) or not spawned after all.
     bool IsEnabled(const FFortAthenaLivingWorldPointProviderFilterRules& PointFilter);
     void OnEventRequested();
-    void OnSpawnedActor(AActor* SpawnedActor);
+    void OnSpawnedActor(AActor* SpawnedActor, const FVector& PositionFromProvider);
     void OnSpawnedActorFailed();
     void EnablePointProvider();
     void DisablePointProvider();

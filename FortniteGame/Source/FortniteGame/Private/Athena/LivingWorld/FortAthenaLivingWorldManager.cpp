@@ -1621,7 +1621,7 @@ void UFortAthenaLivingWorldManager::SpawnEventActors(const FFortAthenaLivingWorl
                 SpawnedActor = reinterpret_cast<AActor*>(Pawn);
             }
         }
-        OnActorSpawned(SpawnedActor, Place);
+        OnActorSpawned(SpawnedActor, Place, SpawnLocation);
         if (!SpawnedActor)
         {
             UE_LOG(LogLivingWorld, Warning, TEXT("Living world: %s didn't spawn at %s (%.0f, %.0f, %.0f)"), *EventData->GetName(), *Place->GetName(), SpawnLocation.X, SpawnLocation.Y, SpawnLocation.Z);
@@ -1706,7 +1706,7 @@ bool UFortAthenaLivingWorldManager::GetValidLocation(AActor* PointProvider, cons
     return true;
 }
 
-void UFortAthenaLivingWorldManager::OnActorSpawned(AActor* SpawnedActor, AActor* PointProvider)
+void UFortAthenaLivingWorldManager::OnActorSpawned(AActor* SpawnedActor, AActor* PointProvider, const FVector& PositionFromProvider)
 {
 #if WITH_SERVER_CODE
     AFortAthenaPatrolPathPointProvider* const PathProvider = PointProvider ? CastToPathProvider(PointProvider) : nullptr;
@@ -1722,7 +1722,7 @@ void UFortAthenaLivingWorldManager::OnActorSpawned(AActor* SpawnedActor, AActor*
     if (PathProvider)
     {
         // Gives the pawn's controller the path to patrol, and the path back once the pawn is gone.
-        PathProvider->OnSpawnedActor(SpawnedActor);
+        PathProvider->OnSpawnedActor(SpawnedActor, PositionFromProvider);
         // CheckForBotBrainActivation does this for those there before the bus; a Quinjet's robots come after.
         AFortAthenaPatrolPath* const Path = Pawn ? PathProvider->GetPatrolPath() : nullptr;
         if (Path)

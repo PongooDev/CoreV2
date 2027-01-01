@@ -57,12 +57,17 @@ void AFortAthenaPatrolPathPointProvider::OnEventRequested()
     }
 }
 
-void AFortAthenaPatrolPathPointProvider::OnSpawnedActor(AActor* SpawnedActor)
+void AFortAthenaPatrolPathPointProvider::OnSpawnedActor(AActor* SpawnedActor, const FVector& PositionFromProvider)
 {
     static UFunction* const Function = FindInterfaceFunction(L"OnSpawnedActor");
     Reflection::FParams Params(Function, true);
     if (Function && Params.Set(L"SpawnedActor", SpawnedActor))
     {
+        // From 16.20 (CL-15987165).
+        if (Params.Has(L"PositionFromProvider"))
+        {
+            Params.Set(L"PositionFromProvider", PositionFromProvider);
+        }
         Params.Call(reinterpret_cast<UObject*>(this));
         // The end of 15.00's (0xB9DC80) is stripped, and nothing else reads the flag.
         if (Member_bDisableOnSuccessfulSpawn.IsAvailable() && bDisableOnSuccessfulSpawn)

@@ -325,7 +325,7 @@ private:
     AActor* FindRequestedPointProvider(const FFortAthenaLivingWorldEventRequest& Request) const;
     // PointProvider is null once the request's is gone.
     void CancelEventRequest(const FFortAthenaLivingWorldEventRequest& Request, AActor* PointProvider);
-    void OnActorSpawned(AActor* SpawnedActor, AActor* PointProvider);
+    void OnActorSpawned(AActor* SpawnedActor, AActor* PointProvider, const FVector& PositionFromProvider = FVector());
     void RegisterSpawnedEvent(const FFortAthenaLivingWorldEventRequest& Request, const TArray<AActor*>& SpawnedActors);
     void ReleaseInstances();
     int32_t GetSafeZonePhase() const;

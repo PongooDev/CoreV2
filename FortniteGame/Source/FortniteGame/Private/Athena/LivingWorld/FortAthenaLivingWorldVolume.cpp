@@ -789,7 +789,13 @@ void AFortAthenaLivingWorldVolume::RunEQS()
 #if WITH_SERVER_CODE
     // 15.50's (0xD85E00) asks first whether the water level is between WaterLevelIndexMin and Max, which no volume of 16.00 sets.
     UEnvQuery* const Query = BrushComponent && OnEnvQueryFinishedFunction ? static_cast<UEnvQuery*>(EnvironmentQuery) : nullptr;
-    UEnvQueryInstanceBlueprintWrapper* const Instance = Query ? UEnvQueryManager::RunEQSQuery(reinterpret_cast<UObject*>(this), Query, reinterpret_cast<UObject*>(this), EEnvQueryRunMode::AllMatching, nullptr) : nullptr;
+    if (!Query)
+    {
+        // The map's own: 16.00's *_CULL_* volumes have none.
+        UE_LOG(LogLivingWorld, Log, TEXT("Living world: %s has no query"), *GetName());
+        return;
+    }
+    UEnvQueryInstanceBlueprintWrapper* const Instance = UEnvQueryManager::RunEQSQuery(reinterpret_cast<UObject*>(this), Query, reinterpret_cast<UObject*>(this), EEnvQueryRunMode::AllMatching, nullptr);
     if (!Instance || UEnvQueryManager::IsQueryRunning(Instance) == TOptional<bool>(false))
     {
         UE_LOG(LogLivingWorld, Warning, TEXT("Living world: %s's query didn't start"), *GetName());

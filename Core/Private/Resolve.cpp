@@ -28403,7 +28403,27 @@ uint8_t* Finder::AbilityEndCleanupCall(ptrdiff_t AbilityGrantedWeaponItemOffset)
     return reinterpret_cast<uint8_t*>(Found);
 }
 
-bool Finder::ResolveConditionalFoundationQuotaLive(ptrdiff_t QuotaOffset, FConditionalFoundationQuotaSites& OutSites)
+// 16.00 (CL-15685441 0x1567444): the world manager's first list of Count random numbers, filled from its world generation stream: lea
+// reg, [This+list]; ...; mov edx, Count (0x15674D1 and 0x15674E1, 0x15676D5 and 0x15676DC). -1 where it isn't there.
+static ptrdiff_t WorldRandomListOffset(int32_t Count)
+{
+    constexpr uintptr_t MaxBytesToCount = 0x14;
+    const uintptr_t InitRandomLists = FunctionOf(L"World Generation random stream initialized using seed %d");
+    const uintptr_t End = InitRandomLists ? Finder::FunctionEnd(InitRandomLists) : 0;
+    const uintptr_t CountLoad = End ? FindInstruction(InitRandomLists, End, { 0xBA, Count & 0xFF, Count >> 8, 0x00, 0x00 }) : 0;
+    ptrdiff_t Offset = -1;
+    for (uintptr_t Site = CountLoad ? CountLoad - MaxBytesToCount : 0; Site && Site + 7 <= CountLoad; ++Site)
+    {
+        // lea r64, [reg+disp32], no SIB byte.
+        if (Byte(Site) == 0x48 && Byte(Site + 1) == 0x8D && (Byte(Site + 2) & 0xC0) == 0x80 && (Byte(Site + 2) & 7) != 4)
+        {
+            Offset = *reinterpret_cast<const int32_t*>(Site + 3);
+        }
+    }
+    return Offset > 0 ? Offset : -1;
+}
+
+bool Finder::ResolveConditionalFoundationQuotaLive(ptrdiff_t QuotaOffset, FConditionalFoundationQuotaSites& OutSites, ptrdiff_t ConditionalFoundationOffset, uint8_t ConditionalFoundationMask)
 {
     const uintptr_t Tick = reinterpret_cast<uintptr_t>(Natives::AFortWorldManager_ServerTickLoadingOrCreatingWorld);
     const uintptr_t TickEnd = Tick ? Finder::FunctionEnd(Tick) : 0;
@@ -28454,6 +28474,41 @@ bool Finder::ResolveConditionalFoundationQuotaLive(ptrdiff_t QuotaOffset, FCondi
                 ++Count;
                 break;
             }
+        }
+    }
+
+    // 16.00 (CL-15685441 0x4732FFC): the context is inlined as null, so nothing is left of the pass but the tier's classes being loaded
+    // and the tier counted (inc dword ptr [rbx+758h]). The one intact function nobody calls for it any more is what streams a chosen
+    // foundation in (0x448E4C0, 15.21 0x23A63F0): test byte ptr [rcx+bConditionalFoundation], 1; mov rsi, rdx (the random list); mov
+    // rbx, rcx; jz; mov al, [rcx+...]; test al, 2.
+    if (Count == 1 && Finder::HasColdPieces() && ConditionalFoundationOffset > 0)
+    {
+        const auto Part = [ConditionalFoundationOffset](int32_t Index) { return static_cast<int32_t>((ConditionalFoundationOffset >> (8 * Index)) & 0xFF); };
+        const std::initializer_list<int32_t> StreamInPattern = { 0xF6, 0x81, Part(0), Part(1), Part(2), Part(3), ConditionalFoundationMask, 0x48, 0x8B, 0xF2, 0x48, 0x8B, 0xD9, 0x74, -1, 0x8A, 0x81, -1, -1, -1, -1, 0xA8, 0x02 };
+        uintptr_t StreamIn = 0;
+        for (uintptr_t Site = Finder::TextBegin(); (Site = FindInstructionInRange(Site, Finder::TextEnd(), StreamInPattern)) != 0; ++Site)
+        {
+            StreamIn = StreamIn ? UINTPTR_MAX : Finder::FunctionStart(Site);
+        }
+        uintptr_t PassCall = 0;
+        for (const auto& [Call, Target] : Finder::DecodedDirectCalls(Tick))
+        {
+            PassCall = Target == Quota ? (PassCall ? UINTPTR_MAX : Call) : PassCall;
+        }
+        // movsxd rcx, dword ptr [rbx+TierIndex]; ...; inc dword ptr [rbx+TierIndex].
+        const uintptr_t Increment = FindInstruction(Quota, Finder::FunctionEnd(Quota), { 0xFF, 0x83, -1, -1, 0x00, 0x00 });
+        const uintptr_t Load = FindInstruction(Quota, Finder::FunctionEnd(Quota), { 0x48, 0x63, 0x8B, -1, -1, 0x00, 0x00 });
+        const ptrdiff_t RandomList = WorldRandomListOffset(1000);
+        if (StreamIn && StreamIn != UINTPTR_MAX && PassCall && PassCall != UINTPTR_MAX && Increment && Load && *reinterpret_cast<const int32_t*>(Increment + 2) == *reinterpret_cast<const int32_t*>(Load + 3) && RandomList > 0)
+        {
+            OutSites.Quota = Quota;
+            OutSites.QuotaCall = reinterpret_cast<uint8_t*>(PassCall);
+            OutSites.TierIndexOffset = *reinterpret_cast<const int32_t*>(Load + 3);
+            OutSites.StreamInFoundation = StreamIn;
+            OutSites.RandomListOffset = RandomList;
+            Log::Info(L"Finder: AFortWorldManager conditional foundation quota at 0x{:X} has no selection left (tick call 0x{:X}, tier index +0x{:X}); a chosen foundation is streamed in by 0x{:X}, random list +0x{:X}",
+                Quota - Finder::ImageBase(), PassCall - Finder::ImageBase(), OutSites.TierIndexOffset, StreamIn - Finder::ImageBase(), RandomList);
+            return true;
         }
     }
 
@@ -30763,6 +30818,51 @@ bool Finder::ResolveWorldLootLive(ptrdiff_t DefaultLootQuotaCategoryOffset, ptrd
         if (Byte(Site) == 0x48 && Byte(Site + 1) == 0x8D && (Byte(Site + 2) & 0xF8) == 0x88 && (Byte(Site + 2) & 0x07) != 0x04)
         {
             LootRandomList = *reinterpret_cast<const int32_t*>(Site + 3);
+        }
+    }
+
+    // 16.00 (CL-15685441) fills the list through a helper too (lea rsi, [rdi+838h]; mov edx, 7D0h: 0x15676D5), further on in the
+    // function. The quota fill is inlined into nothing; what is left of its calls is GetWorldLevel (0x4721480), asked for their last
+    // argument.
+    if (Finder::HasColdPieces() && LootRandomList <= 0)
+    {
+        LootRandomList = WorldRandomListOffset(0x7D0);
+    }
+    // The map pick (0x4BF8530): mov rax, [rdi]; mov rax, [rax+r14+2Ch] (the picked group's LootQuotaCategory); ...; mov rcx, rsi; call
+    // GetWorldLevel; mov rdx, [rdi]; lea rcx, [rsp+30h]; add rdx, r14 (the group's map name). Its one caller (0x4BFC378) then gives the
+    // name to the tile's record, which begins with its FFortTileLootData: add rcx, 320h; add rcx, [r14+r8]; call 0xDBA6AC.
+    const uintptr_t TileCategory = !Quota && Finder::HasColdPieces() && TileMapPickEnd ? FindInstruction(TileMapPick, TileMapPickEnd, { 0x48, 0x8B, 0x07, 0x4A, 0x8B, 0x44, 0x30, -1 }) : 0;
+    const uintptr_t TileWorldLevel = TileCategory ? FindInstruction(TileCategory, TileMapPickEnd, { 0x48, 0x8B, 0xCE, 0xE8, -1, -1, -1, -1, 0x48, 0x8B, 0x17, 0x48, 0x8D, 0x4C, 0x24, -1, 0x49, 0x03, 0xD6 }) : 0;
+    const std::vector<uintptr_t> TileMapPickCalls = TileWorldLevel ? Finder::CallsTo(TileMapPick, true) : std::vector<uintptr_t>();
+    if (TileMapPickCalls.size() == 1)
+    {
+        const uintptr_t MapNameSet = FindInstruction(TileMapPickCalls[0], TileMapPickCalls[0] + 0xA0, { 0x48, 0x81, 0xC1, -1, -1, 0x00, 0x00, 0x4B, 0x03, 0x0C, -1, 0xE8 });
+        const uintptr_t GetWorldLevel = Finder::RelativeTarget(TileWorldLevel + 3, 1, 5);
+        // The zone's (0x4726B8E, in 0x47263CC): test byte ptr [rdi+bConstructTileWorld], 2; mov rcx, rdi; jz; ...; call GetWorldLevel, its
+        // result unused.
+        uintptr_t ZoneWorldLevel = 0;
+        for (const auto& [Call, Target] : MapNameSet && HandleWorldQuery ? Finder::DecodedDirectCalls(HandleWorldQuery) : FCalls{})
+        {
+            if (Target == GetWorldLevel && FindInstruction(Call - 0x20, Call, ConstructTileWorldTest))
+            {
+                ZoneWorldLevel = ZoneWorldLevel ? UINTPTR_MAX : Call;
+            }
+        }
+        if (ZoneWorldLevel && ZoneWorldLevel != UINTPTR_MAX && TileRecordCall && TileRecordCall != UINTPTR_MAX && LootRandomList > 0)
+        {
+            OutSites.GetWorldLevel = GetWorldLevel;
+            OutSites.ZoneWorldLevelCall = reinterpret_cast<uint8_t*>(ZoneWorldLevel);
+            OutSites.TileWorldLevelCall = reinterpret_cast<uint8_t*>(TileWorldLevel + 3);
+            OutSites.TileGroupCategoryOffset = static_cast<int8_t>(Byte(TileCategory + 7));
+            OutSites.TileMapNameSetCall = reinterpret_cast<uint8_t*>(MapNameSet + 11);
+            OutSites.TileMapNameOffset = *reinterpret_cast<const int32_t*>(MapNameSet + 3);
+            OutSites.TileRecordCall = reinterpret_cast<uint8_t*>(TileRecordCall);
+            Natives::AFortWorldManager_GetTileRecord = reinterpret_cast<decltype(Natives::AFortWorldManager_GetTileRecord)>(Finder::RelativeTarget(TileRecordCall, 1, 5));
+            Natives::AFortWorldManager_LootRandomList = LootRandomList;
+            Log::Info(L"Finder: world loot: the quota fill has no calls left; the world level's call 0x{:X} (zone) and 0x{:X} (tiles, category +0x{:X}), the map name's 0x{:X} (+0x{:X} in the record), tile record call 0x{:X}, "
+                L"loot random list +0x{:X}", ZoneWorldLevel - Finder::ImageBase(), TileWorldLevel + 3 - Finder::ImageBase(), OutSites.TileGroupCategoryOffset, MapNameSet + 11 - Finder::ImageBase(), OutSites.TileMapNameOffset,
+                TileRecordCall - Finder::ImageBase(), LootRandomList);
+            return true;
         }
     }
 

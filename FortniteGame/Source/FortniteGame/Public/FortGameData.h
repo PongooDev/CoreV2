@@ -9,6 +9,7 @@
 #include "UObject/Object.h"
 
 class AActor;
+class ABuildingFoundation;
 class AFortAIDirector;
 class UCurveVector;
 class UCustomCharacterPart;
@@ -42,9 +43,18 @@ struct FFortPlayerSpawnPadPlacementData
     DefineUProperty(FGameplayTagContainer, TagsToAddToChosenPlacementActor)
 };
 
+struct FConditionalFoundationQuotaTier
+{
+    DefineUnrealStruct(FConditionalFoundationQuotaTier, FortniteGame)
+    DefineUProperty(TArray<TAssetSubclassOf<ABuildingFoundation>>, FoundationClasses)
+    DefineUProperty(int32_t, MinFoundations)
+    DefineUProperty(int32_t, MaxFoundations)
+};
+
 struct FConditionalFoundationQuota
 {
     DefineUnrealStruct(FConditionalFoundationQuota, FortniteGame)
+    DefineUStructArrayProperty(FConditionalFoundationQuotaTier, Tiers)
 };
 
 // A physical surface's gameplay tag (SurfaceTypeToSurfaceTypeTag), and whether an event for it may be sent again on it.

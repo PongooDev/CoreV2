@@ -4,6 +4,7 @@
 #include "Athena/FortGameModeAthena.h"
 #include "BlueprintGameplayTagLibrary.h"
 #include "Building/BuildingActor.h"
+#include "Building/BuildingFoundation.h"
 #include "Building/BuildingSMActor.h"
 #include "Engine/Level.h"
 #include "Engine/LevelStreaming.h"
@@ -42,6 +43,8 @@
 #include "UObject/UnrealType.h"
 #include "UObject/UObjectIterator.h"
 
+#include <intrin.h>
+
 DEFINE_LOG_CATEGORY_STATIC(LogFort, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogFort)
 
@@ -57,6 +60,9 @@ static void SendNewPlayerEventHK(AFortPlayerController* PlayerController);
 static bool UpdatePlayerQuickBarRecordsCall(AFortWorldManager* This, AFortPlayerController* PlayerController);
 static void ConditionalFoundationQuotaCall(AFortWorldManager* This);
 static void GetLootQuotasForCategoryCall(const FName* QuotaCategory, FFortTileLootData* OutLootData, int32_t WorldLevel);
+static int32_t ZoneLootWorldLevelCall(AFortWorldManager* This);
+static int32_t TileLootWorldLevelCall(AFortWorldManager* This);
+static FString* SetTileMapNameCall(FString* RecordMapName, const FString* PickedMapName);
 static FFortTileLootData* GetTileRecordCall(AFortWorldManager* This, void* TileInfo, int32_t TileIndex, TArray<int32_t>& OutLevelIndices);
 static AFortWorldManager* ConditionalFoundationContextCall(AFortWorldManager* This);
 static bool SelectConditionalFoundationsCall(AFortWorldManager* This, const void* Query, TArray<AActor*>& OutSelected, void* OutUnselected, void* RandomStream, float MinDistance, bool bFlag);
@@ -1253,7 +1259,18 @@ void AFortWorldManager::HookCallSites()
     Finder::FConditionalFoundationQuotaSites QuotaSites;
     // 10.10 (CL-7955722) reads the quota from UGameDataSTW.
     const ptrdiff_t QuotaOffset = UGameDataSTW::HasConditionalFoundationQuota() ? UGameDataSTW::ConditionalFoundationQuotaOffset() : UFortGameData::ConditionalFoundationQuotaOffset();
-    if (Finder::ResolveConditionalFoundationQuotaLive(QuotaOffset, QuotaSites))
+    // The mask is only set once the offset resolves.
+    const ptrdiff_t ConditionalOffset = Finder::HasColdPieces() ? ABuildingFoundation::ConditionalFoundationOffset() : -1;
+    const bool bFoundationQuota = Finder::ResolveConditionalFoundationQuotaLive(QuotaOffset, QuotaSites, ConditionalOffset, ConditionalOffset > 0 ? ABuildingFoundation::ConditionalFoundationMask() : 0);
+    if (bFoundationQuota && QuotaSites.StreamInFoundation)
+    {
+        Natives::AFortWorldManager_ConditionalFoundationQuota = reinterpret_cast<decltype(Natives::AFortWorldManager_ConditionalFoundationQuota)>(QuotaSites.Quota);
+        Natives::AFortWorldManager_ConditionalFoundationTierIndex = QuotaSites.TierIndexOffset;
+        Natives::ABuildingFoundation_StreamInConditionalFoundation = reinterpret_cast<decltype(Natives::ABuildingFoundation_StreamInConditionalFoundation)>(QuotaSites.StreamInFoundation);
+        Natives::AFortWorldManager_ConditionalFoundationRandomList = QuotaSites.RandomListOffset;
+        Hooks::RedirectCall(L"AFortWorldManager conditional foundation quota pass", QuotaSites.QuotaCall, reinterpret_cast<void*>(&ConditionalFoundationQuotaCall));
+    }
+    else if (bFoundationQuota)
     {
         Natives::AFortWorldManager_ConditionalFoundationRequestSize = QuotaSites.RequestSize;
         Natives::AFortWorldManager_ConditionalFoundationRequestClasses = QuotaSites.RequestClassesOffset;
@@ -1289,6 +1306,20 @@ void AFortWorldManager::HookCallSites()
     }
 }
 
+static int32_t (*GetWorldLevelNative)(AFortWorldManager* This) = nullptr;
+static FString* (*SetTileMapNameNative)(FString* RecordMapName, const FString* PickedMapName) = nullptr;
+
+// 16.00: the map pick knows the tile's loot category, its caller the tile's record. Its groups begin with the map's name.
+static struct FPendingTileLoot
+{
+    ptrdiff_t CategoryOffset = -1;
+    ptrdiff_t RecordMapNameOffset = -1;
+    FString MapName;
+    FName QuotaCategory;
+    int32_t WorldLevel = 0;
+    bool bPicked = false;
+} PendingTileLoot;
+
 void AFortWorldManager::HookWorldLoot()
 {
     // The mask is only set once the offset resolves, and the arguments are evaluated right to left.
@@ -1301,7 +1332,18 @@ void AFortWorldManager::HookWorldLoot()
 
     // 1.2: the quota fill the zone and tile setups call is the shared empty function.
     bool bTileQuotasFilled = true;
-    if (Finder::IsStubFunction(LootSites.Quota))
+    if (LootSites.GetWorldLevel)
+    {
+        // 16.00: no fill is called any more, only GetWorldLevel for its last argument.
+        GetWorldLevelNative = reinterpret_cast<decltype(GetWorldLevelNative)>(LootSites.GetWorldLevel);
+        SetTileMapNameNative = reinterpret_cast<decltype(SetTileMapNameNative)>(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(LootSites.TileMapNameSetCall), 1, 5));
+        PendingTileLoot.CategoryOffset = LootSites.TileGroupCategoryOffset;
+        PendingTileLoot.RecordMapNameOffset = LootSites.TileMapNameOffset;
+        Hooks::RedirectCall(L"FFortLootQuotaData::GetLootQuotasForCategory (zone)", LootSites.ZoneWorldLevelCall, reinterpret_cast<void*>(&ZoneLootWorldLevelCall));
+        bTileQuotasFilled = Hooks::RedirectCall(L"FFortLootQuotaData::GetLootQuotasForCategory (tiles, the category)", LootSites.TileWorldLevelCall, reinterpret_cast<void*>(&TileLootWorldLevelCall))
+            && Hooks::RedirectCall(L"FFortLootQuotaData::GetLootQuotasForCategory (tiles)", LootSites.TileMapNameSetCall, reinterpret_cast<void*>(&SetTileMapNameCall));
+    }
+    else if (Finder::IsStubFunction(LootSites.Quota))
     {
         Hooks::RedirectCall(L"FFortLootQuotaData::GetLootQuotasForCategory (zone)", LootSites.ZoneQuotaCall, reinterpret_cast<void*>(&GetLootQuotasForCategoryCall));
         bTileQuotasFilled = LootSites.TileQuotaCall && Hooks::RedirectCall(L"FFortLootQuotaData::GetLootQuotasForCategory (tiles)", LootSites.TileQuotaCall, reinterpret_cast<void*>(&GetLootQuotasForCategoryCall));
@@ -1322,6 +1364,48 @@ void AFortWorldManager::HookWorldLoot()
 static void GetLootQuotasForCategoryCall(const FName* QuotaCategory, FFortTileLootData* OutLootData, int32_t WorldLevel)
 {
     FFortLootQuotaData::GetLootQuotasForCategory(*QuotaCategory, *OutLootData, WorldLevel);
+}
+
+static int32_t ZoneLootWorldLevelCall(AFortWorldManager* This)
+{
+    const int32_t WorldLevel = GetWorldLevelNative(This);
+#if WITH_SERVER_CODE
+    FFortLootQuotaData::GetLootQuotasForCategory(This->DefaultLootQuotaCategory, This->LootData, WorldLevel);
+#endif
+    return WorldLevel;
+}
+
+static int32_t TileLootWorldLevelCall(AFortWorldManager* This)
+{
+    const int32_t WorldLevel = GetWorldLevelNative(This);
+#if WITH_SERVER_CODE
+    CONTEXT Registers;
+    // The map pick's rdi is its array of groups, r14 the picked one's offset in it (16.00 0x4BF85E4).
+    PendingTileLoot.bPicked = Hooks::CallerRegisters(_ReturnAddress(), Registers);
+    if (PendingTileLoot.bPicked)
+    {
+        const uint8_t* const Group = *reinterpret_cast<const uint8_t* const*>(Registers.Rdi) + Registers.R14;
+        const FName GroupCategory = *reinterpret_cast<const FName*>(Group + PendingTileLoot.CategoryOffset);
+        PendingTileLoot.QuotaCategory = GroupCategory.IsNone() ? static_cast<FName>(This->DefaultLootQuotaCategory) : GroupCategory;
+        PendingTileLoot.MapName = *reinterpret_cast<const FString*>(Group);
+        PendingTileLoot.WorldLevel = WorldLevel;
+    }
+#endif
+    return WorldLevel;
+}
+
+static FString* SetTileMapNameCall(FString* RecordMapName, const FString* PickedMapName)
+{
+#if WITH_SERVER_CODE
+    // A map a tile is told to have comes here without a pick.
+    if (PendingTileLoot.bPicked && *PickedMapName == PendingTileLoot.MapName)
+    {
+        FFortTileLootData* const TileLootData = reinterpret_cast<FFortTileLootData*>(reinterpret_cast<uint8_t*>(RecordMapName) - PendingTileLoot.RecordMapNameOffset);
+        FFortLootQuotaData::GetLootQuotasForCategory(PendingTileLoot.QuotaCategory, *TileLootData, PendingTileLoot.WorldLevel);
+    }
+    PendingTileLoot.bPicked = false;
+#endif
+    return SetTileMapNameNative(RecordMapName, PickedMapName);
 }
 
 static FFortTileLootData* GetTileRecordCall(AFortWorldManager* This, void* TileInfo, int32_t TileIndex, TArray<int32_t>& OutLevelIndices)
@@ -1403,6 +1487,11 @@ static void ConditionalFoundationQuotaCall(AFortWorldManager* This)
         const EFortWorldManagerState WorldState = This->WorldManagerState;
         UE_LOG(LogFortWorld, Log, TEXT("Conditional foundation quota pass: %s, tier %d of %d"), *WorldState.ToString(), Tier, Tiers ? Tiers->Num() : -1);
     }
+    // The pass counts the tier up, so its foundations come first.
+    if (This && Natives::ABuildingFoundation_StreamInConditionalFoundation)
+    {
+        This->ChooseConditionalFoundations();
+    }
 #endif
     Natives::AFortWorldManager_ConditionalFoundationQuota(This);
 }
@@ -1423,6 +1512,86 @@ static bool SelectConditionalFoundationsCall(AFortWorldManager* This, const void
     return This && Query && RequestsOffset >= 0 && SelectConditionalFoundations(This, *reinterpret_cast<const FScriptArray*>(static_cast<const uint8_t*>(Query) + RequestsOffset), OutSelected, RandomStream);
 }
 
+#if WITH_SERVER_CODE
+// Adds a random actor of Classes that isn't in OutSelected yet; false without one.
+static bool SelectConditionalFoundation(UWorld* World, const TArray<UClass*>& Classes, TArray<AActor*>& OutSelected, void* RandomStream)
+{
+    TArray<AActor*> Candidates;
+    for (TObjectIterator<AActor> It; It; ++It)
+    {
+        AActor* Actor = *It;
+        if (Actor->GetWorld() == World && !OutSelected.Contains(Actor) && Classes.ContainsByPredicate([Actor](UClass* Class) { return Class && Actor->IsA(Class); }))
+        {
+            Candidates.Add(Actor);
+        }
+    }
+    if (Candidates.Num() == 0)
+    {
+        return false;
+    }
+
+    const int32_t NumCandidates = Candidates.Num();
+    AActor* Selected = Candidates[FMath::Min(static_cast<int32_t>(RandomStreamFraction(RandomStream) * NumCandidates), NumCandidates - 1)];
+    OutSelected.Add(Selected);
+    UE_LOG(LogFortWorld, Log, TEXT("Conditional foundation quota selects %s (%d candidates)"), *Selected->GetName(), NumCandidates);
+    return true;
+}
+#endif
+
+// 15.21's pass (0x281C160), which 16.00 only has the class load and the tier count of: MinFoundations to MaxFoundations by the random
+// list, each chosen one streamed in and kept in ChosenBuildingFoundations.
+void AFortWorldManager::ChooseConditionalFoundations()
+{
+#if WITH_SERVER_CODE
+    UGameDataSTW* const GameDataSTW = UFortAssetManager::Get().GetGameDataSTW();
+    UWorld* const World = GetWorld();
+    const int32_t Tier = GetConditionalFoundationTierIndex();
+    if (!GameDataSTW || !World || WorldManagerState != EFortWorldManagerState::GetWMS_CreatingNewWorld() || Tier < 0)
+    {
+        return;
+    }
+    const TStructArray<FConditionalFoundationQuotaTier>& Tiers = GameDataSTW->ConditionalFoundationQuota.Tiers;
+    if (Tier >= Tiers.Num())
+    {
+        return;
+    }
+    const FConditionalFoundationQuotaTier& Quota = Tiers[Tier];
+    const TArray<TAssetSubclassOf<ABuildingFoundation>>& SoftClasses = Quota.FoundationClasses;
+    TArray<UClass*> Classes;
+    for (int32_t Index = 0; Index < SoftClasses.Num(); ++Index)
+    {
+        if (UClass* const FoundationClass = SoftElementAt(SoftClasses, Index).LoadSynchronous())
+        {
+            Classes.Add(FoundationClass);
+        }
+    }
+    if (Classes.Num() == 0)
+    {
+        return;
+    }
+
+    void* const RandomList = reinterpret_cast<uint8_t*>(this) + Natives::AFortWorldManager_ConditionalFoundationRandomList;
+    const int32_t Range = Quota.MaxFoundations - Quota.MinFoundations + 1;
+    const int32_t NumWanted = Quota.MinFoundations + (Range > 0 ? static_cast<int32_t>((Range - 0.00001f) * RandomStreamFraction(RandomList)) : 0);
+    TArray<AActor*> Selected;
+    while (Selected.Num() < NumWanted && SelectConditionalFoundation(World, Classes, Selected, RandomList))
+    {
+    }
+    UE_LOG(LogFortWorld, Log, TEXT("Conditional foundation quota: %d of %d foundations for tier %d"), Selected.Num(), NumWanted, Tier);
+    for (AActor* const Actor : Selected)
+    {
+        ABuildingFoundation* const Foundation = Cast<ABuildingFoundation>(reinterpret_cast<UObject*>(Actor));
+        if (!Foundation)
+        {
+            continue;
+        }
+        Natives::ABuildingFoundation_StreamInConditionalFoundation(Foundation, RandomList);
+        FlushNetDormancy();
+        ChosenBuildingFoundations.Add(Foundation);
+    }
+#endif
+}
+
 static bool SelectConditionalFoundations(AFortWorldManager* WorldManager, const FScriptArray& Requests, TArray<AActor*>& OutSelected, void* RandomStream)
 {
 #if WITH_SERVER_CODE
@@ -1438,25 +1607,11 @@ static bool SelectConditionalFoundations(AFortWorldManager* WorldManager, const 
     for (int32_t Index = 0; Index < Requests.Num(); ++Index)
     {
         const TArray<UClass*>& Classes = *reinterpret_cast<const TArray<UClass*>*>(static_cast<const uint8_t*>(Requests.GetData()) + static_cast<size_t>(Index) * RequestSize + ClassesOffset);
-        TArray<AActor*> Candidates;
-        for (TObjectIterator<AActor> It; It; ++It)
-        {
-            AActor* Actor = *It;
-            if (Actor->GetWorld() == World && !OutSelected.Contains(Actor) && Classes.ContainsByPredicate([Actor](UClass* Class) { return Class && Actor->IsA(Class); }))
-            {
-                Candidates.Add(Actor);
-            }
-        }
-        if (Candidates.Num() == 0)
+        if (!SelectConditionalFoundation(World, Classes, OutSelected, RandomStream))
         {
             UE_LOG(LogFortWorld, Warning, TEXT("Conditional foundation quota: no foundation left for request %d of %d"), Index + 1, Requests.Num());
             break;
         }
-
-        const int32_t NumCandidates = Candidates.Num();
-        AActor* Selected = Candidates[FMath::Min(static_cast<int32_t>(RandomStreamFraction(RandomStream) * NumCandidates), NumCandidates - 1)];
-        OutSelected.Add(Selected);
-        UE_LOG(LogFortWorld, Log, TEXT("Conditional foundation quota selects %s (%d candidates)"), *Selected->GetName(), NumCandidates);
     }
     return OutSelected.Num() == Requests.Num();
 #else

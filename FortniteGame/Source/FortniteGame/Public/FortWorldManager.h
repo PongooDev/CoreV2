@@ -10,6 +10,7 @@
 #include "Missions/FortMissionManager.h"
 #include "UObject/AssetPtr.h"
 
+class ABuildingFoundation;
 class AFortPlayerController;
 class FScriptArray;
 class UFortItemCacheItemDefinition;
@@ -119,6 +120,7 @@ public:
     DefineUProperty(float, ExplorationActorDistanceRangeMin)
     DefineUProperty(float, ExplorationActorDistanceRangeMax)
     DefineUStructArrayProperty(FFortPlayerEarnedItemCaches, UnsavedPlayerEarnedItemCaches)
+    DefineUProperty(TArray<ABuildingFoundation*>, ChosenBuildingFoundations)
 
     static ptrdiff_t ZoneFinishedOffset();
     static ptrdiff_t ZoneCompletedOffset();
@@ -152,6 +154,8 @@ public:
 
     // The conditional foundation quota's tier (unreflected; Natives::AFortWorldManager_ConditionalFoundationTierIndex), -1 without one.
     int32_t GetConditionalFoundationTierIndex() const;
+    // 16.00 on: the tier's foundations, which the quota pass no longer picks.
+    void ChooseConditionalFoundations();
 
 private:
     static void HookWorldLoot();

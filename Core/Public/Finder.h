@@ -43,6 +43,10 @@ namespace Finder
         int32_t RequestSize = 0;
         ptrdiff_t RequestClassesOffset = -1;
         ptrdiff_t RequestsArrayOffset = -1;
+        // 16.00 on (HasColdPieces), where the pass has no selection left: only these, QuotaCall and TierIndexOffset are set.
+        // void (ABuildingFoundation* This, FFortBuildingRandomList* RandomList).
+        uintptr_t StreamInFoundation = 0;
+        ptrdiff_t RandomListOffset = -1;
     };
 
     struct FWorldLootSites
@@ -52,6 +56,14 @@ namespace Finder
         uint8_t* TileQuotaCall = nullptr;
         uint8_t* TileRecordCall = nullptr;
         bool bSpawnsTileLoot = false;
+        // 16.00 on (HasColdPieces), where the quota fill's calls are gone (Quota 0): AFortWorldManager::GetWorldLevel, its calls in the
+        // fills' places, and the call that gives a tile's record its picked map's name.
+        uintptr_t GetWorldLevel = 0;
+        uint8_t* ZoneWorldLevelCall = nullptr;
+        uint8_t* TileWorldLevelCall = nullptr;
+        ptrdiff_t TileGroupCategoryOffset = -1;
+        uint8_t* TileMapNameSetCall = nullptr;
+        ptrdiff_t TileMapNameOffset = -1;
     };
 
     struct FSpawnGroupUpgradeSites
@@ -1463,7 +1475,8 @@ namespace Finder
     };
     bool ResolveInfluenceMapPlacementLive(FInfluenceMapPlacementSites& OutSites);
     uint8_t* AbilityEndCleanupCall(ptrdiff_t AbilityGrantedWeaponItemOffset);
-    bool ResolveConditionalFoundationQuotaLive(ptrdiff_t QuotaOffset, FConditionalFoundationQuotaSites& OutSites);
+    // ConditionalFoundationOffset and its mask: ABuildingFoundation's bConditionalFoundation, for 16.00 on.
+    bool ResolveConditionalFoundationQuotaLive(ptrdiff_t QuotaOffset, FConditionalFoundationQuotaSites& OutSites, ptrdiff_t ConditionalFoundationOffset = -1, uint8_t ConditionalFoundationMask = 0);
     bool ResolvePlayerSpawnQueriesLive(FPlayerSpawnQuerySites& OutSites);
     // False (and OutSites empty) where the build has no Air Royale mutator or SpawnPlane has a body.
     // The offsets are the mutator's InitialNumOfSleepingPlanes, HowOftenToUpdatePickupCount and PickupClass (-1 without).

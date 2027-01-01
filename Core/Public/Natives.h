@@ -928,6 +928,10 @@ namespace Natives
     inline ptrdiff_t AFortWorldManager_ConditionalFoundationRequestsArray = -1;
     inline void (*AFortWorldManager_ConditionalFoundationQuota)(AFortWorldManager* This) = nullptr;
     inline ptrdiff_t AFortWorldManager_ConditionalFoundationTierIndex = -1;
+    // 16.00 on, where the quota pass has no selection left: streams a chosen conditional foundation in (0x448E4C0), and the world
+    // manager's random list both draw from.
+    inline void (*ABuildingFoundation_StreamInConditionalFoundation)(void* This, void* RandomList) = nullptr;
+    inline ptrdiff_t AFortWorldManager_ConditionalFoundationRandomList = -1;
     inline int32_t AFortMission_ObjectiveStatusUpdatedIndex = -1;
     inline bool (*AFortMission_InitializeActorsForMission)(UObject* Context, UObject* Mission, void* OutActorsInitialized) = nullptr;
     inline int32_t AFortMission_CustomHandleMissionEventIndex = -1;

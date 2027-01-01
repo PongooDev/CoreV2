@@ -55,6 +55,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "Items/FortInventoryOwnerInterface.h"
 #include "Items/FortPickup.h"
+#include "FortActorComponent_Affiliation.h"
 #include "FortGlobals.h"
 #include "FortKismetLibrary.h"
 #include "FortTeamInfo.h"
@@ -1062,6 +1063,16 @@ void AFortAthenaAIBotController::NotifyPawnLoaded()
     // elimination and had no kill feed line.
     BindPossessedPawnDied(this, Cast<AFortPawn>(reinterpret_cast<UObject*>(GetPawn())));
     ApplyPersistentGameplayEffects(this, Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(GetPawn())));
+    // The possession has the bot's perception look for its enemies (16.00 UFortActorComponent_Affiliation::UpdatePerception
+    // 0x425F2F4, from AddToFactions) before SetPawn (0x4064318) sets PlayerBotPawn and the component counts as registered
+    // (RegisterToAffiliationSystem 0xEADFF8 does both after it). The bot is nobody's enemy then, so UAISense_Sight kept no
+    // query for anyone who was already there: past the bus, no bot saw a player or a bot that had jumped before it.
+    // 21.40 waits a tick for it (RequestPerceptionUpdate). On 15.50 the controller's attitude falls back to its own
+    // team there (0x1FDC4E0), which is hostile already.
+    if (UFortActorComponent_Affiliation* const Affiliation = Finder::HasColdPieces() ? UFortActorComponent_Affiliation::FindFortAffiliationComponent(GetPawn()) : nullptr)
+    {
+        Affiliation->RequestPerceptionUpdate();
+    }
     // Marvel Standoff's markers, warmup pawns too: it is the one that takes the bus.
     if (AFortAthenaMutator_PlayerMarker* const PlayerMarker = IsAnAthenaGameParticipant() ? AFortAthenaMutator_PlayerMarker::GetCurrent(GetWorld()) : nullptr)
     {

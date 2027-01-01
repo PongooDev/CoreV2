@@ -576,6 +576,16 @@ void AFortPlayerPawnAthena::HookSupplementalKillVolumeSweep()
 
 void AFortPlayerPawnAthena::HookVTables()
 {
+#if WITH_SERVER_CODE
+    // 16.10's exe ends itself 5 s after a player's pawn has run a server's code, which a server of this exe always does (its first
+    // NPC). Intact code: nothing was stripped there, the timers just must not be set.
+    static constexpr uint8_t Return[] = { 0xC3 };
+    for (const uintptr_t Timer : Finder::ServerCodeExitTimers())
+    {
+        Hooks::WriteBytes(L"AFortPlayerPawnAthena and AFortGameModeZone: the timer that ends a server", reinterpret_cast<void*>(Timer), Return);
+    }
+#endif
+
     HookPreReplication();
     HookSupplementalKillVolumeSweep();
 

@@ -2767,6 +2767,50 @@ static void ResolveCoreUtilities()
     }
 }
 
+std::vector<uintptr_t> Finder::ServerCodeExitTimers()
+{
+    // 16.10 (CL-15913292): a delegate whose Execute is only mov cl, 1; jmp RequestExit (0x40911A4, in the table at 0x7878528). The two
+    // functions that make one (0x409022C, 0x40902F8) are each called by one that sets a 5 s timer with it on the world's timer
+    // manager and does nothing else: 0x4092E2C (from AFortPlayerPawnAthena's slots 0xD7 and 0x253, in code a server alone runs) and
+    // 0x4092FE0 (AFortGameModeZone's slot 0x67, without a net mode). 16.00 has no such delegate.
+    std::vector<uintptr_t> Timers;
+    if (!Finder::HasColdPieces())
+    {
+        return Timers;
+    }
+    for (const uintptr_t Ref : Finder::StringRefs(L"FPlatformMisc::RequestExit(%i)"))
+    {
+        for (const uintptr_t Jump : Finder::CallsTo(Finder::FunctionStart(Ref), true))
+        {
+            if (Byte(Jump) != 0xE9 || Byte(Jump - 2) != 0xB1 || Byte(Jump - 1) != 0x01)
+            {
+                continue;
+            }
+            for (void** const Slot : Finder::ReadOnlySlotsHolding(Jump - 2))
+            {
+                std::vector<uintptr_t> Makers;
+                for (int32_t Index = 0; Index < 0x10 && Makers.empty(); ++Index)
+                {
+                    Makers = Finder::AddressRefs(reinterpret_cast<uintptr_t>(Slot - Index));
+                }
+                for (const uintptr_t Maker : Makers)
+                {
+                    for (const uintptr_t Call : Finder::CallsTo(Finder::FunctionStart(Maker), false))
+                    {
+                        // test rcx, rcx; jz (the end): the pawn or game mode.
+                        const uintptr_t Timer = Finder::FunctionStart(Call);
+                        if (Finder::BodyIs(Timer, { 0x48, 0x85, 0xC9, 0x0F, 0x84 }) && std::find(Timers.begin(), Timers.end(), Timer) == Timers.end())
+                        {
+                            Timers.push_back(Timer);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return Timers;
+}
+
 static void ResolveRequestingExit()
 {
     uintptr_t RequestingExit = 0;

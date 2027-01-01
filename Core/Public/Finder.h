@@ -314,6 +314,8 @@ namespace Finder
 
     int32_t VTableIndex(void** VTable, void* Function, int32_t MaxSlots);
     void** VTableContaining(uintptr_t Function, int32_t Slot, int32_t Slots);
+    // 16.10's functions that set the timer which ends an exe that runs a server's code; none in the other builds.
+    std::vector<uintptr_t> ServerCodeExitTimers();
     // Every .rdata slot that holds Function: its entries in vtables.
     std::vector<void**> ReadOnlySlotsHolding(uintptr_t Function);
     // Every .rdata table that holds at least MinShared of VTable's functions First to First + Count - 1 at their own slots:

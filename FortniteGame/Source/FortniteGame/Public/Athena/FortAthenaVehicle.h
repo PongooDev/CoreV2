@@ -248,6 +248,8 @@ public:
     // The same for the vehicles whose damage only shows its hit (see the .cpp).
     void AbsorbDamageIntoDamagablePart(const FHitResult& Hit);
     float GetHealth() const;
+    // IFortVehicleInterface's. Usually the configs class's default object, which every vehicle of the type shares.
+    UFortVehicleConfigs* GetVehicleConfigs() const;
     void EjectAllPlayers();
     // VehicleAttributes' member of that name, if it has one.
     void SetVehicleAttribute(const FName& AttributeName, float Value);
@@ -302,7 +304,6 @@ private:
     static inline int32_t OnExitVehicleIndex = -1;
     static void OnExitVehicleHK(IFortVehicleInterface* This, AFortPawn* Pawn, int32_t SeatIdx);
     static void PostPawnExitSeatHK(IFortVehicleInterface* This, AFortPawn* Pawn, int32_t SeatIdx);
-    UFortVehicleConfigs* GetVehicleConfigs() const;
     // The component tagged BulletCollisionComponentTag, whose body the parts' shapes are in.
     USkinnedMeshComponent* GetBulletCollisionComponent() const;
     // The part whose shape Hit struck, else INDEX_NONE.

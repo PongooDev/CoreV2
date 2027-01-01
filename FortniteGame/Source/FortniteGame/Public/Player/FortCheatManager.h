@@ -248,6 +248,8 @@ public:
     void SetVehicleFuel(float FuelAmount);
     // Core's own command, "cheat vehiclespeed <multiplier | reset>" (#1293): the top speed of the vehicle the player is in.
     void VehicleSpeed(const FString& Arguments);
+    // Core's own command, "cheat infinitegas [on | off]" (#1293): the vehicle the player is in uses no fuel.
+    void InfiniteGas(const FString& Arguments);
     void Collection_ShowNpcCount();
     // UFortCheatManager_Quests' cheat.
     void TeleportToBountyTarget();

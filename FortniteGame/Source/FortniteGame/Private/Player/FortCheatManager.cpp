@@ -1000,6 +1000,7 @@ static constexpr FCoreCheat CoreCheats[] = {
     { L"Match", L"CheatMountExitVan", L"cheatmountexitvan", L"The Getaway: to the nearest van", ECheatMode::BattleRoyale },
     { L"Match", L"SetVehicleFuel", L"setvehiclefuel <amount>", L"the fuel of the car you're in", ECheatMode::BattleRoyale },
     { L"Match", nullptr, L"vehiclespeed <multiplier | reset>", L"the top speed of the vehicle you're in", ECheatMode::BattleRoyale },
+    { L"Match", nullptr, L"infinitegas [on | off]", L"the vehicle you're in uses no fuel", ECheatMode::BattleRoyale },
     { L"Match", L"TeleportToBountyTarget", L"teleporttobountytarget", L"next to the player you hunt for a bounty", ECheatMode::BattleRoyale },
     { L"Match", L"Collection_ShowNpcCount", L"collection_shownpccount", L"how many characters you have met", ECheatMode::BattleRoyale },
     { L"Storm", L"SetSafeZoneLocationToPlayer", L"safezonelocationtoplayer", L"storm closes on you", ECheatMode::BattleRoyale },
@@ -9730,6 +9731,101 @@ void UFortCheatManager::VehicleSpeed(const FString& Arguments)
     UE_LOG(LogFortCheats, Log, TEXT("VehicleSpeed: %s's %s has TopSpeedScale %.2f (was %.2f)"), *GetNameSafe(GetPlayerController()), *Vehicle->GetName(),
         Vehicle->GetVehicleAttribute(TopSpeedScale).Get(0.0f), Current.GetValue());
     Reply(Done);
+#endif
+}
+
+// The build's own switch: its fuel code uses nothing while the vehicle's configs have bInfiniteFuel above 0 (16.00 0xCFB4F0, by the
+// vehicle interface's 0xD22DA8), and only the server counts the fuel down. Every vehicle of a type shares its configs, the class's
+// default object, so this one gets a copy of its own. The members that point to it keep the copy alive.
+void UFortCheatManager::InfiniteGas(const FString& Arguments)
+{
+#if WITH_SERVER_CODE
+    const FString Word = Trim(Arguments).ToLower();
+    if (!Word.IsEmpty() && !Word.Equals(TEXT("on")) && !Word.Equals(TEXT("off")))
+    {
+        Reply(TEXT("Usage: infinitegas [on | off], the vehicle you're in uses no fuel; without on or off it toggles"));
+        return;
+    }
+    AFortPlayerPawn* const Pawn = Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(LivePawnOf(GetPlayerController())));
+    AFortAthenaVehicle* const Vehicle = Pawn && AFortAthenaVehicle::StaticClass() ? Cast<AFortAthenaVehicle>(reinterpret_cast<UObject*>(Pawn->GetVehicleActor())) : nullptr;
+    if (!Vehicle)
+    {
+        Reply(TEXT("infinitegas needs you in a vehicle"));
+        return;
+    }
+    AFortDagwoodVehicle* const Car = AFortDagwoodVehicle::StaticClass() && AFortDagwoodVehicle::FindStaticFunction_GetFuel() && AFortDagwoodVehicle::FindStaticFunction_GetFuelCapacity()
+        ? Cast<AFortDagwoodVehicle>(Vehicle) : nullptr;
+    UProperty* const FuelComponent = FindReflected(Vehicle->GetClass(), L"FuelComponent", CASTCLASS_UObjectProperty);
+    if (!Car && (!FuelComponent || !*FuelComponent->ContainerPtrToValuePtr<UObject*>(Vehicle)))
+    {
+        Reply(TEXT("This vehicle uses no fuel"));
+        return;
+    }
+    UObject* Configs = reinterpret_cast<UObject*>(Vehicle->GetVehicleConfigs());
+    UProperty* const InfiniteFuel = Configs ? FindReflected(Configs->GetClass(), L"bInfiniteFuel", CASTCLASS_UStructProperty) : nullptr;
+    if (!InfiniteFuel || !FScalableFloat::StaticStruct() || InfiniteFuel->ElementSize != FScalableFloat::StaticStruct()->GetPropertiesSize())
+    {
+        Reply(TEXT("This build's game has no infinite fuel setting for this vehicle"));
+        return;
+    }
+    UObject* const Shared = Configs->GetClass()->GetDefaultObject();
+    if (InfiniteFuel->ContainerPtrToValuePtr<FScalableFloat>(Shared)->GetValueAtLevel(0.0f) > 0.0f)
+    {
+        Reply(TEXT("This vehicle never uses fuel: the game made it so"));
+        return;
+    }
+    const bool bWasOn = InfiniteFuel->ContainerPtrToValuePtr<FScalableFloat>(Configs)->GetValueAtLevel(0.0f) > 0.0f;
+    const bool bEnable = Word.IsEmpty() ? !bWasOn : Word.Equals(TEXT("on"));
+    if (bEnable && Configs->GetOuter() != reinterpret_cast<UObject*>(Vehicle))
+    {
+        UObject* const Copy = NewObject<UObject>(reinterpret_cast<UObject*>(Vehicle), Configs->GetClass(), FName(), RF_Transient, Configs);
+        TArray<UObject**> Pointers;
+        for (TFieldIterator<UObjectProperty> It(Vehicle->GetClass()); Copy && It; ++It)
+        {
+            UObject** const Pointer = It->ContainerPtrToValuePtr<UObject*>(Vehicle);
+            if (*Pointer == Configs)
+            {
+                *Pointer = Copy;
+                Pointers.Add(Pointer);
+            }
+        }
+        if (!Copy || reinterpret_cast<UObject*>(Vehicle->GetVehicleConfigs()) != Copy)
+        {
+            for (UObject** const Pointer : Pointers)
+            {
+                *Pointer = Configs;
+            }
+            UE_LOG(LogFortCheats, Warning, TEXT("InfiniteGas: %s doesn't take configs of its own (%d members point to %s)"), *Vehicle->GetName(), Pointers.Num(), *Configs->GetName());
+            Reply(TEXT("This build's game keeps one fuel setting for every vehicle of this type, so yours alone can't be changed"));
+            return;
+        }
+        Configs = Copy;
+    }
+    if (bEnable)
+    {
+        FScalableFloat& Value = *InfiniteFuel->ContainerPtrToValuePtr<FScalableFloat>(Configs);
+        FCurveTableRowHandle& Curve = Value.Curve;
+        Curve.CurveTable = nullptr;
+        Curve.RowName = FName();
+        Value.Value = 1.0f;
+    }
+    else if (bWasOn)
+    {
+        FMemory::Memcpy(InfiniteFuel->ContainerPtrToValuePtr<void>(Configs), InfiniteFuel->ContainerPtrToValuePtr<void>(Shared), InfiniteFuel->ElementSize);
+    }
+    // The driver's game doesn't start an empty car, whatever the setting.
+    const bool bFill = bEnable && Car && AFortDagwoodVehicle::FindStaticFunction_SetFuel() && Car->GetFuel() <= 0.0f;
+    if (bFill)
+    {
+        Car->SetFuel(Car->GetFuelCapacity());
+    }
+    UE_LOG(LogFortCheats, Log, TEXT("InfiniteGas: %s's %s %s (was %s), bInfiniteFuel %.0f in %s, its type's %.0f, fuel %.1f"), *GetNameSafe(GetPlayerController()), *Vehicle->GetName(), bEnable ? TEXT("on") : TEXT("off"),
+        bWasOn ? TEXT("on") : TEXT("off"), InfiniteFuel->ContainerPtrToValuePtr<FScalableFloat>(Configs)->GetValueAtLevel(0.0f), *Configs->GetName(),
+        InfiniteFuel->ContainerPtrToValuePtr<FScalableFloat>(Shared)->GetValueAtLevel(0.0f), Car ? Car->GetFuel() : -1.0f);
+    Reply(!bEnable ? TEXT("Infinite gas OFF: this vehicle uses fuel again")
+        : bFill    ? TEXT("Infinite gas ON: this vehicle's empty tank is full now and stays full (infinitegas off: it uses fuel again)")
+        : Car      ? TEXT("Infinite gas ON: this vehicle uses no fuel (infinitegas off: it uses fuel again)")
+                   : TEXT("Infinite gas ON: this vehicle uses no fuel, but fill it first if it is empty (infinitegas off: it uses fuel again)"));
 #endif
 }
 

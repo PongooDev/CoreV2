@@ -563,6 +563,15 @@ DEFINE_FUNCTION(AFortAIPawn::execRegisterAdditionalGameplayModifiers)
     P_NATIVE_END;
 }
 
+DEFINE_FUNCTION(AFortAIPawn::execSetDisplayName)
+{
+    P_GET_STRUCT(FText, Z_Param_Name);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<AFortAIPawn*>(Context)->SetDisplayName(Z_Param_Name);
+    P_NATIVE_END;
+}
+
 DEFINE_FUNCTION(AFortAIPawn::execDropAllItems)
 {
     P_GET_UBOOL(Z_Param_bSpawnPickups);
@@ -599,6 +608,13 @@ void AFortAIPawn::HookNatives()
     {
         Register->SetNativeFunc(&execRegisterAdditionalGameplayModifiers);
         UE_LOG(LogFortAI, Log, TEXT("Hook AFortAIPawn::RegisterAdditionalGameplayModifiers: native"));
+    }
+
+    // The same for SetDisplayName (16.00 0x4C71C34).
+    if (UFunction* const SetName = FindStaticFunction_SetDisplayName(); SetName && (Natives::FFrame_Step || Finder::ResolveScriptFrame()) && Finder::ExecHasNoBody(SetName))
+    {
+        SetName->SetNativeFunc(&execSetDisplayName);
+        UE_LOG(LogFortAI, Log, TEXT("Hook AFortAIPawn::SetDisplayName: native"));
     }
 
     // Its exec is shared with other classes' natives (14.10's with 42 more), so the UFunction gets its own.

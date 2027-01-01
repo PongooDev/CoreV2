@@ -75,6 +75,7 @@ public:
     void DropAllItems(bool bSpawnPickups);
     DECLARE_FUNCTION(execDropAllItems);
     DECLARE_FUNCTION(execRegisterAdditionalGameplayModifiers);
+    DECLARE_FUNCTION(execSetDisplayName);
     // bShouldTossInventoryOnDeath.
     void TossInventoryOnDeath();
     static bool HasCanSleep() { return StaticClass() && Member_bCanSleep.IsAvailable(); }

@@ -3558,7 +3558,8 @@ void AFortPlayerController::HookVTables()
             UE_LOG(LogFortPlayerController, Log, TEXT("Finder: UFortCreativeCostComponent::TakeWorldResourcesFromPlayer (0x%llX) charges with the stripped AFortPlayerController::RemoveFortItemFromPlayer at 0x%llX, restored"),
                 Take - Finder::ImageBase(), reinterpret_cast<uintptr_t>(RemoveCall) - Finder::ImageBase());
         }
-        else if (TakeWorldResourcesFromPlayer)
+        // 16.00 on: UFortCreativeCostComponent::HookNatives.
+        else if (TakeWorldResourcesFromPlayer && !Finder::HasColdPieces())
         {
             UE_LOG(LogFortPlayerController, Log, TEXT("Finder: UFortCreativeCostComponent::TakeWorldResourcesFromPlayer (0x%llX) has no stripped RemoveFortItemFromPlayer call, it keeps its own"), Take ? Take - Finder::ImageBase() : 0);
         }

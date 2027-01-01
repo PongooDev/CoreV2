@@ -32,6 +32,8 @@
 #include "FortAthenaMutator_InventoryOverride_CobaltHighTower.h"
 #include "FortAthenaMutator_Argon.h"
 #include "FortAthenaMutator_Bodyguard.h"
+#include "FortAthenaMutator_Rebirth.h"
+#include "Athena/Mutators/FortAthenaMutator_ItemPromotion.h"
 #include "FortAthenaMutator_Hydrogen.h"
 #include "FortAthenaMutator_ArsenicCore.h"
 #include "FortCheatManager_ArsenicInterface.h"
@@ -663,6 +665,9 @@ static void InstallHooks()
             AFortAthenaMutator_Uranium::HookVTables();
             // 13.40's Joy Ride: the way from the warmup to the squads' starts, the countdown and the respawns (stripped).
             AFortAthenaMutator_Nitrogen::HookVTables();
+            // 16.20's Comeback: the better weapons, and a rarity for what a player picks up (stripped).
+            AFortAthenaMutator_ItemPromotion::HookVTables();
+            AFortAthenaMutator_Rebirth::HookVTables();
             AFortAthenaMutator_ArsenicCore::HookVTables();
             // 14.10's Marvel Knockout: the rounds and each round's powers (stripped).
             AFortAthenaMutator_CobaltHighTower::HookVTables();

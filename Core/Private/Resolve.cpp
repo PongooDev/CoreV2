@@ -14494,6 +14494,70 @@ bool Finder::ResolveAshtonTeamTagLive(ptrdiff_t VillainTeamTagOffset, ptrdiff_t 
     return true;
 }
 
+int32_t Finder::HandleRespawnPlayerAfterDeathIndex(UFunction* RespawnPlayerAfterDeath)
+{
+    // The exec's last call is RespawnPlayerAfterDeath (16.20 0x459AE68), which has a function of its own (0x451FED8) ask the
+    // mutators until one answers 2:
+    //   0x451FF14 mov r9b, bl (bEnterSkydiving); mov r8, rdi (the controller); call qword ptr [rax+808h]; cmp al, 2
+    const uintptr_t Exec = RespawnPlayerAfterDeath ? reinterpret_cast<uintptr_t>(RespawnPlayerAfterDeath->GetNativeFunc()) : 0;
+    const auto ExecCalls = Finder::HasColdPieces() && IsInText(Exec) ? Finder::DecodedDirectCalls(Exec) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+    const uintptr_t Respawn = ExecCalls.empty() ? 0 : ExecCalls.back().second;
+    static int32_t Index = -1;
+    if (Index >= 0 || !IsInText(Respawn) || Finder::FunctionStart(Respawn) != Respawn)
+    {
+        return Index;
+    }
+    int32_t Found = -1;
+    int32_t Matches = 0;
+    std::vector<uintptr_t> Seen;
+    for (const auto& [Site, Target] : Finder::DecodedDirectCalls(Respawn))
+    {
+        const bool bSeen = std::find(Seen.begin(), Seen.end(), Target) != Seen.end();
+        const uintptr_t End = !bSeen && IsInText(Target) && Finder::FunctionStart(Target) == Target ? Finder::FunctionEnd(Target) : 0;
+        Seen.push_back(Target);
+        for (uintptr_t At = Target; End > Target && End - Target <= 0x200 && At + 14 <= End; ++At)
+        {
+            const int32_t Displacement = *reinterpret_cast<const int32_t*>(At + 8);
+            if ((Byte(At) & 0xFE) == 0x44 && Byte(At + 1) == 0x8A && (Byte(At + 2) & 0xF8) == 0xC8 && (Byte(At + 3) & 0xFE) == 0x4C && Byte(At + 4) == 0x8B
+                && (Byte(At + 5) & 0xF8) == 0xC0 && Byte(At + 6) == 0xFF && Byte(At + 7) == 0x90 && Displacement > 0 && Displacement % 8 == 0
+                && Byte(At + 12) == 0x3C && Byte(At + 13) == 0x02)
+            {
+                Found = Displacement / 8;
+                ++Matches;
+            }
+        }
+    }
+    if (Matches != 1)
+    {
+        Log::Warning(L"Finder: RespawnPlayerAfterDeath's (0x{:X}) question to the mutators not found ({} candidates)", Respawn - Finder::ImageBase(), Matches);
+        return -1;
+    }
+    Index = Found;
+    Log::Info(L"Finder: AFortAthenaMutator's FortGameModeAthena_HandleRespawnPlayerAfterDeath is slot 0x{:X} (RespawnPlayerAfterDeath 0x{:X})", Index, Respawn - Finder::ImageBase());
+    return Index;
+}
+
+uint8_t* Finder::RebirthInventoryChangedCall()
+{
+    //   0x3C29096 cmp qword ptr [rdi+3E8h], 0; jz; cmp qword ptr [rbx+228h], 0; jz; call AFortPlayerStateAthena's class
+    const uintptr_t Changed = Finder::FunctionStart(First(Finder::StringRefs(L"AFortAthenaMutator_Rebirth::OnInventoryChanged: Inventory changed for player [%s].")));
+    const uintptr_t End = Changed ? Finder::FunctionEnd(Changed) : 0;
+    uint8_t* Call = nullptr;
+    for (uintptr_t At = Changed; Changed && At + 25 <= End; ++At)
+    {
+        if (Byte(At) == 0x48 && Byte(At + 1) == 0x83 && Byte(At + 2) == 0xBF && Byte(At + 7) == 0 && Byte(At + 8) == 0x74 && Byte(At + 10) == 0x48 && Byte(At + 11) == 0x83 && Byte(At + 12) == 0xBB
+            && Byte(At + 17) == 0 && Byte(At + 18) == 0x74 && Byte(At + 20) == 0xE8)
+        {
+            if (Call)
+            {
+                return nullptr;
+            }
+            Call = reinterpret_cast<uint8_t*>(At + 20);
+        }
+    }
+    return Call;
+}
+
 bool Finder::ResolveCheckWinConditionOnPlayerRemovalLive()
 {
     // AFortGameModeAthena::RemoveFromAlivePlayers (8.51 CL-6165369 0xFAE8C0, 8.50 CL-6058028 0xFB0F90) asks each of the

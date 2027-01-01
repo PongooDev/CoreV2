@@ -514,6 +514,21 @@
     <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\Bodyguard\Source\BodyguardRuntime\Public">
       <UniqueIdentifier>{5e20b03a-eca0-52ba-8bbc-6f2f7c762c64}</UniqueIdentifier>
     </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\Rebirth">
+      <UniqueIdentifier>{ec7aa3ec-643f-419a-86c1-f4ca1c644ef5}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\Rebirth\Source">
+      <UniqueIdentifier>{95afcaca-2013-4fa3-8e30-d9c740d75979}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\Rebirth\Source\RebirthRuntime">
+      <UniqueIdentifier>{09fc1eb8-8050-4d14-993e-071408ebb29c}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\Rebirth\Source\RebirthRuntime\Private">
+      <UniqueIdentifier>{084d628b-b3c5-47d2-a329-481c118d4bae}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\Rebirth\Source\RebirthRuntime\Public">
+      <UniqueIdentifier>{86cdf7bf-ced1-4e65-b52b-249f6dc07672}</UniqueIdentifier>
+    </Filter>
     <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\Hydrogen">
       <UniqueIdentifier>{b7ca35a4-8e79-4f0d-ab33-6b4d3f7f23d8}</UniqueIdentifier>
     </Filter>
@@ -2085,6 +2100,9 @@
     </ClInclude>
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Bodyguard\Source\BodyguardRuntime\Public\FortAthenaMutator_Bodyguard.h">
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\Bodyguard\Source\BodyguardRuntime\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Rebirth\Source\RebirthRuntime\Public\FortAthenaMutator_Rebirth.h">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\Rebirth\Source\RebirthRuntime\Public</Filter>
     </ClInclude>
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Hydrogen\Source\HydrogenRuntime\Public\FortAthenaMutator_Hydrogen.h">
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\Hydrogen\Source\HydrogenRuntime\Public</Filter>
@@ -3781,6 +3799,9 @@
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Bodyguard\Source\BodyguardRuntime\Private\FortAthenaMutator_Bodyguard.cpp">
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\Bodyguard\Source\BodyguardRuntime\Private</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Rebirth\Source\RebirthRuntime\Private\FortAthenaMutator_Rebirth.cpp">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\Rebirth\Source\RebirthRuntime\Private</Filter>
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Hydrogen\Source\HydrogenRuntime\Private\FortAthenaMutator_Hydrogen.cpp">
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\Hydrogen\Source\HydrogenRuntime\Private</Filter>

@@ -3,10 +3,12 @@
 #include "Athena/FortGameModeAthena.h"
 #include "Containers/Map.h"
 #include "Finder.h"
+#include "FortAthenaMutator_Rebirth.h"
 #include "Hooks.h"
 #include "Kismet/GameplayStatics.h"
 #include "Logging/LogMacros.h"
 #include "Natives.h"
+#include "Templates/Casts.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectIterator.h"
 
@@ -30,6 +32,10 @@ void AFortAthenaMutator_GameModeBase::OnAllAdditionalPlaylistLevelsVisible()
     if (bMutatorInitialized)
     {
         return;
+    }
+    if (AFortAthenaMutator_Rebirth* const Rebirth = AFortAthenaMutator_Rebirth::IsAvailable() ? Cast<AFortAthenaMutator_Rebirth>(reinterpret_cast<UObject*>(this)) : nullptr)
+    {
+        Rebirth->SetupMutatorDependencies();
     }
     bMutatorInitialized = 1;
     AFortGameModeAthena* const GameMode = AFortGameModeAthena::GetCurrent(this);

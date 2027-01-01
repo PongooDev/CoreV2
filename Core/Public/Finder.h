@@ -1539,6 +1539,13 @@ namespace Finder
     // the pawn-death handler's finder first; false where it isn't found. Where RemoveFromAlivePlayers asks the mutators
     // another question itself (12.50+), also Natives::AFortAthenaMutator_ShouldRemoveFromAlivePlayersIndex.
     bool ResolveCheckWinConditionOnPlayerRemovalLive();
+    // The slot of AFortAthenaMutator's FortGameModeAthena_HandleRespawnPlayerAfterDeath on a build with cold pieces, off
+    // AFortPlayerControllerAthena::RespawnPlayerAfterDeath's question to the mutators (16.00 0x100, 16.10 and 16.20 0x101); -1
+    // where it isn't found.
+    int32_t HandleRespawnPlayerAfterDeathIndex(UFunction* RespawnPlayerAfterDeath);
+    // What is left at the end of 16.20's AFortAthenaMutator_Rebirth::OnInventoryChanged (0x3C28FC0), where it changed the player's
+    // items: the call (0x3C290AA) for AFortPlayerStateAthena's class, once there is an ItemPromotionMutator and a player state.
+    uint8_t* RebirthInventoryChangedCall();
     // The slot right after it (21.40 has the two next to each other), FortGameModeAthena_ShouldDeferPlayerTeamPlacementOnPawnDied
     // (Natives::AFortAthenaMutator_ShouldDeferPlayerTeamPlacementOnPawnDiedIndex), where the Storm King's mutator
     // answers it. False on a build without that mutator.

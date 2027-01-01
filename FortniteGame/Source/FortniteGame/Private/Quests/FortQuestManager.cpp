@@ -5734,10 +5734,20 @@ static void SendInlinedStatEvents(const Finder::FInlinedStatEventSite& Site, con
         Send(EEvent::GetComplexCustom(), nullptr);
         break;
     case ESender::Interact:
-        // 15.50 (0x2706F5C) also sends the team TeamInteract, but only for an instigator that is no player controller, which has no
-        // quest manager to get here with.
+    {
         Send(EEvent::GetInteract(), Object(Registers.Rbx), 1, true);
+        // 15.21 (0x24E0CE9) also sends the team TeamInteract, unless the instigator's controller is an
+        // AFortPlayerControllerAthena: Save the World's quests. 16.20 keeps the cast after the gathering (0x47B165E).
+        static const uint8_t TeamInteract = EEvent::StaticEnumInfo().FindValue(L"TeamInteract");
+        UFortRegisteredPlayerInfo* const PlayerInfo = QuestManager ? Cast<UFortRegisteredPlayerInfo>(QuestManager->GetOuter()) : nullptr;
+        AFortPlayerController* const Instigator = PlayerInfo ? PlayerControllerOf(PlayerInfo) : nullptr;
+        if (Instigator && TeamInteract != Reflection::InvalidEnumValue && !Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Instigator)))
+        {
+            const FGameplayTagContainer NoTags;
+            UFortQuestManager::SendTeamStatEvent(TeamInteract, Instigator, Object(Registers.Rbx), TargetTags ? *TargetTags : NoTags, SourceTags ? *SourceTags : NoTags, ContextTags ? *ContextTags : NoTags, 1, true);
+        }
         break;
+    }
     case ESender::WaveComplete:
         Send(EEvent::GetWaveComplete(), Object(Registers.Rsi), 1, true);
         break;

@@ -4720,8 +4720,21 @@ static bool EquipLastOrDefaultWeapon(AFortPlayerController* Controller, AFortPla
     AFortWeapon* Held = LastDefinition ? PlayerPawn->EquipWeaponDefinition(LastDefinition, LastGuid) : nullptr;
     bool bEquipped = Held || PlayerPawn->EquipDefaultWeapon();
     Held = static_cast<AFortWeapon*>(PlayerPawn->CurrentWeapon);
-    const AFortPlayerControllerAthena* const AthenaController = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Controller));
-    const bool bNoPickaxe = AthenaController && !AthenaController->PlaylistRequiresPickaxe() && !(AFortPlayerPawn::HasVehicleStateLocal() && PlayerPawn->VehicleStateLocal.Vehicle);
+    AFortPlayerControllerAthena* const AthenaController = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Controller));
+    const bool bInSeat = AFortPlayerPawn::HasVehicleStateLocal() && PlayerPawn->VehicleStateLocal.Vehicle;
+    const bool bNoPickaxe = AthenaController && !AthenaController->PlaylistRequiresPickaxe() && !bInSeat;
+    // EquipDefaultWeapon knows only weapons that have been equipped before: a player who picked up a runestone as the first
+    // thing held had nothing to go back to (16.00 0x494B784). Core's: the pickaxe of the inventory.
+    if (AthenaController && !bNoPickaxe && !bInSeat && Inventory && (!Held || !Inventory->FindWorldItem(Held->ItemEntryGuid)))
+    {
+        const FFortItemEntry* const PickaxeEntry = AthenaController->FindPickaxeEntry(nullptr);
+        const UFortWeaponItemDefinition* const Pickaxe = PickaxeEntry ? Cast<UFortWeaponItemDefinition>(static_cast<UFortItemDefinition*>(PickaxeEntry->ItemDefinition)) : nullptr;
+        if (Pickaxe && PlayerPawn->EquipWeaponDefinition(Pickaxe, PickaxeEntry->ItemGuid))
+        {
+            Held = static_cast<AFortWeapon*>(PlayerPawn->CurrentWeapon);
+            bEquipped = true;
+        }
+    }
     // EquipDefaultWeapon equips the first of CurrentWeaponList and answers true (14.60 0x2ABDCA0). Without a pickaxe that
     // can be a weapon whose item is gone: a gas pump's nozzle, which the Marvel modes' players kept in hand when they
     // walked away from the pump (#1247; the drop takes only the item). The server's hands are emptied first, then the

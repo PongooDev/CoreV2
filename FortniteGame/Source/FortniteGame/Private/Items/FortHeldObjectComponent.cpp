@@ -20,6 +20,7 @@
 #include "Templates/Casts.h"
 #include "Weapons/FortProjectileAthena.h"
 #include "Weapons/FortProjectileMovementComponent.h"
+#include "Weapons/FortWeapon.h"
 #include "UObject/Class.h"
 #include "UObject/ScriptInterface.h"
 #include "UObject/UObjectGlobals.h"
@@ -287,10 +288,19 @@ void UFortHeldObjectComponent::RemoveGrantedWeapon(AFortPlayerController* Contro
 #if WITH_SERVER_CODE
     UFortWorldItem* Item = GrantedWeaponItem.Get();
     GrantedWeaponItem = TWeakObjectPtr<UFortWorldItem>();
+    AFortWeapon* const Weapon = GrantedWeapon.Get();
     GrantedWeapon = TWeakObjectPtr<AFortWeapon>();
     if (!Controller || !Item)
     {
         return;
+    }
+    // Best guess, in the order of the game's own cleanup of an ability's weapon (UFortGameplayAbility::EndAbility, 7.00
+    // 0x9ECFE0): out of CurrentWeaponList, then the item, then a lifespan of 3 s, in which the client swaps to another weapon.
+    // Left in the list, the weapon without its item was the first one EquipDefaultWeapon equips (#1295).
+    if (AFortPawn* const Pawn = Weapon ? static_cast<AFortPawn*>(Controller->MyFortPawn) : nullptr)
+    {
+        static_cast<TArray<AFortWeapon*>&>(Pawn->CurrentWeaponList).RemoveSingle(Weapon);
+        Weapon->SetLifeSpan(3.0f);
     }
     Controller->RemoveInventoryItem(static_cast<FFortItemEntry&>(Item->ItemEntry).ItemGuid, -1, true, true);
     // Best guess at bDroppedFromWeaponSwap's use: dropped from inside the swap's EquipWeapon, which is already equipping the

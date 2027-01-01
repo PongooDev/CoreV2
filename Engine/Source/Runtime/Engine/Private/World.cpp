@@ -27,6 +27,23 @@ DEFINE_LOG_CATEGORY_STATIC(LogWorld, Log, All);
 #if WITH_SERVER_CODE
 // The world this server last listened with (InternalGetNetMode). Core's data: the dedicated server's GetNetMode is a constant.
 static TWeakObjectPtr<UWorld> ListeningWorld;
+
+namespace
+{
+    // What Listen gives the net driver in place of the world (UWorld::bCanHoldConnections): the world's own notify, which is asked
+    // whether a connection may begin only while bHoldConnections is off. It goes with the world's driver, before the next world listens.
+    class FWorldNetworkNotify final : public FNetworkNotify
+    {
+    public:
+        FNetworkNotify* World = nullptr;
+
+        virtual EAcceptConnection::Type NotifyAcceptingConnection() override { return UWorld::bHoldConnections ? EAcceptConnection::Ignore : World->NotifyAcceptingConnection(); }
+        virtual void NotifyAcceptedConnection(UNetConnection* Connection) override { World->NotifyAcceptedConnection(Connection); }
+        virtual bool NotifyAcceptingChannel(UChannel* Channel) override { return World->NotifyAcceptingChannel(Channel); }
+        virtual void NotifyControlMessage(UNetConnection* Connection, uint8_t MessageType, FInBunch& Bunch) override { World->NotifyControlMessage(Connection, MessageType, Bunch); }
+    };
+}
+static FWorldNetworkNotify WorldNetworkNotify;
 #endif
 
 bool UWorld::Listen(FURL& InURL)
@@ -60,8 +77,14 @@ bool UWorld::Listen(FURL& InURL)
         return false;
     }
 
+    FNetworkNotify* Notify = this;
+    if (bCanHoldConnections)
+    {
+        WorldNetworkNotify.World = this;
+        Notify = &WorldNetworkNotify;
+    }
     FString Error;
-    if (!NetDriver->InitListen(this, InURL, false, Error))
+    if (!NetDriver->InitListen(Notify, InURL, false, Error))
     {
         GEngine->BroadcastNetworkFailure(this, NetDriver, ENetworkFailure::NetDriverListenFailure, Error);
         UE_LOG(LogWorld, Log, TEXT("Failed to listen: %s"), *Error);

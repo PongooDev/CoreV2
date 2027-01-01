@@ -225,6 +225,9 @@ public:
     DefineOptionalUProperty(UFortControllerComponent_IndicatedActorManagement*, IndicatedActorManagementComponent)
     // Whom the player leaves the bus with: themselves, or split screen's first player (PlacePlayerOnTeam, 15.10 0x20D8BE0).
     DefineOptionalUProperty(APlayerState*, SkydiveLeader)
+    // In 7.40 already: whether the player may not ready up for the next match from this one's end screen. Here as the mark of a build with it.
+    DefineOptionalUProperty(bool, bNoInGameMatchmaking)
+    static bool HasInGameMatchmaking() { return StaticClass() && Member_bNoInGameMatchmaking.IsAvailable(); }
     DefineUFunction(GetSquadMemberPlayerStates)
     // 8.00: the reboot van's resurrection component; 11.00's pawn-death handler ends with a call on it (see
     // Finder::StrippedAthenaPawnDiedIndex).

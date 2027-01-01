@@ -179,6 +179,11 @@ public:
     // Core's: called from LoadMap's Listen (ListenHK), each time a map is loaded and before its actors begin play. The
     // server's boot sets it (Server/Boot.cpp); null in the client DLLs.
     static inline void (*OnBeforeBeginPlay)(UWorld* World) = nullptr;
+    // Core's: whether new connections go unanswered (EAcceptConnection::Ignore, which the engine gives while the server travels), so a
+    // client's handshake tries again each second until its InitialConnectTimeout (60 s). It outlives the world: the next match's
+    // players wait for the server (AFortGameModeAthena::HoldNextMatchPlayers). Only for worlds that listened with bCanHoldConnections.
+    static inline bool bCanHoldConnections = false;
+    static inline bool bHoldConnections = false;
     static void Hook();
 
 private:

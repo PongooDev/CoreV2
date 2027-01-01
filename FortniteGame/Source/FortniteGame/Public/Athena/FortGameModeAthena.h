@@ -248,6 +248,19 @@ public:
     // AFortGameMode's (the match options), then the game state's playlist, the match's player count and its warmup's
     // required players. 5.30 strips it (Core's restoration; 5.21 0xBD59E0 is the game's own).
     void OnGivenMatchAssignment(bool bSuccess, const void* MatchOptions);
+    // How long an ended match waits before its players go to the lobby (HandleMatchHasEnded 0x42A205C starts the timer of
+    // OnEndGameKickPlayers 0x42A99D4, GetEndGameKickPlayersDelay 0x429C81C its time, 16.00), where they may ready up for the next from
+    // the end screen (in-game matchmaking, in 7.40 already). By 14.20 two delays, with and without it.
+    DefineOptionalUProperty(float, EndGameKickPlayersDelay)
+    DefineOptionalUProperty(float, EndGameKickPlayersDelay_IGMM)
+    // The delay with in-game matchmaking, 0 in a build without it.
+    float GetInGameMatchmakingKickDelay() const;
+    static bool HasInGameMatchmaking();
+    // Core's: the match is over, so the backend may send those who queue from its end screen to this server's next session before the
+    // server has restarted (Core-Backend, matchmaking/service.js handOver). Once it agrees, connections wait until that session's match is
+    // assigned and its playlist is in (UWorld::bHoldConnections), where the world would turn them away. Epic's players got another server.
+    void HoldNextMatchPlayers();
+    void LetNextMatchPlayersIn(bool bPlaylistLoaded);
 
     // The most players a match here can have (the playlist's teams x their size; 0 when unknown), and the players
     // connected now (from their login on). Battle Royale's player bots fill the difference (FCoreAthenaBotManager).

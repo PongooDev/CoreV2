@@ -2572,6 +2572,8 @@ namespace
         bool bUnsupported = false;
         // The bus has left and the backend has heard so.
         bool bReportedEnd = false;
+        // This world's match is assigned (LetNextMatchPlayersIn).
+        bool bMatchAssigned = false;
         // The next report, and the late players' next look.
         FTimerHandle ReportTimer;
         FTimerHandle LatePlayersTimer;
@@ -3818,6 +3820,63 @@ static void ReportWarmupNow(AFortGameModeAthena* GameMode)
     // The players the match takes while it runs: the backend then sends it parties at any time, with late joining off too.
     const FString InProgress = InProgressRoom > 0 ? FString::Printf(TEXT(",\"joinInProgress\":true,\"playlistMaxPlayers\":%d"), InProgressRoom) : FString();
     ReportWarmup(Watch, FString(GameState->GamePhase.ToString()), Accounts, SecondsLeft, ReportedPlaylist(GameMode) + Backfill + InProgress + AFortGameModeAthena::MatchSourceJson(), Watch->bMatchPlaylist);
+}
+
+bool AFortGameModeAthena::HasInGameMatchmaking()
+{
+    return StaticClass() && (Member_EndGameKickPlayersDelay_IGMM.IsAvailable() || (Member_EndGameKickPlayersDelay.IsAvailable() && AFortPlayerControllerAthena::HasInGameMatchmaking()));
+}
+
+float AFortGameModeAthena::GetInGameMatchmakingKickDelay() const
+{
+    return !HasInGameMatchmaking() ? 0.0f : Member_EndGameKickPlayersDelay_IGMM.IsAvailable() ? static_cast<float>(EndGameKickPlayersDelay_IGMM) : static_cast<float>(EndGameKickPlayersDelay);
+}
+
+void AFortGameModeAthena::HoldNextMatchPlayers()
+{
+#if WITH_SERVER_CODE
+    const TSharedPtr<FWarmupWatch, ESPMode::ThreadSafe> Watch = WarmupOf(this);
+    const float Delay = UWorld::bCanHoldConnections ? GetInGameMatchmakingKickDelay() : 0.0f;
+    const FString Source = MatchSourceJson();
+    const TArray<FString> Accounts = Delay > 0.0f && Watch && !Watch->bUnsupported && !Source.IsEmpty() ? ConnectedAccounts(this) : TArray<FString>();
+    if (Accounts.Num() == 0)
+    {
+        return;
+    }
+    FString Ids;
+    for (const FString& Id : Accounts)
+    {
+        Ids += FString::Printf(TEXT("%s\"%s\""), Ids.IsEmpty() ? TEXT("") : TEXT(","), *Id);
+    }
+    BackendRequest::PostJson(TEXT("Battle Royale match end report"), TEXT("/fortnite/api/game/v2/matchmakingservice/warmup"),
+        FString::Printf(TEXT("{\"phase\":\"EndGame\",\"accountIds\":[%s],\"matchEndsIn\":%.1f%s}"), *Ids, Delay, *Source),
+        FFortMcpConfig::DedicatedServerClientId, FFortMcpConfig::DedicatedServerClientSecret, [Watch, Delay](uint32_t Status, const FString& Body)
+    {
+        // A backend from before it answers as to a warmup report.
+        if (Status != 200 || !BackendRequest::JsonField(Body, L"handsOver").Equals(TEXT("true")))
+        {
+            return;
+        }
+        GameThread::Enqueue([Watch, Delay]()
+        {
+            if (Warmup == Watch)
+            {
+                UWorld::bHoldConnections = true;
+                UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the match is over and its players go to the lobby in %.0f s; those who ready up before may come back to this server's next match, which new connections wait for"), Delay);
+            }
+        });
+    });
+#endif
+}
+
+void AFortGameModeAthena::LetNextMatchPlayersIn(bool bPlaylistLoaded)
+{
+    const TSharedPtr<FWarmupWatch, ESPMode::ThreadSafe> Watch = UWorld::bHoldConnections ? WarmupOf(this) : nullptr;
+    if (Watch && Watch->bMatchAssigned && bPlaylistLoaded)
+    {
+        UWorld::bHoldConnections = false;
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: the match is assigned and its playlist is in, so its players may connect"));
+    }
 }
 
 // The match's playlist is in: its mode's settings are asked for at once (a report that is out was made without it, so
@@ -5808,6 +5867,7 @@ static void RunGamePhase(AFortGameModeAthena* Athena)
     {
         PlaceTeamsLeftAtEnd(Athena);
         AFortAthenaMutator_SkinChangeOnWin::ServerEndGamePhaseHasStarted(Athena);
+        Athena->HoldNextMatchPlayers();
     }
     if (FMatchResults* Results = MatchResultsOf(Athena))
     {
@@ -6686,6 +6746,7 @@ void AFortGameModeAthena::HandleCurrentPlaylistLoaded(const FGameplayTagContaine
         }
     }
     RequestNativeBotSettings(this);
+    LetNextMatchPlayersIn(true);
     if (AFortGameStateAthena* GameState = AthenaGameStateOf(this))
     {
         GameState->ReportPropertyOverrides();
@@ -8604,6 +8665,12 @@ void AFortGameModeAthena::OnGivenMatchAssignment(bool bSuccess, const void* Matc
     UE_LOG(LogFortGameModeAthena, Log, TEXT("AFortGameModeAthena::OnGivenMatchAssignment: MaxPlayerCount: %d, NumTeams: %d, WarmupRequiredPlayerCount: %d%s"),
         static_cast<int32_t>(MaxPlayerCount), static_cast<int32_t>(static_cast<uint8_t>(NumTeams)), static_cast<int32_t>(WarmupRequiredPlayerCount),
         HasFailedMatchAssignmentTimeout() ? *FString::Printf(TEXT(", Timeout: %.2f"), static_cast<float>(FailedMatchAssignmentTimeout)) : TEXT(""));
+    if (const TSharedPtr<FWarmupWatch, ESPMode::ThreadSafe> Watch = WarmupOf(this))
+    {
+        Watch->bMatchAssigned = true;
+        const AFortGameStateAthena* const GameState = AthenaGameStateOf(this);
+        LetNextMatchPlayersIn(GameState && AFortGameStateAthena::HasPlaylistDataLoadState() && GameState->bPlaylistDataIsLoaded);
+    }
 #endif
 }
 

@@ -615,6 +615,8 @@ static void InstallHooks()
             // the detector already running (FEngineLoop::Init ends by starting it): the finders here take 3.6 s on 14.00, and
             // 54 s on a PC short of processor time, where it ended the server.
             FSlowHeartBeatScope SuspendHeartBeat;
+            // Builds with in-game matchmaking: the players who ready up on an ended match's end screen may wait for the server's next (HoldNextMatchPlayers).
+            UWorld::bCanHoldConnections = AFortGameModeAthena::HasInGameMatchmaking();
             AFortGameMode::SetServerMeshNode(World);
             ABuildingFoundation::HookNatives();
             UFortKismetLibrary::HookSpawnPickupNatives();

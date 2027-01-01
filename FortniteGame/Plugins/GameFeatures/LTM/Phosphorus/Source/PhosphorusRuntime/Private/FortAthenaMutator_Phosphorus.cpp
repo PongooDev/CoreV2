@@ -14,12 +14,13 @@
 #include "Athena/FortPlaylistAthena.h"
 #include "Athena/FortPoiVolume.h"
 #include "Athena/FortSafeZoneIndicator.h"
+#include "Athena/Mutators/FortAthenaMutator_ReroutePlayerEvent.h"
 #include "Athena/Mutators/FortAthenaMutator_SynchronizedTeleport.h"
 #include "Curves/CurveBase.h"
 #include "Engine/World.h"
 #include "Finder.h"
 #include "FortAthenaMutator_PlayerSpawnPod.h"
-#include "FortAthenaMutator_ReroutePlayerEvent.h"
+#include "FortGameplayAbility_KnockbackMutator.h"
 #include "FortKismetLibrary.h"
 #include "GA_Wipeout_PlayerKnockBackNative.h"
 #include "GameFramework/Controller.h"
@@ -934,6 +935,7 @@ void AFortAthenaMutator_Phosphorus::HookVTables()
     }
     AFortAthenaMutator_PlayerSpawnPod::HookNatives();
     UGA_Wipeout_PlayerKnockBackNative::HookNatives();
+    UFortGameplayAbility_KnockbackMutator::HookNatives();
     UE_LOG(LogPhosphorus, Log, TEXT("Finder: AFortAthenaMutator_Phosphorus's rounds are stripped, restored (OnGamePhaseChanged slot 0x%X)"), PhaseIndex);
 #endif
 }

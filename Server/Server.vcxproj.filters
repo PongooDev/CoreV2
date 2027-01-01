@@ -574,6 +574,21 @@
     <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\Nitrogen\Source\NitrogenRuntime\Public">
       <UniqueIdentifier>{b535d9f4-b080-4a3c-b048-2eb7c9ebb352}</UniqueIdentifier>
     </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\Knockback">
+      <UniqueIdentifier>{cfa7ffca-91e3-4ade-87ab-567428d8ba56}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\Knockback\Source">
+      <UniqueIdentifier>{cc32d9e8-b2ab-423a-95ba-e7d97edddb8c}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\Knockback\Source\KnockbackRuntime">
+      <UniqueIdentifier>{fd901c83-5307-44f7-be9e-e57a8a8fb8f8}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\Knockback\Source\KnockbackRuntime\Private">
+      <UniqueIdentifier>{ba4bac1a-b046-47ab-815f-fa5e7580da96}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\Knockback\Source\KnockbackRuntime\Public">
+      <UniqueIdentifier>{09ae41bd-3fb0-42f6-8df5-06fb425db202}</UniqueIdentifier>
+    </Filter>
     <Filter Include="FortniteGame\Plugins\GameFeatures\Valet">
       <UniqueIdentifier>{6b5ca72f-887a-43e4-8992-1e5796bdaab0}</UniqueIdentifier>
     </Filter>
@@ -2047,8 +2062,14 @@
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Phosphorus\Source\PhosphorusRuntime\Public\FortAthenaMutator_PlayerSpawnPod.h">
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\Phosphorus\Source\PhosphorusRuntime\Public</Filter>
     </ClInclude>
-    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\PhosphorusWipeout\Source\PhosphorusWipeoutRuntime\Public\FortAthenaMutator_ReroutePlayerEvent.h">
-      <Filter>FortniteGame\Plugins\GameFeatures\LTM\PhosphorusWipeout\Source\PhosphorusWipeoutRuntime\Public</Filter>
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Athena\Mutators\FortAthenaMutator_ReroutePlayerEvent.h">
+      <Filter>FortniteGame\Source\FortniteGame\Public\Athena\Mutators</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\Knockback\Source\KnockbackRuntime\Public\FortAthenaMutator_Knockback.h">
+      <Filter>FortniteGame\Plugins\GameFeatures\Knockback\Source\KnockbackRuntime\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\Knockback\Source\KnockbackRuntime\Public\FortGameplayAbility_KnockbackMutator.h">
+      <Filter>FortniteGame\Plugins\GameFeatures\Knockback\Source\KnockbackRuntime\Public</Filter>
     </ClInclude>
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\PhosphorusWipeout\Source\PhosphorusWipeoutRuntime\Public\GA_Wipeout_PlayerKnockBackNative.h">
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\PhosphorusWipeout\Source\PhosphorusWipeoutRuntime\Public</Filter>
@@ -3728,8 +3749,14 @@
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Phosphorus\Source\PhosphorusRuntime\Private\FortAthenaMutator_PlayerSpawnPod.cpp">
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\Phosphorus\Source\PhosphorusRuntime\Private</Filter>
     </ClCompile>
-    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\PhosphorusWipeout\Source\PhosphorusWipeoutRuntime\Private\FortAthenaMutator_ReroutePlayerEvent.cpp">
-      <Filter>FortniteGame\Plugins\GameFeatures\LTM\PhosphorusWipeout\Source\PhosphorusWipeoutRuntime\Private</Filter>
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Athena\Mutators\FortAthenaMutator_ReroutePlayerEvent.cpp">
+      <Filter>FortniteGame\Source\FortniteGame\Private\Athena\Mutators</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\Knockback\Source\KnockbackRuntime\Private\FortAthenaMutator_Knockback.cpp">
+      <Filter>FortniteGame\Plugins\GameFeatures\Knockback\Source\KnockbackRuntime\Private</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\Knockback\Source\KnockbackRuntime\Private\FortGameplayAbility_KnockbackMutator.cpp">
+      <Filter>FortniteGame\Plugins\GameFeatures\Knockback\Source\KnockbackRuntime\Private</Filter>
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\PhosphorusWipeout\Source\PhosphorusWipeoutRuntime\Private\GA_Wipeout_PlayerKnockBackNative.cpp">
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\PhosphorusWipeout\Source\PhosphorusWipeoutRuntime\Private</Filter>

@@ -11,7 +11,7 @@ struct FGameplayEventData;
 
 struct FReroutePlayerEventDefinition
 {
-    DefineUnrealStruct(FReroutePlayerEventDefinition, PhosphorusWipeoutRuntime)
+    DefineMovedUnrealStruct(FReroutePlayerEventDefinition, FortniteGame, PhosphorusWipeoutRuntime)
     DefineUProperty(FGameplayTagContainer, IncomingEventTags)
     // Of the event's instigator tags: any of these if there are any, and none of those.
     DefineUProperty(FGameplayTagContainer, IncludeTags)
@@ -28,10 +28,10 @@ struct FReroutePlayerEventDefinition
 
 // Sends a player's gameplay event on under other tags: at once, and once a frame with the frame's magnitudes in one (all
 // pellets of a shotgun). Shockwave's knockback waits for the second (15.10; the whole class is stripped, FlushEventQueue
-// 0xAB9F20 is the build's empty function).
+// 0xAB9F20 is the build's empty function). 16.10 moved it from Shockwave's module to the game's, still stripped (0x4D1D44C).
 class AFortAthenaMutator_ReroutePlayerEvent : public AFortAthenaMutator
 {
-    DefineUnrealClass(AFortAthenaMutator_ReroutePlayerEvent, PhosphorusWipeoutRuntime)
+    DefineMovedUnrealClass(AFortAthenaMutator_ReroutePlayerEvent, FortniteGame, PhosphorusWipeoutRuntime)
     DefineUStructArrayProperty(FReroutePlayerEventDefinition, RerouteDefinitions)
 
 public:

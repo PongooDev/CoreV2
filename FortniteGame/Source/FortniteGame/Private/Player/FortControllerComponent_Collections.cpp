@@ -761,6 +761,42 @@ static void CharacterEncounteredCall(UFortControllerComponent_Collections* This,
         This->OnActorAttacked(Character);
     }
 }
+
+static int32_t (*GetAttitudeOG)(void* This, AActor* Attacker, AActor* Character, bool bArgument) = nullptr;
+
+static int32_t GetAttitudeCall(void* This, AActor* Attacker, AActor* Character, bool bArgument)
+{
+    const int32_t Attitude = GetAttitudeOG(This, Attacker, Character, bArgument);
+    // ETeamAttitude::Hostile.
+    const APawn* const Pawn = Attitude == 2 ? Cast<APawn>(reinterpret_cast<UObject*>(Attacker)) : nullptr;
+    if (Pawn)
+    {
+        if (UFortControllerComponent_Collections* const Collections = UFortControllerComponent_Collections::Get(Cast<AFortPlayerController>(reinterpret_cast<UObject*>(static_cast<AController*>(Pawn->Controller)))))
+        {
+            Collections->OnActorAttacked(Character);
+        }
+    }
+    return Attitude;
+}
+
+// 16.00 (CL-15685441) 0x405DB60 lost the call and the comparison before it, but still asks for the attitude last (0x405DC5A), for
+// an attacker with a Collections component only: mov r9b, 1; mov r8, rdi (the pawn); mov rdx, rbp (the attacker's pawn); call 0xE11AC0.
+static uint8_t* UnusedAttitudeCall(uintptr_t OnPossessedPawnReceiveDamage)
+{
+    const std::vector<std::pair<uintptr_t, uintptr_t>> Calls = Finder::HasColdPieces() ? Finder::DecodedDirectCalls(OnPossessedPawnReceiveDamage) : std::vector<std::pair<uintptr_t, uintptr_t>>{};
+    static constexpr uint8_t Arguments[] = { 0x41, 0xB1, 0x01, 0x4C, 0x8B, 0xC7, 0x48, 0x8B, 0xD5 };
+    if (Calls.empty() || FMemory::Memcmp(reinterpret_cast<const void*>(Calls.back().first - sizeof(Arguments)), Arguments, sizeof(Arguments)) != 0)
+    {
+        return nullptr;
+    }
+    // The same function as the attitude the build still acts on.
+    int32_t Asked = 0;
+    for (const auto& [Call, Target] : Calls)
+    {
+        Asked += Target == Calls.back().second ? 1 : 0;
+    }
+    return Asked == 2 ? reinterpret_cast<uint8_t*>(Calls.back().first) : nullptr;
+}
 #endif
 
 bool UFortControllerComponent_Collections::IsToldOfAttacks()
@@ -789,6 +825,11 @@ void UFortControllerComponent_Collections::HookAttackedCall()
     const std::vector<std::pair<uintptr_t, uintptr_t>> Calls = Finder::DecodedDirectCalls(reinterpret_cast<uintptr_t>(Function->GetNativeFunc()));
     uint8_t* const Call = Calls.empty() ? nullptr : Finder::StrippedCallIn(Calls.back().second, &Finder::IsStubFunction);
     bToldOfAttacks = Call && Hooks::RedirectCall(L"AFortAthenaAIBotController::OnPossessedPawnReceiveDamage -> UFortControllerComponent_Collections", Call, reinterpret_cast<void*>(&CharacterEncounteredCall));
+    if (uint8_t* const AttitudeCall = Call || Calls.empty() ? nullptr : UnusedAttitudeCall(Calls.back().second))
+    {
+        GetAttitudeOG = reinterpret_cast<decltype(GetAttitudeOG)>(AttitudeCall + 5 + *reinterpret_cast<const int32_t*>(AttitudeCall + 1));
+        bToldOfAttacks = Hooks::RedirectCall(L"AFortAthenaAIBotController::OnPossessedPawnReceiveDamage GetAttitude", AttitudeCall, reinterpret_cast<void*>(&GetAttitudeCall));
+    }
     if (!bToldOfAttacks)
     {
         UE_LOG(LogFort, Warning, TEXT("Character Collection: OnPossessedPawnReceiveDamage's stripped call wasn't found, the player's own damage events tell of an attacked character"));

@@ -29718,13 +29718,24 @@ bool Finder::FindStrippedWeaponAlterationsCalls(ptrdiff_t InitializedWeaponItemO
         static_assert(std::size(LaterInitialize) == ColdInitializeLength);
         uintptr_t ColdInitializeSite = FindOnly(ColdInitialize, ColdInitializeLength);
         ColdInitializeSite = ColdInitializeSite ? ColdInitializeSite : FindOnly(LaterInitialize, ColdInitializeLength);
+        OutInitWeaponCall = ColdInitializeSite ? ColdInitializeSite + ColdInitializeLength - 1 : 0;
+        if (!ColdInitializeSite)
+        {
+            // 16.20 (CL-15987165 0x1074F28) has the cosmetics' branch in place again, before 16.00's end: je; the cosmetics' virtual; and
+            // dword [rsp+x], 0; lea rax, [the timer's function]; mov rcx, rbx; mov [rsp+x], rax; call.
+            const int32_t InPlaceInitialize[] = { 0xF7, 0x83, Low, High, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x74, 0x22, 0x48, 0x8D, 0x4D, -1, 0xE8, -1, -1, -1, -1, 0x48, 0x8B, 0x03, 0x48, 0x8D, 0x55, -1,
+                0x48, 0x8B, 0xCB, 0xFF, 0x90, -1, -1, 0x00, 0x00, 0x48, 0x8D, 0x4D, -1, 0xE8, -1, -1, -1, -1, 0x83, 0x64, 0x24, -1, 0x00, 0x48, 0x8D, 0x05, -1, -1, -1, -1,
+                0x48, 0x8B, 0xCB, 0x48, 0x89, 0x44, 0x24, -1, 0xE8 };
+            ColdInitializeSite = FindOnly(InPlaceInitialize, std::size(InPlaceInitialize));
+            OutInitWeaponCall = ColdInitializeSite ? ColdInitializeSite + std::size(InPlaceInitialize) - 1 : 0;
+        }
         if (!ColdOnEquipSite || !ColdInitializeSite)
         {
+            OutInitWeaponCall = 0;
             Log::Error(L"Finder: AFortWeapon's OnEquip ({}) or InitWeapon ({}) not found, a weapon's perks do nothing", ColdOnEquipSite ? L"found" : L"not found", ColdInitializeSite ? L"found" : L"not found");
             return false;
         }
         OutOnEquipCall = ColdOnEquipSite + ColdOnEquipLength - 1;
-        OutInitWeaponCall = ColdInitializeSite + ColdInitializeLength - 1;
         return true;
     }
     if (!OnEquipSite)

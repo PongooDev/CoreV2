@@ -30,4 +30,10 @@ public:
     static bool HasCreateComponentListFromClass() { return StaticClass() && FindStaticFunction_CreateComponentListFromClass(); }
     // The component list SpawnAI takes, made from the class's components.
     static UObject* CreateComponentListFromClass(UClass* AISpawnerDataClass, UObject* OuterObject);
+    // One of a spawner data class's component classes ("SpawnParamsComponent"), null without it.
+    static UClass* GetComponentClass(const UClass* AISpawnerDataClass, const wchar_t* ComponentName);
+    // The pawn its SpawnParamsComponent names, null for one that only others derive from.
+    static UClass* GetPawnClass(const UClass* AISpawnerDataClass);
+    // Whether it spawns a boss (Core's name): see the .cpp.
+    static bool IsBoss(const UClass* AISpawnerDataClass);
 };

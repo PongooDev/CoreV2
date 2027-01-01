@@ -977,7 +977,7 @@ static constexpr FCoreCheat CoreCheats[] = {
     { L"World", L"BotFillUp", L"botfillup <players>", L"bots until so many are in the match (11.00+)", ECheatMode::BattleRoyale },
     { L"World", L"BotSpectate", L"botspectate [name | stop]", L"watch a bot, the next without a name", ECheatMode::BattleRoyale },
     { L"World", L"BotStartDogpile", L"botstartdogpile", L"bots come to where you stand (botstopdogpile)", ECheatMode::BattleRoyale },
-    { L"World", nullptr, L"spawnai [name]", L"a henchman, boss or other AI where you look, by its name or AI spawner data (alone: list some; 12.00+)", ECheatMode::BattleRoyale },
+    { L"World", nullptr, L"spawnai [number | name]", L"a boss, character or animal where you look (alone: this build's, numbered; 12.00+)", ECheatMode::BattleRoyale },
     { L"World", nullptr, L"copytargetpath [class | mesh | name]", L"copy what you look at", ECheatMode::Both },
     { L"World", nullptr, L"tvvideo <id | reset>", L"the video of the Creative TV you look at, with IDs longer than its option takes (12.41+)", ECheatMode::BattleRoyale },
     { L"World", L"Slomo", L"slomo <speed>", L"game speed, for everyone", ECheatMode::Both },
@@ -3729,6 +3729,61 @@ static TArray<int32_t> FindAISpawnerData(const TArray<FCheatAISpawnerData>& Spaw
     return Found;
 }
 
+enum class ECheatAIKind : uint8_t
+{
+    Boss,
+    Character,
+    Wildlife,
+    // Not in the numbered list: what others derive from, and the matches' player bots ("spawnbot").
+    None,
+};
+
+static ECheatAIKind CheatAIKind(const FCheatAISpawnerData& Data, UObject* Loaded)
+{
+    if (!Loaded || Data.Name.EndsWith(TEXT("_Base"), ESearchCase::IgnoreCase) || Data.Name.Contains(TEXT("Phoebe"), ESearchCase::IgnoreCase))
+    {
+        return ECheatAIKind::None;
+    }
+    UClass* PawnClass = nullptr;
+    bool bBoss = false;
+    if (UClass* const Class = Cast<UClass>(Loaded))
+    {
+        PawnClass = UFortAthenaAISpawnerData::GetPawnClass(Class);
+        bBoss = UFortAthenaAISpawnerData::IsBoss(Class);
+    }
+    else
+    {
+        PawnClass = reinterpret_cast<UFortAthenaAIBotCustomizationData*>(Loaded)->PawnClass;
+        bBoss = Data.Name.Contains(TEXT("_Boss"), ESearchCase::IgnoreCase) || (PawnClass && PawnClass->GetName().Contains(TEXT("_Boss"), ESearchCase::IgnoreCase));
+    }
+    return !PawnClass ? ECheatAIKind::None : bBoss ? ECheatAIKind::Boss : PawnClass->IsChildOf(AFortPlayerPawn::StaticClass()) ? ECheatAIKind::Character : ECheatAIKind::Wildlife;
+}
+
+// The numbered list: indices in SpawnerData, the bosses, then the characters, then the wildlife, each by name. OutDisplayNames as
+// in FindAISpawnerData. Loads them all.
+static TArray<int32_t> NumberAISpawnerData(const TArray<FCheatAISpawnerData>& SpawnerData, TMap<int32_t, ECheatAIKind>& OutKinds, TMap<int32_t, FString>& OutDisplayNames)
+{
+    const FSlowHeartBeatScope SuspendHeartBeat;
+    TArray<int32_t> Numbered;
+    for (int32_t Index = 0; Index < SpawnerData.Num(); ++Index)
+    {
+        UObject* const Loaded = LoadAISpawnerData(SpawnerData[Index]);
+        const ECheatAIKind Kind = CheatAIKind(SpawnerData[Index], Loaded);
+        OutKinds.Add(Index, Kind);
+        OutDisplayNames.Add(Index, AIDisplayName(Loaded));
+        if (Kind != ECheatAIKind::None)
+        {
+            int32_t At = Numbered.Num();
+            while (At > 0 && OutKinds.FindChecked(Numbered[At - 1]) > Kind)
+            {
+                --At;
+            }
+            Numbered.Insert(Index, At);
+        }
+    }
+    return Numbered;
+}
+
 // The AI pawn Blueprints Query means, for AI that have no spawner data (Bud the Mushroom, whose spawner names his pawn): the
 // whole name, else the end of it ("bud"), else a part.
 static TArray<UClass*> FindAIPawnClasses(const FString& Query, bool& bOutListRead)
@@ -3799,10 +3854,10 @@ static APawn* SpawnAIFromClass(UWorld* World, UClass* PawnClass, const FVector& 
     return Params.Call(Helper) ? Params.Take<APawn*>(L"ReturnValue") : nullptr;
 }
 
-// The ground where the player looks, up to 100 m away; a wall brings it to the wall's foot on the player's side.
+// The ground where the player looks, up to 25 m away; a wall brings it to the wall's foot on the player's side.
 static bool GroundLookedAt(AFortPlayerController* PlayerController, APawn* Pawn, FVector& OutGround)
 {
-    constexpr float Reach = 10000.0f;
+    constexpr float Reach = 2500.0f;
     constexpr float NothingHit = 1000.0f;
     constexpr float WallClearance = 100.0f;
     TArray<AActor*> Ignored;
@@ -3902,16 +3957,41 @@ void UFortCheatManager::SpawnAI(const FString& Arguments)
     const FString Query = Trim(Unquoted(Trim(Arguments)));
     if (Query.IsEmpty())
     {
-        Reply(TEXT("Usage: spawnai <name>, a henchman, boss or other AI where you look, by the name over its head or its AI spawner data, all or part of it. Some of this build's:"));
-        TArray<int32_t> All;
-        for (int32_t Index = 0; Index < SpawnerData.Num(); ++Index)
+        static constexpr const wchar_t* KindNames[] = { L"Bosses:", L"Characters:", L"Wildlife:" };
+        TMap<int32_t, ECheatAIKind> Kinds;
+        const TArray<int32_t> Numbered = NumberAISpawnerData(SpawnerData, Kinds, DisplayNames);
+        Reply(TEXT("Usage: spawnai <number or name>, one of these where you look. A name is the one over its head or its AI spawner data's, all or part of it"));
+        ECheatAIKind Kind = ECheatAIKind::None;
+        for (int32_t Listed = 0; Listed < Numbered.Num(); ++Listed)
         {
-            All.Add(Index);
+            const int32_t Index = Numbered[Listed];
+            if (Kinds.FindChecked(Index) != Kind)
+            {
+                Kind = Kinds.FindChecked(Index);
+                Reply(KindNames[static_cast<uint8_t>(Kind)]);
+            }
+            const FString& DisplayName = DisplayNames.FindChecked(Index);
+            Reply(DisplayName.IsEmpty() ? FString::Printf(TEXT("  %d. %s"), Listed + 1, *SpawnerData[Index].Name) : FString::Printf(TEXT("  %d. %s (%s)"), Listed + 1, *DisplayName, *SpawnerData[Index].Name));
         }
-        ReplyList(All);
         return;
     }
-    const TArray<int32_t> Found = FindAISpawnerData(SpawnerData, Query, DisplayNames);
+    TArray<int32_t> Found;
+    if (Query.Len() <= 4 && Query.IndexOfByPredicate([](wchar_t Char) { return Char != L'\0' && (Char < L'0' || Char > L'9'); }) == INDEX_NONE)
+    {
+        TMap<int32_t, ECheatAIKind> Kinds;
+        const TArray<int32_t> Numbered = NumberAISpawnerData(SpawnerData, Kinds, DisplayNames);
+        const int32_t Number = FCString::Atoi(*Query);
+        if (Number < 1 || Number > Numbered.Num())
+        {
+            Reply(FString::Printf(TEXT("This build's list goes from 1 to %d (\"cheat spawnai\" shows it)"), Numbered.Num()));
+            return;
+        }
+        Found.Add(Numbered[Number - 1]);
+    }
+    else
+    {
+        Found = FindAISpawnerData(SpawnerData, Query, DisplayNames);
+    }
     bool bPawnListRead = true;
     const TArray<UClass*> PawnClasses = Found.Num() == 0 ? FindAIPawnClasses(Query, bPawnListRead) : TArray<UClass*>();
     if (PawnClasses.Num() > 1)
@@ -3926,7 +4006,7 @@ void UFortCheatManager::SpawnAI(const FString& Arguments)
     UClass* const PawnClass = PawnClasses.Num() == 1 ? PawnClasses[0] : nullptr;
     if (Found.Num() != 1 && !PawnClass)
     {
-        Reply(Found.Num() == 0 ? FString::Printf(TEXT("No AI called '%s' in this build (\"cheat spawnai\" lists some)%s"), *Query,
+        Reply(Found.Num() == 0 ? FString::Printf(TEXT("No AI called '%s' in this build (\"cheat spawnai\" lists them)%s"), *Query,
                 bPawnListRead ? TEXT("") : TEXT("; its file list can't be read, so AI without spawner data are only found once loaded"))
             : FString::Printf(TEXT("'%s' is %d of this build's AI, name one of them:"), *Query, Found.Num()));
         ReplyList(Found);
@@ -3940,8 +4020,9 @@ void UFortCheatManager::SpawnAI(const FString& Arguments)
         Reply(TEXT("You have no pawn to spawn an AI in front of"));
         return;
     }
-    // As for SpawnBot: an island's game can't start with a bot's player state in the match.
-    if (AFortPlayerControllerAthena::IsCreativeMatch(reinterpret_cast<UObject*>(World)))
+    // As for SpawnBot: an island's game can't start with a bot's player state in the match. Battle Lab has no such game.
+    const AFortGameStateAthena* const GameState = Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState()));
+    if (AFortPlayerControllerAthena::IsCreativeMatch(reinterpret_cast<UObject*>(World)) && !(GameState && GameState->IsBattleLabModePlaylist()))
     {
         Reply(TEXT("spawnai is for Battle Royale matches: Creative's island games can't take bots"));
         return;
@@ -4006,6 +4087,9 @@ void UFortCheatManager::SpawnAI(const FString& Arguments)
     UE_LOG(LogFortCheats, Log, TEXT("SpawnAI: %s spawned %s (%s, \"%s\") at %.0f, %.0f, %.0f, the ground looked at %.0f, %.0f, %.0f, controller %s"), *GetNameSafe(PlayerController), *AIPawn->GetName(),
         *Data.Path, *DisplayName, At.X, At.Y, At.Z, Ground.X, Ground.Y, Ground.Z, *GetNameSafe(static_cast<AController*>(AIPawn->Controller)));
     Reply(DisplayName.IsEmpty() ? FString::Printf(TEXT("Spawned %s"), *Data.Name) : FString::Printf(TEXT("Spawned %s (%s)"), *DisplayName, *Data.Name));
+    // Nothing the server can call puts text on a player's clipboard (16.00's CopyToClipboard functions are all local), so the path
+    // is a line of its own.
+    Reply(Data.Path);
 #endif
 }
 

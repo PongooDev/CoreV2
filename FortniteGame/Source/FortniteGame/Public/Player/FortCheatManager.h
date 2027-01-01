@@ -253,9 +253,10 @@ public:
     void TeleportToBountyTarget();
     void GiveGlobalCurrency(int32_t Amount);
     void RemoveGlobalCurrency(int32_t Amount);
-    // Core's own command, "cheat spawnai <name>" (#1238): one AI (henchman, boss, creature...) on the ground where the player
+    // Core's own command, "cheat spawnai [number | name]" (#1238): one AI (henchman, boss, creature...) on the ground where the player
     // looks, by its displayed name or its AI spawner data's (12.x: bot data's), through the match's server bot manager as the
-    // living world spawns its own. Several matches are listed instead; without a name, the build's are.
+    // living world spawns its own. Several matches are listed instead. Without a name, the build's bosses, characters and
+    // wildlife are, each with the number that also names it (#1293).
     void SpawnAI(const FString& Arguments);
     // The actor class a name or path means (SpawnActor's lookup, loading the class when a path names one not loaded).
     static UClass* FindActorClass(const FString& Query);

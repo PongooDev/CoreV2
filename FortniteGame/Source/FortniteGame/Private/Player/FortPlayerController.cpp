@@ -4218,7 +4218,7 @@ void AFortPlayerController::RunServerCheat(const FString& Msg)
 
     // Core's own commands, which no exec function of these builds has, run on the player they run on:
     // "spawnactor <class or path> [scale | x y z]" (#132; or "spawn", #863) spawns an actor in front of them at a scale,
-    // "spawnbot [count]" (or "bot") spawns the match's Phoebe bots around them (11.00+), "spawnai <name>"
+    // "spawnbot [count]" (or "bot") spawns the match's Phoebe bots around them (11.00+), "spawnai <number or name>"
     // (#1238) spawns a henchman, boss or other AI where they look (12.00+), "skin <HID or CID>"
     // (or "hero"; #134, #136) gives them a hero's look, "disguise <class> [scale]" and "undisguise" (#134, #136) turn them
     // into a prop or a pawn, "tpactor <class, name or path> [n]" (#146) puts them on top of the nearest actor that matches,

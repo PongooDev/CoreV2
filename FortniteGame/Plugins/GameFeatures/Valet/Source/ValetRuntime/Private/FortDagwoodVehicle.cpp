@@ -37,6 +37,13 @@ void AFortDagwoodVehicle::SetFuel(float NewFuel)
     Params.Call(this);
 }
 
+void AFortDagwoodVehicle::ServerAddRuntimeGearsInfo(const FRuntimeGearInfo& GearInfo)
+{
+    Reflection::FParams Params(FindStaticFunction_ServerAddRuntimeGearsInfo(), true);
+    Params.Set(L"GearInfo", GearInfo);
+    Params.Call(this);
+}
+
 void AFortDagwoodVehicle::OnRep_IsInoperable()
 {
     Reflection::FParams Params(FindStaticFunction_OnRep_IsInoperable(), true);

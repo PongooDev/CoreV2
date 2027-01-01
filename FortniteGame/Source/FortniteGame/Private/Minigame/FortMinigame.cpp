@@ -163,6 +163,10 @@ static void (*NotifyStatEventOG)(AFortMinigame* This, uint8_t Type, UObject* Tar
 // AddMinigamePlayer that come to Core's.
 static void (*AssignPlayersToBucketsOG)(AFortMinigame* This) = nullptr;
 static int32_t (*FindOrAddBucketOG)(AFortMinigame* This, AFortPlayerState* PlayerState) = nullptr;
+// 16.20: FindOrAddBucketOG puts the player in the bucket itself, and AssignPlayersToBuckets' call is gone from
+// SetMinigameState's Setup: Core makes it before the call that followed it (this one).
+static bool bFindOrAddBucketAdds = false;
+static void (*AfterAssignPlayersToBucketsOG)(AFortMinigame* This) = nullptr;
 // bPendingRestart, the unreflected flag after MinigameStarter (-1 without it). bAutoRestart and bIsRestarting follow
 // it (21.40's order; 8.20 +0x690..+0x692, 8.30 and 8.40 +0x730..+0x732).
 static ptrdiff_t PendingRestartOffset = -1;
@@ -798,7 +802,10 @@ static int32_t FindOrAddBucket(AFortMinigame* Minigame, AFortPlayerState* Player
 
 void AFortMinigame::AssignPlayersToBuckets()
 {
-    AssignPlayersToBucketsOG(this);
+    if (AssignPlayersToBucketsOG)
+    {
+        AssignPlayersToBucketsOG(this);
+    }
 #if WITH_SERVER_CODE
     TArray<AFortPlayerState*> Players;
     FMinigamePlayers& Array = PlayerArray;
@@ -824,7 +831,11 @@ void AFortMinigame::AssignPlayersToBuckets()
     }
     for (AFortPlayerState* PlayerState : Players)
     {
-        AddPlayerToBucket(this, PlayerState, FindOrAddBucket(this, PlayerState));
+        const int32_t BucketIndex = FindOrAddBucket(this, PlayerState);
+        if (!bFindOrAddBucketAdds)
+        {
+            AddPlayerToBucket(this, PlayerState, BucketIndex);
+        }
     }
 #endif
 }
@@ -832,6 +843,12 @@ void AFortMinigame::AssignPlayersToBuckets()
 static void AssignPlayersToBucketsCall(AFortMinigame* This)
 {
     This->AssignPlayersToBuckets();
+}
+
+static void AfterAssignPlayersToBucketsCall(AFortMinigame* This)
+{
+    This->AssignPlayersToBuckets();
+    AfterAssignPlayersToBucketsOG(This);
 }
 
 static int32_t FindOrAddBucketCall(AFortMinigame* This, AFortPlayerState* PlayerState)
@@ -2353,6 +2370,15 @@ static void ApplyJoinInProgressSetting(AFortMinigame* Minigame)
 
 // mov r32, [base+disp32] (8B, mod 10, no SIB or rip, no REX) then lea r32, [that register-JoinImmediately] (8D, mod 01),
 // or with bSubtract also sub that register, JoinImmediately (83 /5): each load's disp32.
+// SetupGameRules' one call, in SetMinigameState's Setup (16.10 0x48AA78C, 16.20 0x49E986C).
+static uintptr_t FindSetupGameRulesCall()
+{
+    const auto Refs = Finder::StringRefs(L"AFortMinigame::SetupGameRules - The desired number of teams exceeds the number of teams permitted by the playlist");
+    const uintptr_t Rules = Refs.size() == 1 ? Finder::FunctionStart(Refs[0]) : 0;
+    const auto Calls = Rules ? Finder::CallsTo(Rules, false) : decltype(Finder::CallsTo(0, false))();
+    return Calls.size() == 1 ? Calls[0] : 0;
+}
+
 static TArray<int32_t> LoadMinusJoinImmediatelyDisplacements(uintptr_t Function, bool bSubtract)
 {
     TArray<int32_t> Displacements;
@@ -2384,6 +2410,59 @@ static TArray<int32_t> LoadMinusJoinImmediatelyDisplacements(uintptr_t Function,
     return Displacements;
 }
 
+// 16.20 (CL-15987165): AssignPlayersToBuckets is stripped to nothing, call included. Setup makes SetupGameRules (0x49E986C),
+// the empty buckets (0x49E9874) and then what 16.10 called after AssignPlayersToBuckets (0x49E987C). A joiner's bucket
+// (16.10 0x48843D0, 16.20 0x49C7308) is intact, one call below AddMinigamePlayer: it picks the bucket and adds the player.
+static bool HookAssignPlayersToBucketsInSetup(const UFunction* AddFunction, int32_t BucketsOffset, int32_t NumTeamsOffset)
+{
+#if WITH_SERVER_CODE
+    const uintptr_t RulesCall = FindSetupGameRulesCall();
+    const uintptr_t SetState = RulesCall ? Finder::FunctionStart(RulesCall) : 0;
+    const auto Calls = SetState ? Finder::DecodedDirectCalls(SetState) : decltype(Finder::DecodedDirectCalls(0))();
+    uintptr_t AfterCall = 0;
+    uintptr_t After = 0;
+    for (size_t Index = 0; Index + 2 < Calls.size(); ++Index)
+    {
+        const auto& [BucketsCall, AddBuckets] = Calls[Index + 1];
+        const auto& [NextCall, Next] = Calls[Index + 2];
+        if (Calls[Index].first == RulesCall && NextCall > RulesCall && NextCall < RulesCall + 0x20 && Finder::TakesMemberAddressAt(AddBuckets, BucketsOffset)
+            && !Finder::TakesMemberAddressAt(Next, BucketsOffset) && !Finder::ReadsMemberAt(Next, BucketsOffset) && !Finder::ReadsMemberAt(Next, BucketsOffset + 8))
+        {
+            AfterCall = NextCall;
+            After = Next;
+        }
+    }
+    uint8_t* const AddCall = After && AddFunction ? Finder::ImplementationCall(AddFunction) : nullptr;
+    TArray<uintptr_t> JoinBuckets;
+    for (const auto& [JoinCall, Join] : AddCall ? Finder::DecodedDirectCalls(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(AddCall), 1, 5)) : decltype(Finder::DecodedDirectCalls(0))())
+    {
+        for (const auto& [Call, Target] : Finder::DecodedDirectCalls(Join))
+        {
+            if (Finder::ReadsMemberAt(Target, NumTeamsOffset) && Finder::ReadsMemberAt(Target, BucketsOffset + 8) && Finder::TakesMemberAddressAt(Target, BucketsOffset))
+            {
+                JoinBuckets.AddUnique(Target);
+            }
+        }
+    }
+    if (JoinBuckets.Num() != 1)
+    {
+        return false;
+    }
+    FindOrAddBucketOG = reinterpret_cast<decltype(FindOrAddBucketOG)>(JoinBuckets[0]);
+    AfterAssignPlayersToBucketsOG = reinterpret_cast<decltype(AfterAssignPlayersToBucketsOG)>(After);
+    bFindOrAddBucketAdds = true;
+    if (!Hooks::RedirectCall(L"AFortMinigame::AssignPlayersToBuckets (stripped from SetMinigameState)", reinterpret_cast<uint8_t*>(AfterCall), reinterpret_cast<void*>(&AfterAssignPlayersToBucketsCall)))
+    {
+        return false;
+    }
+    UE_LOG(LogMinigame, Log, TEXT("Finder: AFortMinigame's player buckets restored in SetMinigameState's Setup (before the call at 0x%llX, a player's bucket 0x%llX)"),
+        AfterCall - Finder::ImageBase(), JoinBuckets[0] - Finder::ImageBase());
+    return true;
+#else
+    return false;
+#endif
+}
+
 void AFortMinigame::ResolveJoinInProgressType()
 {
 #if WITH_SERVER_CODE
@@ -2402,7 +2481,13 @@ void AFortMinigame::ResolveJoinInProgressType()
     const auto AssignRefs = Finder::StringRefs(L"AFortMinigame::AssignPlayersToBuckets - No World!");
     const uintptr_t Assign = AssignRefs.size() == 1 ? Finder::FunctionStart(AssignRefs[0]) : 0;
     const auto AssignCalls = Assign ? Finder::CallsTo(Assign, false) : decltype(Finder::CallsTo(0, false))();
-    const uintptr_t SetState = AssignCalls.size() == 1 ? Finder::FunctionStart(AssignCalls[0]) : 0;
+    uintptr_t SetState = AssignCalls.size() == 1 ? Finder::FunctionStart(AssignCalls[0]) : 0;
+    // 16.20 (CL-15987165) has no AssignPlayersToBuckets: SetupGameRules' one caller.
+    if (!SetState && AssignRefs.empty() && Finder::HasColdPieces())
+    {
+        const uintptr_t RulesCall = FindSetupGameRulesCall();
+        SetState = RulesCall ? Finder::FunctionStart(RulesCall) : 0;
+    }
     const int32_t Low = static_cast<int32_t>(Member_bAllowJoinInProgress.GetOffsetChecked());
     const int32_t High = Class->GetPropertiesSize() - static_cast<int32_t>(sizeof(int32_t));
     TArray<int32_t> Candidates;
@@ -3824,6 +3909,11 @@ void AFortMinigame::HookNatives()
             // 9.10 (CL-6639283 0x15A2180) ships AssignPlayersToBuckets whole again (its Custom, Random and Separate
             // Teams adds), and AddMinigamePlayer's bucket pick (0x15A1D90) with it, while the stat adds stay stripped.
             UE_LOG(LogMinigame, Log, TEXT("Finder: AFortMinigame's player buckets are native in this build (AssignPlayersToBuckets 0x%llX adds to PlayerBuckets)"), Assign - Finder::ImageBase());
+        }
+        else if (NotifyStatEventOG && Member_PlayerBuckets.IsAvailable() && Member_NumTeams.IsAvailable() && Member_bTeamMinigame.IsAvailable() && Member_PlayerArray.IsAvailable()
+            && AssignRefs.empty() && Finder::HasColdPieces() && HookAssignPlayersToBucketsInSetup(FindStaticFunction_AddMinigamePlayer(), BucketsOffset, NumTeamsOffset))
+        {
+            // Logged there.
         }
         else if (NotifyStatEventOG && Member_PlayerBuckets.IsAvailable())
         {

@@ -10,6 +10,7 @@
 #include "Finder.h"
 #include "Hooks.h"
 #include "Logging/LogMacros.h"
+#include "Player/FortControllerComponent_TransientQuests.h"
 #include "UObject/Class.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortConversation, Log, All);
@@ -180,6 +181,8 @@ void UFortConversationTaskNode::HookVTables()
         RestoreExecuteTaskNode<UFortConversationTaskNode_GiveGift>(L"UFortConversationTaskNode_GiveGift::ExecuteTaskNode_Implementation", ExecuteIndex);
         UFortControllerEffect_NPCGiveItem::HookVTable();
     }
+    // Looked for now, so that a start without a player's talk shows a miss too.
+    UFortControllerComponent_TransientQuests::CanGrantTransientQuest();
     // The two that say which quest; the class between them is abstract.
     RestoreExecuteTaskNode<UFortConversationTaskNode_GrantStaticQuest>(L"UFortConversationTaskNode_GrantStaticQuest::ExecuteTaskNode_Implementation", ExecuteIndex);
     RestoreExecuteTaskNode<UFortConversationTaskNode_GrantSlottedQuest>(L"UFortConversationTaskNode_GrantSlottedQuest::ExecuteTaskNode_Implementation", ExecuteIndex);

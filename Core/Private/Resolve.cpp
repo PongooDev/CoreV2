@@ -11159,13 +11159,23 @@ void* Finder::GrantTransientQuest()
     const uintptr_t AbilityPoached = TransientQuestAbilityBody(BountyPoached);
     const auto CompleteBranches = AbilityComplete ? DecodedDirectBranches(AbilityComplete) : std::vector<std::pair<uintptr_t, uintptr_t>>{};
     const uintptr_t ComponentComplete = CompleteBranches.empty() ? 0 : CompleteBranches.back().second;
+    std::vector<uintptr_t> Binders;
     for (const std::pair<uintptr_t, uintptr_t>& Branch : ComponentComplete && AbilityPoached ? DecodedDirectBranches(AbilityPoached) : std::vector<std::pair<uintptr_t, uintptr_t>>{})
     {
-        if (!IsInText(Branch.second) || FunctionStart(Branch.second) != Branch.second)
+        if (IsInText(Branch.second) && FunctionStart(Branch.second) == Branch.second)
         {
-            continue;
+            Binders.push_back(Branch.second);
         }
-        for (const std::pair<uintptr_t, uintptr_t>& Bound : DecodedAddressesTaken(Branch.second))
+    }
+    // 16.20 (CL-15987165): GrantAndCompleteTransientQuest is inlined into BountyPoached (0x4295718), which binds the function
+    // (0x44C9AF0) itself.
+    if (ComponentComplete && AbilityPoached)
+    {
+        Binders.push_back(AbilityPoached);
+    }
+    for (const uintptr_t Binder : Binders)
+    {
+        for (const std::pair<uintptr_t, uintptr_t>& Bound : DecodedAddressesTaken(Binder))
         {
             const auto Calls = IsInText(Bound.second) && FunctionStart(Bound.second) == Bound.second ? DecodedDirectCalls(Bound.second) : std::vector<std::pair<uintptr_t, uintptr_t>>{};
             for (size_t Index = 1; Index < Calls.size(); ++Index)

@@ -46,10 +46,23 @@ const UFortTandemCharacterData* UFortControllerComponent_TransientQuests::GetCha
     return Quest ? Cast<UFortTandemCharacterData>(Quest->TandemCharacterData.LoadSynchronous()) : nullptr;
 }
 
+using FGrantTransientQuest = void (*)(UFortControllerComponent_TransientQuests*, const UFortItemDefinition*);
+
+static FGrantTransientQuest GetGrantTransientQuestNative()
+{
+    static const FGrantTransientQuest Native = reinterpret_cast<FGrantTransientQuest>(Finder::GrantTransientQuest());
+    return Native;
+}
+
+bool UFortControllerComponent_TransientQuests::CanGrantTransientQuest()
+{
+    return GetGrantTransientQuestNative() != nullptr;
+}
+
 void UFortControllerComponent_TransientQuests::GrantTransientQuest(const UFortItemDefinition* QuestDefAthenaToGrant)
 {
 #if WITH_SERVER_CODE
-    static const auto Native = reinterpret_cast<void (*)(UFortControllerComponent_TransientQuests*, const UFortItemDefinition*)>(Finder::GrantTransientQuest());
+    const FGrantTransientQuest Native = GetGrantTransientQuestNative();
     if (!Native || !QuestDefAthenaToGrant)
     {
         return;

@@ -602,7 +602,7 @@ FConversationTaskResult UFortConversationTaskNode_GrantQuest::ExecuteTaskNode_Im
     const AFortPlayerControllerAthena* const Player = GetPlayer(Context);
     const UFortQuestItemDefinition* const Quest = Cast<UFortQuestItemDefinition>(static_cast<UObject*>(GetQuest(Context)));
     UFortControllerComponent_TransientQuests* const PlayerQuests = UFortControllerComponent_TransientQuests::Get(Player);
-    if (!Quest || !PlayerQuests || HasOrDidQuest(Player, Quest))
+    if (!Quest || !PlayerQuests || !UFortControllerComponent_TransientQuests::CanGrantTransientQuest() || HasOrDidQuest(Player, Quest))
     {
         return ReturnToCurrentClientChoice();
     }

@@ -28911,10 +28911,10 @@ int32_t Finder::VehiclePreviousLinearVelocityOffset()
 {
     // PutToSleep (13.00 slot 0x126, 0x1D10EF0): or byte ptr [rbx+disp32], 40h (asleep), then, at its end, PreviousLinearVelocity =
     // FVector::ZeroVector: movsd xmm0, [ZeroVector]; movsd [rbx+Offset], xmm0; mov eax, [ZeroVector.Z]; mov [rbx+Offset+8], eax.
-    // 13.30 (0x1DF3820) keeps the asleep flag in bit 01h.
+    // 13.30 (0x1DF3820) keeps the asleep flag in bit 01h, 16.20 (CL-15987165 0x156AA38) in bit 02h.
     int32_t Offset = -1;
     void** const VTable = CdoVTable(L"/Script/FortniteGame.FortAthenaVehicle");
-    for (const int AsleepBit : { 0x40, 0x01 })
+    for (const int AsleepBit : { 0x40, 0x01, 0x02 })
     {
         FirstVTableIndexWhere(VTable, [&Offset, AsleepBit](uintptr_t Entry)
         {

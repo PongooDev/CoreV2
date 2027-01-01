@@ -3431,8 +3431,10 @@ void AFortMinigame::HookPersistence()
     for (const auto& [Site, Target] : JoinCalls)
     {
         const uint8_t* const Code = reinterpret_cast<const uint8_t*>(Site);
-        if (Target == Required && Finder::IsReadable(Code, 13) && Code[5] == 0x84 && Code[6] == 0xC0 && Code[7] == 0x74 && Code[9] == 0xC6 && (Code[10] & 0xF8) == 0x40
-            && Code[11] == FMinigamePlayer::WaitingForPersistenceOffset() && Code[12] == 1)
+        // 16.20 (CL-15987165 0x49C5220) has the player in r14: 41 C6 46 70 01.
+        const int32_t Prefix = Finder::IsReadable(Code, 14) && Code[9] == 0x41 ? 1 : 0;
+        if (Target == Required && Finder::IsReadable(Code, 13 + Prefix) && Code[5] == 0x84 && Code[6] == 0xC0 && Code[7] == 0x74 && Code[9 + Prefix] == 0xC6 && (Code[10 + Prefix] & 0xF8) == 0x40
+            && Code[11 + Prefix] == FMinigamePlayer::WaitingForPersistenceOffset() && Code[12 + Prefix] == 1)
         {
             JoinSite = Site;
         }

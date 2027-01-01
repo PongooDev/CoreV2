@@ -2935,12 +2935,24 @@ void AFortMinigame::HookClassSlotNatives()
     uint8_t* const AddCall = FindStaticFunction_AddMinigamePlayer() ? Finder::ImplementationCall(FindStaticFunction_AddMinigamePlayer()) : nullptr;
     const uintptr_t AddBody = AddCall ? Finder::RelativeTarget(reinterpret_cast<uintptr_t>(AddCall), 1, 5) : 0;
     uintptr_t SetDefault = 0;
-    for (const auto& [Call, Target] : AddBody ? Finder::DecodedDirectCalls(AddBody) : decltype(Finder::DecodedDirectCalls(0))())
+    const auto FindSetDefault = [&SetDefault, ClassSlotOffset](uintptr_t Body)
     {
-        const uint8_t* const Code = reinterpret_cast<const uint8_t*>(Call) - 12;
-        if (Code[0] == 0x80 && (Code[1] & 0xF8) == 0x78 && Code[2] == ClassSlotOffset && Code[3] == 0xFF && Code[4] == 0x75)
+        for (const auto& [Call, Target] : Body ? Finder::DecodedDirectCalls(Body) : decltype(Finder::DecodedDirectCalls(0))())
         {
-            SetDefault = Target;
+            const uint8_t* const Code = reinterpret_cast<const uint8_t*>(Call) - 12;
+            if (Code[0] == 0x80 && (Code[1] & 0xF8) == 0x78 && Code[2] == ClassSlotOffset && Code[3] == 0xFF && Code[4] == 0x75)
+            {
+                SetDefault = Target;
+            }
+        }
+    };
+    FindSetDefault(AddBody);
+    // 16.10 (CL-15913292) has the end of AddMinigamePlayer (0x4881B0C) in a function of its own (0x489ADEC), the call at 0x489AF6E.
+    for (const auto& [Call, Target] : AddBody && !SetDefault && Finder::HasColdPieces() ? Finder::DecodedDirectCalls(AddBody) : decltype(Finder::DecodedDirectCalls(0))())
+    {
+        if (!SetDefault && Finder::CallsTo(Target, false).size() == 1)
+        {
+            FindSetDefault(Target);
         }
     }
     auto DefaultCalls = SetDefault ? Finder::CallsTo(SetDefault, false) : decltype(Finder::CallsTo(0, false))();

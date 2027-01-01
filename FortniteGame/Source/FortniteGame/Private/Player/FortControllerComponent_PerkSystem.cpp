@@ -850,19 +850,37 @@ static void UnlockPerkForPlayerHK(AFortAthenaMutator_PerkSystemMutator* This, AP
 }
 
 // Its RollPerks(false) (0x43E609C), and the three that came after.
-static void RollPerksOfUnlockHK(UFortControllerComponent_PerkSystem* This, bool bReroll)
+static void RollPerksOfUnlock(UFortControllerComponent_PerkSystem* This, bool bReroll, const CONTEXT* Registers)
 {
-    CONTEXT Registers;
-    const bool bRead = Hooks::CallerRegisters(_ReturnAddress(), Registers);
     RollPerksHK(This, bReroll);
-    if (This && bRead)
+    if (This && Registers)
     {
-        const float ReleaseTime = *reinterpret_cast<const float*>(Registers.Rbp + UnlockReleaseTimeOffset);
-        const int32_t Count = *reinterpret_cast<const int32_t*>(Registers.Rbp + UnlockCountOffset);
+        const float ReleaseTime = *reinterpret_cast<const float*>(Registers->Rbp + UnlockReleaseTimeOffset);
+        const int32_t Count = *reinterpret_cast<const int32_t*>(Registers->Rbp + UnlockCountOffset);
         This->AddRerollsForPerkUnlock();
         This->SetServerTimeToRelease(ReleaseTime);
         This->AddPerksToUnlock(Count, bUnlockShowsSelectScreen);
     }
+}
+
+static void RollPerksOfUnlockHK(UFortControllerComponent_PerkSystem* This, bool bReroll)
+{
+    CONTEXT Registers;
+    const bool bRead = Hooks::CallerRegisters(_ReturnAddress(), Registers);
+    RollPerksOfUnlock(This, bReroll, bRead ? &Registers : nullptr);
+}
+
+// 16.10 (CL 15913292, 0x44DE9F8) inlines what is left of RollPerks there, so the call before it, which gets the player's component
+// (0x44DEB4C), stands in.
+static UFortControllerComponent_PerkSystem* (*GetComponentForUnlockNative)(APlayerController* Player) = nullptr;
+
+static UFortControllerComponent_PerkSystem* GetComponentForUnlockHK(APlayerController* Player)
+{
+    CONTEXT Registers;
+    const bool bRead = Hooks::CallerRegisters(_ReturnAddress(), Registers);
+    UFortControllerComponent_PerkSystem* const Component = GetComponentForUnlockNative(Player);
+    RollPerksOfUnlock(Component, false, bRead ? &Registers : nullptr);
+    return Component;
 }
 
 // OnMutatorItemSelected (0x43DFD24) asks twice how many unlocks are left (0x4426B0C): right after SelectPerk(ItemIndex)
@@ -972,15 +990,40 @@ int32_t UFortControllerComponent_PerkSystem::HookInlinedCallSites(uintptr_t Make
             UnlockRollSite = Site;
         }
     }
+    // 16.10: call the getter; test rax, rax; jz; cmp qword ptr [rax+disp32], 0; jz; call. OnMutatorItemSelected (0x44D8D60) still
+    // calls RollPerks (0x452EDE4).
+    uintptr_t UnlockComponentSite = 0;
+    if (!UnlockRollSite && UnlockForPlayer)
+    {
+        for (const auto& [Site, Target] : Finder::DecodedDirectCalls(UnlockForPlayer))
+        {
+            if (Site > UnlockLog && LastBytesBefore(Site, Site + 24, { 0xE8, -1, -1, -1, -1, 0x48, 0x85, 0xC0, 0x74, -1, 0x48, 0x83, 0xB8, -1, -1, 0x00, 0x00, 0x00, 0x74, 0x05, 0xE8 }) == Site)
+            {
+                UnlockComponentSite = Site;
+                GetComponentForUnlockNative = reinterpret_cast<decltype(GetComponentForUnlockNative)>(Target);
+            }
+        }
+        for (const auto& [Site, Target] : UnlockComponentSite && ItemSelected ? Finder::DecodedDirectCalls(ItemSelected) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+        {
+            RollPerksBody = Site > AliveLog && !RollPerksBody && Finder::ReadsMemberAt(Target, Member_RerollCount.GetOffsetChecked()) && Finder::FunctionEnd(Target) - Target < 0x40 ? Target : RollPerksBody;
+        }
+    }
     const uintptr_t LogArguments = UnlockLog ? LastBytesBefore(UnlockLog - 0x30, UnlockLog, { 0x4C, 0x8D, 0x4D, -1, 0x48, 0x8D, 0x45, -1, 0x48, 0x89, 0x44, 0x24, 0x28 }) : 0;
     const std::vector<uintptr_t> UnlockCalls = UnlockForPlayer ? Finder::CallsTo(UnlockForPlayer, false) : std::vector<uintptr_t>();
-    if (LogArguments && UnlockRollSite && UnlockCalls.size() == 1)
+    if (LogArguments && (UnlockRollSite || UnlockComponentSite) && UnlockCalls.size() == 1)
     {
         UnlockCountOffset = *reinterpret_cast<const int8_t*>(LogArguments + 3);
         UnlockReleaseTimeOffset = *reinterpret_cast<const int8_t*>(LogArguments + 7);
         UnlockPerkForPlayerNative = reinterpret_cast<decltype(UnlockPerkForPlayerNative)>(UnlockForPlayer);
         Redirect(L"AFortAthenaMutator_PerkSystemMutator::UnlockPerkForPlayer", UnlockCalls[0], &UnlockPerkForPlayerHK);
-        Redirect(L"UFortControllerComponent_PerkSystem::RollPerks (unlock)", UnlockRollSite, &RollPerksOfUnlockHK);
+        if (UnlockRollSite)
+        {
+            Redirect(L"UFortControllerComponent_PerkSystem::RollPerks (unlock)", UnlockRollSite, &RollPerksOfUnlockHK);
+        }
+        else
+        {
+            Redirect(L"UFortControllerComponent_PerkSystem::RollPerks (unlock, inlined away)", UnlockComponentSite, &GetComponentForUnlockHK);
+        }
     }
     else
     {

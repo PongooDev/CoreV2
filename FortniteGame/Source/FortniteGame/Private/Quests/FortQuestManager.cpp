@@ -5671,7 +5671,7 @@ static void SendInlinedStatEvents(const Finder::FInlinedStatEventSite& Site, con
     {
         UObject* const Place = *reinterpret_cast<UObject**>(AddressOf(Site.Object, Registers));
         Send(EEvent::GetVisit(), Place);
-        if (*AddressOf(Site.Flag, Registers))
+        if (Site.Flag.bFound ? *AddressOf(Site.Flag, Registers) != 0 : (Registers.R13 & 0xFF) != 0)
         {
             Send(EEvent::GetVisitDiscoverPOI(), Place, 100);
         }

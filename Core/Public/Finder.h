@@ -936,7 +936,8 @@ namespace Finder
         FSenderLocal SourceTags;
         FSenderLocal ContextTags;
         FSenderLocal TargetTags;
-        // Kill: the killer's controller. Visit: the target object and whether the place is new to the player.
+        // Kill: the killer's controller. Visit: the target object and whether the place is new to the player (in r13b where it
+        // is no local).
         FSenderLocal Object;
         FSenderLocal Flag;
         // StormPhase: the displacement of the controller's virtual that gives the pawn. DistanceTraveled: the player state's
@@ -951,8 +952,8 @@ namespace Finder
     // Natives::AFortPoiManager_CanControllerVisitPOI. Null where the build still has the mark (logged once).
     uint8_t* StrippedPoiVisitCall(uint8_t VisitDiscoverPOIType);
     // 16.00 on: that mark is inlined into nothing too. The call that gets the component for it (the controller in rcx; the tags
-    // are an array at r13 and rsi the tag's index), with the same native. Null where the build has the call above.
-    uint8_t* InlinedPoiVisitCall();
+    // are an array at r13, from 16.10 at r12, and rsi the tag's index), with the same native. Null where the build has the call above.
+    uint8_t* InlinedPoiVisitCall(bool& bOutTagsInR12);
     // Natives::AFortPlayerController_FlushDamageDone, once (logged): the function holding the stripped calls that send Damage
     // with empty target tags of its own. False where the build has none of them (10.30 on).
     bool ResolveFlushDamageDoneLive(uint8_t DamageType);
@@ -1095,7 +1096,7 @@ namespace Finder
     uint8_t* SpawnerComponentServerBotManagerCall(const wchar_t* ComponentName, void** ComponentVTable, void** ParentVTable, int32_t Slots);
     // The same where the getter and all it decided are inlined away (16.00): where OnSpawned's team step was (19 bytes free, the
     // component in rsi, the pawn in rdi, its controller in rbx), where it goes on, and the bot manager's own team step.
-    uint8_t* AIBotAffiliationTeamStep(int32_t FlagsOffset, uint8_t*& OutReturn, uintptr_t& OutAssignTeamAndSquad);
+    uint8_t* AIBotAffiliationTeamStep(int32_t FlagsOffset, uint8_t*& OutReturn, uintptr_t& OutAssignTeamAndSquad, bool& bOutComponentInR14);
     // From 13.20: the stripped server bot manager getter UAthenaAISpawner::ProcessPendingSpawnRequests calls and tests once
     // a requested pawn has spawned. Null on builds without the class, and unless exactly one such call is found.
     uint8_t* AISpawnerServerBotManagerCall();
@@ -1210,6 +1211,7 @@ namespace Finder
     // "mov dl, Frontend" before the asset manager's state lookup ("cmp al, Loaded" after), and its asset-manager
     // state-change handler's "cmp dl, Frontend" (then "cmp r8b, Loaded"). Null where the build has no such manager.
     uint8_t* GameFeaturePluginManagerLoadFeatureSite(uint8_t Frontend, uint8_t Loaded);
+    uint8_t* GameFeaturePluginManagerLoadFeatureHashSite(uint8_t Frontend);
     uint8_t* GameFeaturePluginManagerStateChangedFeatureSite(uint8_t Frontend, uint8_t Loaded);
     // The member (a byte, unreflected) that handler reads and clears before it runs the pass of the plugins that aren't
     // hotfixable, from its feature site before that is patched; and LoadBuiltInGameFeaturePlugins(this, bHotfixable). 0 where not found.

@@ -206,6 +206,7 @@ void UFortGameFeaturePluginManager::Hook()
         return;
     }
     uint8_t* const LoadSite = Finder::GameFeaturePluginManagerLoadFeatureSite(Frontend, Loaded);
+    uint8_t* const HashSite = Finder::GameFeaturePluginManagerLoadFeatureHashSite(Frontend);
     uint8_t* const StateChangedSite = Finder::GameFeaturePluginManagerStateChangedFeatureSite(Frontend, Loaded);
     if (!LoadSite)
     {
@@ -217,6 +218,10 @@ void UFortGameFeaturePluginManager::Hook()
     LoadBuiltInGameFeaturePlugins = reinterpret_cast<decltype(LoadBuiltInGameFeaturePlugins)>(Finder::GameFeaturePluginManagerLoadBuiltIn());
     const uint8_t Feature[] = { DedicatedServer };
     Hooks::WriteBytes(L"UFortGameFeaturePluginManager::LoadBuiltInGameFeaturePlugins (waits for DedicatedServer)", LoadSite, Feature);
+    if (HashSite)
+    {
+        Hooks::WriteBytes(L"UFortGameFeaturePluginManager::LoadBuiltInGameFeaturePlugins (the hash of DedicatedServer)", HashSite, Feature);
+    }
     if (StateChangedSite)
     {
         Hooks::WriteBytes(L"UFortGameFeaturePluginManager's asset manager state handler (waits for DedicatedServer)", StateChangedSite, Feature);

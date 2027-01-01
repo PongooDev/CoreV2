@@ -42,14 +42,15 @@ void UFortAthenaAISpawnerDataComponent_AIBotAffiliation::HookOnSpawned()
     }
     uint8_t* Return = nullptr;
     uintptr_t Step = 0;
-    uint8_t* const Site = Finder::AIBotAffiliationTeamStep(static_cast<int32_t>(Member_bIsAnAthenaGameParticipant.GetOffsetChecked()), Return, Step);
+    bool bComponentInR14 = false;
+    uint8_t* const Site = Finder::AIBotAffiliationTeamStep(static_cast<int32_t>(Member_bIsAnAthenaGameParticipant.GetOffsetChecked()), Return, Step, bComponentInR14);
     if (!Site)
     {
         return;
     }
     AssignTeamAndSquadNative = reinterpret_cast<decltype(AssignTeamAndSquadNative)>(Step);
-    // mov rcx, rsi; mov rdx, rdi; mov r8, rbx.
-    static constexpr uint8_t Arguments[9] = { 0x48, 0x8B, 0xCE, 0x48, 0x8B, 0xD7, 0x4C, 0x8B, 0xC3 };
+    // mov rcx, rsi (16.10: r14); mov rdx, rdi; mov r8, rbx.
+    const uint8_t Arguments[9] = { static_cast<uint8_t>(bComponentInR14 ? 0x49 : 0x48), 0x8B, 0xCE, 0x48, 0x8B, 0xD7, 0x4C, 0x8B, 0xC3 };
     Hooks::InsertCall(L"UFortAthenaAISpawnerDataComponent_AIBotAffiliation::OnSpawned's team step", Site, Arguments, sizeof(Arguments), reinterpret_cast<void*>(&AssignTeamAndSquad), Return);
 #endif
 }

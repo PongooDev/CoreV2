@@ -311,12 +311,24 @@ void AActor::Hook()
             Hooks::WriteBytes(L"AActor::Tick IsRunningDedicatedServer (argument)", Sites::ActorTickWorldSettings, Actor);
         }
     }
+    else if (Sites::ActorTickInlinedWorldSettings)
+    {
+        // 16.10 (CL-15913292, 0xD0096A): the settings read in place become mov rcx, rbx (the actor); the call; mov rcx, rax; nop.
+        const uint8_t Actor[] = { 0x48, 0x8B, 0xCB };
+        const uint8_t Settings[] = { 0x48, 0x8B, 0xC8, 0x0F, 0x1F, 0x80, 0x00, 0x00, 0x00, 0x00 };
+        uint8_t* const Return = Sites::ActorTickInlinedWorldSettings + sizeof(Actor) + 10;
+        if (Hooks::InsertCall(L"AActor::Tick IsRunningDedicatedServer", Sites::ActorTickInlinedWorldSettings, Actor, sizeof(Actor), reinterpret_cast<void*>(&TickWorldSettingsHK), Return))
+        {
+            Hooks::WriteBytes(L"AActor::Tick IsRunningDedicatedServer (result)", Return, Settings);
+        }
+    }
 }
 
 // AActor::Tick's `WorldSettings != NULL && (bAllowReceiveTickEventOnDedicatedServer || !IsRunningDedicatedServer())`.
 AWorldSettings* AActor::TickWorldSettingsHK(AActor* This)
 {
-    return This->bAllowReceiveTickEventOnDedicatedServer || !IsRunningDedicatedServer() ? This->GetWorld()->GetWorldSettings() : nullptr;
+    UWorld* const World = This->bAllowReceiveTickEventOnDedicatedServer || !IsRunningDedicatedServer() ? This->GetWorld() : nullptr;
+    return World ? World->GetWorldSettings() : nullptr;
 }
 
 void AActor::TickReceiveTickHK(AActor* This, float DeltaSeconds)

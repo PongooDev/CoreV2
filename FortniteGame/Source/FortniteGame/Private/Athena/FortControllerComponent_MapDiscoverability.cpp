@@ -200,7 +200,8 @@ void UFortControllerComponent_MapDiscoverability::CheckPOIOnVisit(const FGamepla
 }
 
 // 16.00's place for the mark: the component's getter is still called for each place, its answer unused. The place is the loop's
-// (Finder::InlinedPoiVisitCall): the tags' array at r13, the index rsi.
+// (Finder::InlinedPoiVisitCall): the tags' array at r13 (r12 from 16.10), the index rsi.
+static bool bVisitTagsInR12 = false;
 static UActorComponent* (*GetComponentForVisitOG)(AFortPlayerController* PlayerController) = nullptr;
 UActorComponent* UFortControllerComponent_MapDiscoverability::GetComponentForVisitCall(AFortPlayerController* PlayerController)
 {
@@ -208,7 +209,7 @@ UActorComponent* UFortControllerComponent_MapDiscoverability::GetComponentForVis
     CONTEXT Registers;
     if (Component && Hooks::CallerRegisters(_ReturnAddress(), Registers))
     {
-        const FGameplayTag* const Tags = *reinterpret_cast<const FGameplayTag* const*>(Registers.R13);
+        const FGameplayTag* const Tags = *reinterpret_cast<const FGameplayTag* const*>(bVisitTagsInR12 ? Registers.R12 : Registers.R13);
         CheckPOIOnVisitCall(reinterpret_cast<UFortControllerComponent_MapDiscoverability*>(Component),
             reinterpret_cast<const FGameplayTag*>(reinterpret_cast<const uint8_t*>(Tags) + Registers.Rsi * 8));
     }
@@ -226,7 +227,7 @@ void UFortControllerComponent_MapDiscoverability::Hook()
     }
     uint8_t* const Call = Finder::StrippedPoiVisitCall(static_cast<uint8_t>(EFortQuestObjectiveStatEvent::GetVisitDiscoverPOI()));
     bServerHalfStripped = Call && Hooks::RedirectCall(L"UFortControllerComponent_MapDiscoverability's visit (stripped)", Call, reinterpret_cast<void*>(&CheckPOIOnVisitCall));
-    if (uint8_t* const GetComponent = Call ? nullptr : Finder::InlinedPoiVisitCall())
+    if (uint8_t* const GetComponent = Call ? nullptr : Finder::InlinedPoiVisitCall(bVisitTagsInR12))
     {
         GetComponentForVisitOG = reinterpret_cast<decltype(GetComponentForVisitOG)>(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(GetComponent), 1, 5));
         bServerHalfStripped = Hooks::RedirectCall(L"UFortControllerComponent_MapDiscoverability's visit (inlined away)", GetComponent, reinterpret_cast<void*>(&GetComponentForVisitCall));

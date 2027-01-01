@@ -292,6 +292,25 @@ bool FTickFunction::ResolveNatives()
             Enables.Add(Function);
         }
     }
+    // 16.10 (CL-15913292): UpdateTickIntervalAndCoolDown (0x5EC8EB0) tests the flag there too and reschedules through a function of
+    // its own; SetTickFunctionEnable (0xB97918) calls the AddTickFunction (0xFC2B00) that RegisterTickFunction does.
+    if (Enables.Num() > 1 && Registers.Num() == 1)
+    {
+        const TArray<uintptr_t> RegisterTargets = CallTargets(*Registers.begin(), Finder::FunctionEnd(*Registers.begin()));
+        TArray<uintptr_t> Others;
+        for (const uintptr_t Function : Enables)
+        {
+            const TArray<uintptr_t> Targets = CallTargets(Function, Finder::FunctionEnd(Function));
+            if (!Targets.ContainsByPredicate([&](uintptr_t Target) { return Target != Remove && !Getters.Contains(Target) && RegisterTargets.Contains(Target); }))
+            {
+                Others.Add(Function);
+            }
+        }
+        for (const uintptr_t Function : Others.Num() == Enables.Num() - 1 ? Others : TArray<uintptr_t>())
+        {
+            Enables.Remove(Function);
+        }
+    }
     // 1.7.2 CL-3700114's SetTickFunctionEnable (0x243F7E0, from AActor::SetActorTickEnabled 0x1ED4B40) calls
     // RemoveTickFunction (0x243DF10) and tail-jumps to AddTickFunction (jmp 0x2431570), so its only call is the remove.
     for (const uintptr_t Function : Enables.Num() == 0 && Remove ? CallingFunctions(Remove) : TArray<uintptr_t>())

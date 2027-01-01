@@ -18952,6 +18952,50 @@ bool Finder::ResolveMatchEndScoresLive(FEarnScoreCallSites& OutSites, int32_t To
     }
     const uintptr_t TotalScoreLoad = Scores ? FindInstruction(Scores, ScoresEnd, { 0x41, 0x8D, 0x50, TotalScoreStat }) : 0;
     const int32_t GetStatIndex = TotalScoreLoad ? VirtualSlot(FindVirtualCall(TotalScoreLoad + 4, TotalScoreLoad + 0x10)) : -1;
+
+    // 16.00 (CL-15685441): the earn gate is inlined as false, so the score builder (0x465D77C) keeps only its first loop (each
+    // player's old total score becomes the new one) and returns no entries. SendEarnScore (slot 0x153, 0x466A7D8) is still:
+    // mov [rsp+34h], 1.0f (the settings); ...; call the builder (lea rdx, [rsp+20h]); ...; call [rax+0A60h] (the grant).
+    if (Index < 0 && Finder::HasColdPieces())
+    {
+        uintptr_t Builder = 0;
+        int32_t BuilderStat = -1;
+        int32_t BuilderGrant = -1;
+        const int32_t Sender = FirstVTableIndexWhere(GameModeVTable, [&](uintptr_t Entry)
+        {
+            const uintptr_t EntryEnd = Finder::FunctionStart(Entry) == Entry ? Finder::FunctionEnd(Entry) : 0;
+            if (EntryEnd <= Entry || EntryEnd - Entry > 0x200 || !FindInstruction(Entry, EntryEnd, { 0xC7, 0x44, 0x24, -1, 0x00, 0x00, 0x80, 0x3F }))
+            {
+                return false;
+            }
+            for (const auto& [Call, Target] : Finder::DecodedDirectCalls(Entry))
+            {
+                const uintptr_t TargetEnd = IsInText(Target) && Finder::FunctionStart(Target) == Target ? Finder::FunctionEnd(Target) : 0;
+                const uintptr_t Load = TargetEnd > Target && TargetEnd - Target < 0x400 ? FindInstruction(Target, TargetEnd, { 0x41, 0x8D, 0x50, TotalScoreStat }) : 0;
+                const int32_t Stat = Load ? VirtualSlot(FindVirtualCall(Load + 4, Load + 0x10)) : -1;
+                const int32_t Grant = Stat >= 0 ? VirtualSlot(FindVirtualCall(Call + 5, EntryEnd)) : -1;
+                if (Grant >= 0)
+                {
+                    Builder = Target;
+                    BuilderStat = Stat;
+                    BuilderGrant = Grant;
+                    return true;
+                }
+            }
+            return false;
+        });
+        if (Sender >= 0)
+        {
+            Natives::AFortGameMode_GetPlayersAndScores = reinterpret_cast<decltype(Natives::AFortGameMode_GetPlayersAndScores)>(Builder);
+            Natives::AFortGameMode_bGetPlayersAndScoresTakesSettings = true;
+            Natives::AFortGameMode_bGetPlayersAndScoresReturnsNone = true;
+            Natives::AFortGameMode_GrantScoreRewardIndex = BuilderGrant;
+            Natives::AFortPlayerState_GetStatIndex = BuilderStat;
+            Log::Info(L"Finder: AFortGameMode::SendEarnScore is slot 0x{:X}: scores 0x{:X} (its players' entries are stripped), grant slot 0x{:X}, AFortPlayerState::GetStat slot 0x{:X}", Sender,
+                Builder - Finder::ImageBase(), BuilderGrant, BuilderStat);
+            return true;
+        }
+    }
     if (Index < 0 || !GateCall || !ScoreCall || GetStatIndex < 0)
     {
         Log::Error(L"Finder: AFortGameMode match end scores not decoded (SendEarnScore slot {}, scores 0x{:X}, grant slot {}, gate {}, score {}, GetStat slot {})", Index, Scores ? Scores - Finder::ImageBase() : 0, GrantIndex, GateCall != 0, ScoreCall != 0, GetStatIndex);

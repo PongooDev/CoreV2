@@ -21,6 +21,7 @@ class UFortPlaylistManager;
 class APawn;
 class FScriptArray;
 struct FAccountIdAndScore;
+struct FPlayerScoreSettings;
 template <typename T>
 class TArray;
 
@@ -153,6 +154,9 @@ public:
     static FString GetGameSessionId(UWorld* World);
     static bool ShouldPlayerEarnScore(AFortPlayerController* PlayerController);
     static int32_t GetPlayerBadgesScore(AFortPlayerController* PlayerController);
+    // GetPlayersAndScores' entries, which 16.00 no longer builds. OldTotalScore and TotalScore: both stats' sums over the zone's
+    // NumPlayers players before it ran.
+    void AddPlayersAndScores(TStructArray<FAccountIdAndScore>& OutPlayersAndScores, const FPlayerScoreSettings& Settings, int32_t NumPlayers, int32_t OldTotalScore, int32_t TotalScore);
     static void SendEarnScoreCommand(AFortPlayerController* SendingPlayer, const TStructArray<FAccountIdAndScore>& PlayersAndScores);
 
     static void Hook();

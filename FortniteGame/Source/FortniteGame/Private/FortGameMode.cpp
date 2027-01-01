@@ -395,6 +395,44 @@ struct FPlayerScoreSettings
 };
 static_assert(sizeof(FPlayerScoreSettings) == 0x30 && offsetof(FPlayerScoreSettings, CombatScoreLimit) == 0x24);
 
+static AFortPlayerStateZone* GetScoredPlayerState(const AFortPlayerController* PlayerController)
+{
+    return PlayerController ? Cast<AFortPlayerStateZone>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerController->PlayerState))) : nullptr;
+}
+
+// 15.21's second loop (0x26E1FF3): the score the players made together since the last grant, by GroupScoreRates, for each of them, and
+// their own badges.
+void AFortGameMode::AddPlayersAndScores(TStructArray<FAccountIdAndScore>& OutPlayersAndScores, const FPlayerScoreSettings& Settings, int32_t NumPlayers, int32_t OldTotalScore, int32_t TotalScore)
+{
+#if WITH_SERVER_CODE
+    UWorld* const World = GetWorld();
+    const UGameDataSTW* const GameDataSTW = UFortAssetManager::Get().GetGameDataSTW();
+    const float GroupScoreRate = GameDataSTW ? GameDataSTW->GetGroupScoreRate(NumPlayers) : 1.0f;
+    for (FConstPlayerControllerIterator Iterator = World->GetPlayerControllerIterator(); Iterator; ++Iterator)
+    {
+        AFortPlayerController* const PlayerController = Cast<AFortPlayerController>(reinterpret_cast<UObject*>(Iterator->Get()));
+        if (!PlayerController || !ShouldPlayerEarnScore(PlayerController))
+        {
+            continue;
+        }
+        FAccountIdAndScore& Entry = OutPlayersAndScores.AddDefaulted();
+        const FUniqueNetIdRepl& UniqueId = static_cast<APlayerState*>(PlayerController->PlayerState)->UniqueId;
+        Entry.AccountId = UniqueId.ToString();
+        Entry.TotalScore = static_cast<int32_t>(static_cast<double>(TotalScore - OldTotalScore) * GroupScoreRate) + GetPlayerBadgesScore(PlayerController);
+        Entry.bCriticalMatchBonus = static_cast<bool>(PlayerController->bShouldReceiveCriticalMatchBonus);
+        if (AFortPlayerStateZone* const PlayerState = GetScoredPlayerState(PlayerController))
+        {
+            const int32_t Combat = PlayerState->GetStat(EFortReplicatedStat::GetCombatScore(), false);
+            const int32_t Utility = PlayerState->GetStat(EFortReplicatedStat::GetUtilityScore(), false);
+            const int32_t Building = PlayerState->GetStat(EFortReplicatedStat::GetBuildingScore(), false);
+            const int32_t CombatAndUtility = static_cast<int32_t>(static_cast<float>(static_cast<int32_t>(Combat * Settings.CombatScoreMultiplier)) + Utility * Settings.UtilityScoreMultiplier);
+            Entry.IndividualContribution = static_cast<int32_t>(CombatAndUtility + Building * Settings.BuildingScoreMultiplier);
+            Entry.bIsLeecherExempt = Combat > Settings.CombatScoreLimit || Utility > Settings.UtilityScoreLimit || Building > Settings.BuildingScoreLimit;
+        }
+    }
+#endif
+}
+
 void AFortGameMode::SendEarnScore(TStructArray<FAccountIdAndScore>* OutPlayersAndScores)
 {
     const bool bScoresForEndMatch = Natives::AFortGameMode_GetPlayersAndScores && Natives::AFortGameMode_GrantScoreRewardIndex >= 0;
@@ -438,7 +476,28 @@ void AFortGameMode::SendEarnScore(TStructArray<FAccountIdAndScore>* OutPlayersAn
         {
             const FPlayerScoreSettings Settings;
             using FGetPlayersAndScores = void (*)(AFortGameMode* This, FScriptArray* OutPlayersAndScores, const FPlayerScoreSettings& Settings);
+#if WITH_SERVER_CODE
+            // The build's part makes the total score the old one, so both are read before it.
+            int32_t NumPlayers = 0;
+            int32_t OldTotalScore = 0;
+            int32_t TotalScore = 0;
+            for (FConstPlayerControllerIterator Iterator = World->GetPlayerControllerIterator(); Natives::AFortGameMode_bGetPlayersAndScoresReturnsNone && Iterator; ++Iterator)
+            {
+                if (AFortPlayerStateZone* const PlayerState = GetScoredPlayerState(Cast<AFortPlayerController>(reinterpret_cast<UObject*>(Iterator->Get()))))
+                {
+                    OldTotalScore += PlayerState->GetStat(EFortReplicatedStat::GetOldTotalScore(), false);
+                    TotalScore += PlayerState->GetStat(EFortReplicatedStat::GetTotalScore(), false);
+                    ++NumPlayers;
+                }
+            }
+#endif
             reinterpret_cast<FGetPlayersAndScores>(Natives::AFortGameMode_GetPlayersAndScores)(this, &PlayersAndScores, Settings);
+#if WITH_SERVER_CODE
+            if (Natives::AFortGameMode_bGetPlayersAndScoresReturnsNone)
+            {
+                AddPlayersAndScores(PlayersAndScores, Settings, NumPlayers, OldTotalScore, TotalScore);
+            }
+#endif
         }
         else
         {
@@ -617,7 +676,8 @@ void AFortGameMode::HookCallSites()
     if (UFortMcpProfileCampaign::HasEndMatch())
     {
         // 5.21: SendEarnScore's scores are built by a callee, whose gate and badges score are the same stripped stubs.
-        if (Finder::ResolveMatchEndScoresLive(Sites, TotalScoreStat))
+        // 16.00 has no such calls left: AddPlayersAndScores asks them.
+        if (Finder::ResolveMatchEndScoresLive(Sites, TotalScoreStat) && Sites.GateCall)
         {
             Hooks::RedirectCall(L"AFortGameMode::SendEarnScore scores -> ShouldPlayerEarnScore", Sites.GateCall, reinterpret_cast<void*>(&ShouldPlayerEarnScore));
             Hooks::RedirectCall(L"AFortGameMode::SendEarnScore scores -> GetPlayerBadgesScore", Sites.ScoreCall, reinterpret_cast<void*>(&GetPlayerBadgesScore));

@@ -779,7 +779,8 @@ namespace Finder
     // DestroyedTime (its offset in ABuildingSMActor) of.
     bool ResolveContestedBuildingLive(ptrdiff_t DestroyedTimeOffset, FContestedBuildingSites& OutSites);
     bool ResolveEarnScoreLive(ptrdiff_t CriticalMatchBonusOffset, FEarnScoreCallSites& OutSites, int32_t TotalScoreStat = 0x1B);
-    // 5.21 (EndMatch): AFortGameMode::SendEarnScore's score builder and grant; OutSites gets the gate and score calls.
+    // 5.21 (EndMatch): AFortGameMode::SendEarnScore's score builder and grant; OutSites gets the gate and score calls, none where the
+    // builder's entries are stripped (Natives::AFortGameMode_bGetPlayersAndScoresReturnsNone).
     bool ResolveMatchEndScoresLive(FEarnScoreCallSites& OutSites, int32_t TotalScoreStat = 0x1B);
     bool ResolveLeaveOutpostLive();
     bool ResolveOutpostMcpRequestLive();

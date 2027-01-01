@@ -1255,6 +1255,8 @@ namespace Natives
     inline void (*AFortGameMode_GetPlayersAndScores)(AFortGameMode* This, FScriptArray* OutPlayersAndScores, float CombatScoreMultiplier, float BuildingScoreMultiplier, float UtilityScoreMultiplier) = nullptr;
     // 13.20 (0x2368930) takes them in a struct by reference (r8) instead: FPlayerScoreSettings in FortGameMode.cpp.
     inline bool AFortGameMode_bGetPlayersAndScoresTakesSettings = false;
+    // 16.00 on: its players' entries are stripped, it only moves each player's old total score up.
+    inline bool AFortGameMode_bGetPlayersAndScoresReturnsNone = false;
     inline int32_t AFortGameMode_GrantScoreRewardIndex = -1;
     inline void* (*AFortGameMode_MakeEarnScoreContext)(void* Result, void* Players) = nullptr;
     inline void (*TArray_FAccountIdAndScore_ResizeGrow)(FScriptArray* Array, int32_t OldNum) = nullptr;

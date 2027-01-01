@@ -15,6 +15,8 @@ struct FAccountIdAndScore
     DefineUProperty(FString, AccountId)
     DefineUProperty(int32_t, TotalScore)
     DefineUProperty(bool, bCriticalMatchBonus)
+    DefineOptionalUProperty(int32_t, IndividualContribution)
+    DefineOptionalUProperty(bool, bIsLeecherExempt)
 };
 
 // One player's part of EndMatch (5.21, 0x170 bytes): what EndPrimaryMission sent for them, plus the score EarnScore

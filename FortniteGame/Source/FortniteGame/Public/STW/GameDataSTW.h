@@ -32,6 +32,13 @@ public:
     DefineUStructProperty(FQuickBarData, QuickBarDefinitions)
     DefineUStructArrayProperty(FItemDefinitionAndCount, DefaultInventoryList)
     DefineUStructProperty(FConditionalFoundationQuota, ConditionalFoundationQuota)
+    // By how many players are scored, one to five.
+    DefineOptionalUProperty(float, GroupScoreRates)
+    float GetGroupScoreRate(int32_t NumPlayers) const
+    {
+        constexpr int32_t NumRates = 5;
+        return NumPlayers > 0 && NumPlayers <= NumRates && Member_GroupScoreRates.IsAvailable() ? (&Reflection::AccessMember<float>(this, Member_GroupScoreRates))[NumPlayers - 1] : 1.0f;
+    }
     DefineUProperty(TArray<TAssetPtr<UFortWorldItemDefinition>>, HarvestingTools)
     DefineUStructProperty(FFortPlayerSpawnPadPlacementData, DefaultPlayerSpawnPadPlacementData)
     DefineUProperty(TAssetSubclassOf<UObject>, SharedMissionListsClass)

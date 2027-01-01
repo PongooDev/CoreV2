@@ -293,6 +293,7 @@ void UFortGameplayMessageDispatcherComponent::HookInlinedCancelCalls()
     static constexpr uint8_t CastTest[] = { 0x48, 0x85, 0xC0, 0x74, 0x05 };
     static constexpr uint8_t PassComponent[] = { 0x48, 0x8B, 0xC8, 0x66, 0x90 };
     TArray<uintptr_t> Sites;
+    TArray<uintptr_t> DirectSites;
     for (const uintptr_t Reference : Finder::StringRefs(L"FortGameplayMessageDispatcherComponent"))
     {
         const uintptr_t StaticClassGetter = Finder::FunctionStart(Reference);
@@ -304,7 +305,16 @@ void UFortGameplayMessageDispatcherComponent::HookInlinedCancelCalls()
             {
                 Sites.AddUnique(Call);
             }
+            else if (memcmp(Code - 5, CastTest, sizeof(CastTest)) == 0 && Code[-10] == 0xE8)
+            {
+                DirectSites.AddUnique(Call);
+            }
         }
+    }
+    // 16.20 (CL-15987165) calls FindComponentByClass directly in the end of the game (0x49CEEDF, the cast 0x49CEEE9), not in Setup (0x49E992E).
+    if (Sites.Num() == 1 && DirectSites.Num() == 1)
+    {
+        Sites.Add(DirectSites[0]);
     }
     if (Sites.Num() != 2)
     {

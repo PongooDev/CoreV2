@@ -4877,6 +4877,12 @@ static bool HasInfiniteConsumables(const AFortPlayerController* PlayerController
     return PlayerController && InfiniteConsumablesPlayers.ContainsByPredicate([PlayerController](const TWeakObjectPtr<AFortPlayerController>& Known) { return Known.Get() == PlayerController; });
 }
 
+static bool IsOwnAmmoWeapon(const UFortItemDefinition* Definition)
+{
+    const UFortWeaponItemDefinition* const Weapon = Cast<UFortWeaponItemDefinition>(Definition);
+    return Weapon && static_cast<const TAssetPtr<UFortWorldItemDefinition>&>(Weapon->AmmoData).LoadSynchronous() == Definition;
+}
+
 // An item its use spends itself (#155): a UFortConsumableItemDefinition; an item of EFortItemType::Consumable (1.8.1
 // and later: Athena_Shields, Athena_Medkit, Athena_Bandage...); or a weapon that is its own ammo (AmmoData pointing
 // at itself), which is what Battle Royale's consumables and throwables are on every build (Athena_SmokeGrenade,
@@ -4898,8 +4904,20 @@ static bool IsConsumableItem(const UFortItemDefinition* Definition)
     {
         return true;
     }
-    const UFortWeaponItemDefinition* Weapon = Cast<UFortWeaponItemDefinition>(Definition);
-    return Weapon && static_cast<const TAssetPtr<UFortWorldItemDefinition>&>(Weapon->AmmoData).LoadSynchronous() == Definition;
+    return IsOwnAmmoWeapon(Definition);
+}
+
+// Whether the HUD draws ∞ for a consumable or throwable in the hand too (#1288). UAthenaEquippedItemBase writes its one
+// count through the same text as a gun's reserve (15.21 0x58DB4C0, 0x58C4280), ∞ above AmountConsideredInfinite. The HUDs
+// without that property write the plain number.
+static bool ShowsInfiniteConsumables()
+{
+    static const bool bShows = []()
+    {
+        UClass* const EquippedItemClass = FindObject<UClass>(nullptr, L"/Script/FortniteUI.AthenaEquippedItemBase");
+        return EquippedItemClass && EquippedItemClass->FindPropertyByName(FName(L"AmountConsideredInfinite", FNAME_Find));
+    }();
+    return bShows;
 }
 
 // How the player's client shows bInfiniteAmmo (#230). It has no ∞ of its own for a count: the game's
@@ -4911,6 +4929,7 @@ static bool IsConsumableItem(const UFortItemDefinition* Definition)
 // entries a moment after the flag (both replicate, the flag first) has the client's inventory change, as an ammo
 // pickup does, and the HUD reads the new reserve. Nothing changes in the entries. The moment is a timer on the world's
 // timer manager.
+// Where the HUD draws ∞ for consumables, their entries are resent too, so one in the hand changes with no gun or ammo held.
 static constexpr float AmmoViewDelay = 0.4f;
 
 static void StartWeaponCheatTick();
@@ -4929,7 +4948,7 @@ static void RefreshAmmoView(AFortPlayerController* PlayerController)
     {
         FFortItemEntry& Entry = Entries[Index];
         const UFortItemDefinition* Definition = static_cast<UFortItemDefinition*>(Entry.ItemDefinition);
-        if (Cast<UFortAmmoItemDefinition>(Definition) || (Cast<UFortWeaponItemDefinition>(Definition) && !IsConsumableItem(Definition)))
+        if (Cast<UFortAmmoItemDefinition>(Definition) || (Cast<UFortWeaponItemDefinition>(Definition) && (ShowsInfiniteConsumables() || !IsConsumableItem(Definition))))
         {
             ItemList.MarkItemDirty(Entry);
             bChanged = true;
@@ -6803,7 +6822,8 @@ void UFortCheatManager::InfiniteAmmo(const FString& Arguments)
     UE_LOG(LogFortCheats, Log, TEXT("InfiniteAmmo: %s %s"), *GetNameSafe(PlayerController), bEnable ? TEXT("on") : TEXT("off"));
     if (bEnable)
     {
-        Reply(TEXT("Infinite ammo ON: reloading never uses up your ammo (infiniteammo off: normal again)"));
+        Reply(ShowsInfiniteConsumables() ? TEXT("Infinite ammo ON: your ammo, throwables and consumables are never used up (infiniteammo off: normal again)")
+                                         : TEXT("Infinite ammo ON: reloading never uses up your ammo (infiniteammo off: normal again)"));
     }
     else
     {
@@ -6855,10 +6875,20 @@ void UFortCheatManager::InfiniteConsumables(const FString& Arguments)
 #endif
 }
 
+#if WITH_SERVER_CODE
+// "cheat infiniteammo" for the consumables and throwables that are their own ammo, where the HUD shows ∞ on them (#1288).
+// The weapon's own ammo use asks the flag and takes nothing (15.21 0x2F83C50), but a throwable whose Blueprint takes the
+// item itself (GA_Athena_Consumable_ThrowWithTrajectoryAsHeldObjectBGA_Parent, K2_RemoveItemFromPlayerByGuid) asks nobody.
+static bool KeepsOwnAmmo(const AFortPlayerController* PlayerController, const UFortItemDefinition* ItemDefinition)
+{
+    return PlayerController && HasInfiniteAmmo(PlayerController) && ShowsInfiniteConsumables() && IsOwnAmmoWeapon(ItemDefinition);
+}
+#endif
+
 bool UFortCheatManager::KeepsConsumable(AFortPlayerController* PlayerController, const UFortItemDefinition* ItemDefinition)
 {
 #if WITH_SERVER_CODE
-    return HasInfiniteConsumables(PlayerController) && IsConsumableItem(ItemDefinition);
+    return (HasInfiniteConsumables(PlayerController) && IsConsumableItem(ItemDefinition)) || KeepsOwnAmmo(PlayerController, ItemDefinition);
 #else
     return false;
 #endif
@@ -6867,13 +6897,13 @@ bool UFortCheatManager::KeepsConsumable(AFortPlayerController* PlayerController,
 bool UFortCheatManager::KeepsConsumable(AFortPlayerController* PlayerController, const FGuid& ItemGuid)
 {
 #if WITH_SERVER_CODE
-    if (!HasInfiniteConsumables(PlayerController))
+    if (!HasInfiniteConsumables(PlayerController) && !(PlayerController && HasInfiniteAmmo(PlayerController)))
     {
         return false;
     }
     AFortInventory* Inventory = PlayerController->WorldInventory;
     UFortWorldItem* WorldItem = Inventory ? Inventory->FindWorldItem(ItemGuid) : nullptr;
-    return WorldItem && IsConsumableItem(static_cast<UFortItemDefinition*>(static_cast<FFortItemEntry&>(WorldItem->ItemEntry).ItemDefinition));
+    return WorldItem && KeepsConsumable(PlayerController, static_cast<UFortItemDefinition*>(static_cast<FFortItemEntry&>(WorldItem->ItemEntry).ItemDefinition));
 #else
     return false;
 #endif

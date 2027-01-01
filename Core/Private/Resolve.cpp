@@ -15046,7 +15046,8 @@ ptrdiff_t Finder::CobaltFirstEliminationOffset(uintptr_t Handler, ptrdiff_t Awar
     // 12.21 0x19B7170: cmp [Fight+bAwardedFirstEliminationOfRound], 0; jnz; cmp [Mutator+flag], 0; jnz; mov [Mutator+flag], 1;
     // mov [Fight+bAwardedFirstEliminationOfRound], 1. 12.61 (0x1A9A110) has the accolade's call on the second branch.
     const int32_t Awarded = static_cast<int32_t>(AwardedOffset);
-    const uintptr_t Site = FindInstruction(Handler, Handler + 0x80, { 0x80, 0x78, Awarded, 0x00, 0x75, -1, 0x80, 0xBB, -1, -1, -1, -1, 0x00, 0x75, 0x07, 0xC6, 0x83, -1, -1, -1, -1, 0x01, 0xC6, 0x40, Awarded, 0x01 });
+    // 16.00 (CL-15685441, slot 0x129, 0x439CC60) has it at +0x8A.
+    const uintptr_t Site = FindInstruction(Handler, Handler + (Finder::HasColdPieces() ? 0x100 : 0x80), { 0x80, 0x78, Awarded, 0x00, 0x75, -1, 0x80, 0xBB, -1, -1, -1, -1, 0x00, 0x75, 0x07, 0xC6, 0x83, -1, -1, -1, -1, 0x01, 0xC6, 0x40, Awarded, 0x01 });
     const int32_t Offset = Site ? *reinterpret_cast<const int32_t*>(Site + 8) : -1;
     return Offset > 0 && Offset == *reinterpret_cast<const int32_t*>(Site + 17) ? Offset : -1;
 }

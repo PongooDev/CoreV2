@@ -664,6 +664,113 @@ int32_t Packed::ArmGuardKeys()
     return Armed;
 }
 
+int32_t Packed::NeutralizePeriodicCheckers()
+{
+    const std::vector<std::pair<uintptr_t, uintptr_t>>& Sections = Finder::ExecutableSections();
+    if (!IsPacked() || Sections.size() < 2)
+    {
+        return 0;
+    }
+
+    // The game's code is the first executable section and the packer's the second.
+    const auto [GameBegin, GameEnd] = Sections.front();
+    const auto [PackerBegin, PackerEnd] = Sections.back();
+
+    // 16.20's packer has a periodic code checker: an FTicker delegate whose Tick function, in the game's .text,
+    // dispatches to routines that start with a jmp into the packer's .text#2. Those routines scan the game's code
+    // for modifications; when one is found they jump to base + 0x40000000 + the routine's own RVA, which is unmapped.
+    //
+    // The dispatch function has this unique prologue:
+    //   sub rsp, 28h              48 83 EC 28
+    //   test byte ptr [rcx+13h], 1  F6 41 13 01    (the object's active flag)
+    //   mov r11, rcx              4C 8B D9
+    //   je <end>                  74 xx             (skip when not active)
+    // The je is changed to jmp: the function always takes its skip path and the checker never runs.
+    static constexpr uint8_t Prologue[] = {
+        0x48, 0x83, 0xEC, 0x28,
+        0xF6, 0x41, 0x13, 0x01,
+        0x4C, 0x8B, 0xD9,
+    };
+
+    int32_t Patched = 0;
+    uintptr_t ReadableEnd = GameBegin;
+
+    for (uintptr_t Site = GameBegin; Site + sizeof(Prologue) + 1 <= GameEnd; ++Site)
+    {
+        if (Site + sizeof(Prologue) + 1 > ReadableEnd)
+        {
+            MEMORY_BASIC_INFORMATION Region = {};
+            if (!VirtualQuery(reinterpret_cast<const void*>(ReadableEnd), &Region, sizeof(Region)))
+            {
+                break;
+            }
+            const bool bReadable = Region.State == MEM_COMMIT && !(Region.Protect & (PAGE_NOACCESS | PAGE_GUARD | PAGE_EXECUTE));
+            ReadableEnd = reinterpret_cast<uintptr_t>(Region.BaseAddress) + Region.RegionSize;
+            Site = (bReadable ? Site : ReadableEnd) - 1;
+            continue;
+        }
+
+        if (memcmp(reinterpret_cast<const void*>(Site), Prologue, sizeof(Prologue)) != 0)
+        {
+            continue;
+        }
+
+        // The je (0x74) should follow the prologue.
+        if (*reinterpret_cast<const uint8_t*>(Site + sizeof(Prologue)) != 0x74)
+        {
+            continue;
+        }
+
+        // The body should have calls to routines in .text that start with a jmp into the packer's section.
+        int32_t PackerCalls = 0;
+        const uintptr_t BodyEnd = std::min(Site + 0xA0, GameEnd);
+        for (uintptr_t At = Site + sizeof(Prologue) + 2; At + 5 <= BodyEnd; ++At)
+        {
+            if (*reinterpret_cast<const uint8_t*>(At) != 0xE8)
+            {
+                continue;
+            }
+            const uintptr_t CallTarget = At + 5 + *reinterpret_cast<const int32_t*>(At + 1);
+            if (CallTarget < GameBegin || CallTarget + 5 > GameEnd)
+            {
+                continue;
+            }
+            if (*reinterpret_cast<const uint8_t*>(CallTarget) != 0xE9)
+            {
+                continue;
+            }
+            const uintptr_t JmpTarget = CallTarget + 5 + *reinterpret_cast<const int32_t*>(CallTarget + 1);
+            if (JmpTarget >= PackerBegin && JmpTarget < PackerEnd)
+            {
+                ++PackerCalls;
+            }
+        }
+
+        if (PackerCalls < 2)
+        {
+            continue;
+        }
+
+        uint8_t* const Je = reinterpret_cast<uint8_t*>(Site + sizeof(Prologue));
+        DWORD Protection = 0;
+        if (VirtualProtect(Je, 1, PAGE_EXECUTE_READWRITE, &Protection))
+        {
+            *Je = 0xEB;
+            VirtualProtect(Je, 1, Protection, &Protection);
+            FlushInstructionCache(GetCurrentProcess(), Je, 1);
+            ++Patched;
+            Log::Info(L"Packed exe: the packer's periodic code checker at +0x{:X} ({} calls into the packer's section) is neutralised",
+                Site - Finder::ImageBase(), PackerCalls);
+        }
+    }
+
+    if (Patched)
+    {
+        Log::Info(L"Packed exe: {} periodic code checker(s) neutralised", Patched);
+    }
+    return Patched;
+}
+
 // HoldEngineInit's: the engine class's base, and the thread that keeps holding its subclasses' Inits (as
 // RunBeforeEngineInit's own loop does) while the caller resolves the rest.
 static const UObjectBase* GHeldEngineBase = nullptr;

@@ -20,7 +20,6 @@
 #include "Engine/World.h"
 #include "Finder.h"
 #include "FortAthenaMutator_PlayerSpawnPod.h"
-#include "FortGameplayAbility_KnockbackMutator.h"
 #include "FortKismetLibrary.h"
 #include "GA_Wipeout_PlayerKnockBackNative.h"
 #include "GameFramework/Controller.h"
@@ -935,7 +934,6 @@ void AFortAthenaMutator_Phosphorus::HookVTables()
     }
     AFortAthenaMutator_PlayerSpawnPod::HookNatives();
     UGA_Wipeout_PlayerKnockBackNative::HookNatives();
-    UFortGameplayAbility_KnockbackMutator::HookNatives();
     UE_LOG(LogPhosphorus, Log, TEXT("Finder: AFortAthenaMutator_Phosphorus's rounds are stripped, restored (OnGamePhaseChanged slot 0x%X)"), PhaseIndex);
 #endif
 }

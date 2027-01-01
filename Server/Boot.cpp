@@ -42,6 +42,7 @@
 #include "FortAthenaMutator_Score.h"
 #include "FortDagwoodVehicle.h"
 #include "FortGameFrameworkComponent_EventMode.h"
+#include "FortGameplayAbility_KnockbackMutator.h"
 #include "FortControllerComponent_CraftingNetworkEvents.h"
 #include "FortGameStateComponent_Crafting.h"
 #include "CraftingObjectComponent.h"
@@ -676,6 +677,8 @@ static void InstallHooks()
             AFortAthenaMutator_Score::HookVTables();
             // 15.10's Shockwave: the rounds, the pods and the end (stripped).
             AFortAthenaMutator_Phosphorus::HookVTables();
+            // 16.10+'s Knockback, which 16.20 keeps without Shockwave: storing a player's multiplier (stripped).
+            UFortGameplayAbility_KnockbackMutator::HookNatives();
             // 15.50's Bodyguard: the VIPs, their items, the squad's end with its VIP (stripped).
             AFortAthenaMutator_Bodyguard::HookVTables();
             // Its respawn waves (12.40+'s AFortAthenaMutator_RespawnWave, stripped): a team's dead come back together.

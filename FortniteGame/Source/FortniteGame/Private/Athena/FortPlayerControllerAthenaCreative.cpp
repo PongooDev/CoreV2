@@ -2468,6 +2468,37 @@ void AFortPlayerControllerAthena::ServerLoadPlotForPortal_ImplementationHK(AFort
     This->ServerLoadPlotForPortal_Implementation(Portal, PlotItemId);
 }
 
+// UMcpProfile::GetStat is its stats object's virtual (16.00 0x1470DF4: [profile+0xD8], [vtable+0x40]), and 16.10 (CL-15913292)
+// inlines it into its callers (the daily rewards reader, 0x4B5C44D), where the first call after the name is FMemory::Free.
+static ptrdiff_t ProfileStatsOffset = 0;
+static ptrdiff_t ProfileStatsGetStatSlot = 0;
+
+static void* GetStatInlined(const UMcpProfile* This, void* OutValue, const FString& StatName)
+{
+    void* const Stats = *reinterpret_cast<void* const*>(reinterpret_cast<uintptr_t>(This) + ProfileStatsOffset);
+    if (Stats)
+    {
+        reinterpret_cast<void* (*)(void*, void*, const FString&)>((*reinterpret_cast<void***>(Stats))[ProfileStatsGetStatSlot / 8])(Stats, OutValue, StatName);
+    }
+    return OutValue;
+}
+
+// mov rcx, [reg + Stats]; mov rax, [rcx]; call [rax + Slot], before any direct call after the name (StringRef) is read.
+static bool FindInlinedGetStat(uintptr_t StringRef)
+{
+    for (const uint8_t* Code = reinterpret_cast<const uint8_t*>(StringRef); Code < reinterpret_cast<const uint8_t*>(StringRef) + 0x40 && Finder::IsReadable(Code, 13); ++Code)
+    {
+        if ((Code[0] & 0xFE) == 0x48 && Code[1] == 0x8B && (Code[2] & 0xF8) == 0x88 && (Code[2] & 7) != 4 && Code[7] == 0x48 && Code[8] == 0x8B && Code[9] == 0x01 && Code[10] == 0xFF
+            && Code[11] == 0x50 && Code[12] % 8 == 0)
+        {
+            ProfileStatsOffset = *reinterpret_cast<const int32_t*>(Code + 3);
+            ProfileStatsGetStatSlot = Code[12];
+            return ProfileStatsOffset >= 0x28 && ProfileStatsOffset < 0x1000;
+        }
+    }
+    return false;
+}
+
 void AFortPlayerControllerAthena::HookCreativeVTables()
 {
 #if WITH_SERVER_CODE
@@ -2979,6 +3010,12 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
     for (const uintptr_t Ref : StatRefs)
     {
         const uintptr_t Function = Finder::FunctionStart(Ref);
+        if (Finder::HasColdPieces() && FindInlinedGetStat(Ref))
+        {
+            Natives::UMcpProfile_GetStat = &GetStatInlined;
+            UE_LOG(LogFortCreative, Log, TEXT("Finder: Creative's profile: UMcpProfile::GetStat is inlined, Core's asks the stats at +0x%llX, [vtable+0x%llX]"), ProfileStatsOffset, ProfileStatsGetStatSlot);
+            break;
+        }
         int32_t CallsAfter = 0;
         for (const auto& [Site, Target] : Function ? Finder::DecodedDirectCalls(Function) : std::vector<std::pair<uintptr_t, uintptr_t>>())
         {
@@ -3210,7 +3247,7 @@ void AFortPlayerControllerAthena::HookCreativeVTables()
             ChangedItemsSlot < 0 ? TEXT("-") : TEXT(""), ChangedItemsSlot < 0 ? -ChangedItemsSlot : ChangedItemsSlot);
     }
     UE_LOG(LogFortCreative, Log, TEXT("Finder: Creative's profile: UMcpProfile::GetStat 0x%llX, UMcpProfile::ItemsUpdatedDelegate %s (HandleProfileUpdate 0x%llX, %llu member call(s))"),
-        Natives::UMcpProfile_GetStat ? reinterpret_cast<uintptr_t>(Natives::UMcpProfile_GetStat) - Finder::ImageBase() : 0,
+        Natives::UMcpProfile_GetStat && Natives::UMcpProfile_GetStat != &GetStatInlined ? reinterpret_cast<uintptr_t>(Natives::UMcpProfile_GetStat) - Finder::ImageBase() : 0,
         Natives::UMcpProfile_ItemsUpdatedDelegateHolder >= 0
             ? *FString::Printf(L"+0x%X of [profile+0x%X]", Natives::UMcpProfile_ItemsUpdatedDelegate, Natives::UMcpProfile_ItemsUpdatedDelegateHolder)
             : *FString::Printf(L"+0x%X", Natives::UMcpProfile_ItemsUpdatedDelegate),

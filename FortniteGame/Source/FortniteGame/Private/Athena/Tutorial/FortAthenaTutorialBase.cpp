@@ -192,12 +192,27 @@ static uintptr_t BuildSetAIPaused()
         }
         const uintptr_t Start = PauseRefs.size() == 1 && ResumeRefs.size() == 1 ? Finder::FunctionStart(PauseRefs[0]) : 0;
         const uintptr_t End = Start && Finder::FunctionStart(ResumeRefs[0]) == Start ? Finder::FunctionEnd(Start) : 0;
-        bool bBindsItself = false;
-        for (uintptr_t At = Start; End && At + 7 <= End && !bBindsItself; ++At)
+        const auto TakesAddress = [Start](uintptr_t Begin, uintptr_t CodeEnd)
         {
-            // lea r64, [rip+X]
-            const uint8_t* const Code = reinterpret_cast<const uint8_t*>(At);
-            bBindsItself = (Code[0] == 0x48 || Code[0] == 0x4C) && Code[1] == 0x8D && (Code[2] & 0xC7) == 0x05 && At + 7 + *reinterpret_cast<const int32_t*>(Code + 3) == Start;
+            for (uintptr_t At = Begin; CodeEnd && At + 7 <= CodeEnd; ++At)
+            {
+                // lea r64, [rip+X]
+                const uint8_t* const Code = reinterpret_cast<const uint8_t*>(At);
+                if ((Code[0] == 0x48 || Code[0] == 0x4C) && Code[1] == 0x8D && (Code[2] & 0xC7) == 0x05 && At + 7 + *reinterpret_cast<const int32_t*>(Code + 3) == Start)
+                {
+                    return true;
+                }
+            }
+            return false;
+        };
+        bool bBindsItself = TakesAddress(Start, End);
+        // 16.00 (0x444BCB8) makes the timer's delegate in a function of its own (0x4436B34), which takes the address.
+        if (End && !bBindsItself && Finder::HasColdPieces())
+        {
+            for (const auto& [Site, Target] : Finder::DecodedDirectCalls(Start))
+            {
+                bBindsItself = bBindsItself || (Finder::FunctionStart(Target) == Target && TakesAddress(Target, Finder::FunctionEnd(Target)));
+            }
         }
         if (!bBindsItself)
         {

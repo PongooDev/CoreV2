@@ -2368,8 +2368,6 @@ static void ApplyJoinInProgressSetting(AFortMinigame* Minigame)
 #endif
 }
 
-// mov r32, [base+disp32] (8B, mod 10, no SIB or rip, no REX) then lea r32, [that register-JoinImmediately] (8D, mod 01),
-// or with bSubtract also sub that register, JoinImmediately (83 /5): each load's disp32.
 // SetupGameRules' one call, in SetMinigameState's Setup (16.10 0x48AA78C, 16.20 0x49E986C).
 static uintptr_t FindSetupGameRulesCall()
 {
@@ -2379,6 +2377,8 @@ static uintptr_t FindSetupGameRulesCall()
     return Calls.size() == 1 ? Calls[0] : 0;
 }
 
+// mov r32, [base+disp32] (8B, mod 10, no SIB or rip, no REX) then lea r32, [that register-JoinImmediately] (8D, mod 01),
+// or with bSubtract also sub that register, JoinImmediately (83 /5): each load's disp32.
 static TArray<int32_t> LoadMinusJoinImmediatelyDisplacements(uintptr_t Function, bool bSubtract)
 {
     TArray<int32_t> Displacements;

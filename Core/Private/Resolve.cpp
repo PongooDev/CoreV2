@@ -16001,7 +16001,12 @@ uint8_t* Finder::LandscapeFailsafeIsDeadCall()
     // 16.00 (CL-15685441 0x468864F): the pawn's IsDead is still asked, its answer unused as the empty kill after it is
     // inlined, before the next player state: "mov rcx, rax; call IsDead; add rsi, 8; cmp rsi, rbp".
     const uintptr_t Tick = Finder::HasColdPieces() ? FunctionOf(L"STAT_LandscapeFailsafeKill") : 0;
-    const uintptr_t Site = Tick ? FindInstruction(Tick, Finder::FunctionEnd(Tick), { 0x48, 0x8B, 0xC8, 0xE8, -1, -1, -1, -1, 0x48, 0x83, 0xC6, 0x08, 0x48, 0x3B, 0xF5 }) : 0;
+    uintptr_t Site = Tick ? FindInstruction(Tick, Finder::FunctionEnd(Tick), { 0x48, 0x8B, 0xC8, 0xE8, -1, -1, -1, -1, 0x48, 0x83, 0xC6, 0x08, 0x48, 0x3B, 0xF5 }) : 0;
+    if (Tick && !Site)
+    {
+        // 16.20 (CL-15987165 0x48C771C) has the pawn's getter inlined too and the pawn in rdi: "mov rcx, rdi".
+        Site = FindInstruction(Tick, Finder::FunctionEnd(Tick), { 0x48, 0x8B, 0xCF, 0xE8, -1, -1, -1, -1, 0x48, 0x83, 0xC6, 0x08, 0x48, 0x3B, 0xF5 });
+    }
     if (!Site)
     {
         return nullptr;

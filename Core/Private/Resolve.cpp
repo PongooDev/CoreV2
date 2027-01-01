@@ -28553,6 +28553,12 @@ int32_t Finder::VehicleApplyImpactDamageSlot(void** ClassVTable)
     // bImpactedWhileCritical: mov rbx, rcx; call Super; mov rdi, [rbx+Configs] ... mov byte ptr [rbx+disp32], 1.
     const int32_t Index = FirstVTableIndexWhere(ClassVTable, [](uintptr_t Entry)
     {
+        // 16.00 (CL-15685441, slot 0x178 0x37DE294) has the empty Super inlined away: mov rbx, rcx; call the health question; test al,
+        // al; jz; mov byte ptr [rbx+disp32], 1.
+        if (Finder::HasColdPieces() && FindInstruction(Entry, Entry + 0x20, { 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0xD9, 0xE8, -1, -1, -1, -1, 0x84, 0xC0, 0x74, 0x07, 0xC6, 0x83, -1, -1, 0x00, 0x00, 0x01 }))
+        {
+            return true;
+        }
         const uintptr_t Super = FindInstruction(Entry, Entry + 0x18, { 0x48, 0x8B, 0xD9, 0xE8, -1, -1, -1, -1, 0x48, 0x8B, 0xBB });
         return Super && IsSharedEmptyBody(RelativeTarget(Super + 3, 1, 5)) && FindInstruction(Entry, Entry + 0x60, { 0xC6, 0x83, -1, -1, 0x00, 0x00, 0x01 });
     });

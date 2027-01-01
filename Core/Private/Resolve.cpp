@@ -14425,6 +14425,37 @@ bool Finder::ResolveCheckWinConditionOnPlayerRemovalLive()
             Natives::AFortAthenaMutator_ShouldRemoveFromAlivePlayersIndex = RemoveFound;
             Log::Info(L"Finder: AFortAthenaMutator's FortGameModeAthena_ShouldRemoveFromAlivePlayers is slot 0x{:X} (RemoveFromAlivePlayers 0x{:X})", RemoveFound, Remove - Finder::ImageBase());
         }
+        else if (RemoveMatches == 0 && Matches == 1 && Finder::HasColdPieces())
+        {
+            // 16.00 (CL-15685441) and 16.10 (CL-15913292) ask it in a function of its own, which takes the death cause (0x42BC6B0, slot
+            // 0x114; 0x43BB28C, slot 0x115).
+            const int32_t WinFound = Found;
+            int32_t Questions = 0;
+            int32_t Question = -1;
+            for (const auto& [Site, Target] : RemoveCalls)
+            {
+                const uintptr_t TargetEnd = Target != WinCheck && Finder::FunctionStart(Target) == Target ? Finder::FunctionEnd(Target) : 0;
+                Found = -1;
+                Matches = 0;
+                if (TargetEnd > Target && TargetEnd - Target <= 0x200)
+                {
+                    Search(Target, TargetEnd);
+                }
+                if (Matches == 1 && Found != WinFound && Found != Question)
+                {
+                    Question = Found;
+                    ++Questions;
+                }
+            }
+            Found = WinFound;
+            Matches = 1;
+            if (Questions == 1)
+            {
+                Natives::AFortAthenaMutator_ShouldRemoveFromAlivePlayersIndex = Question;
+            }
+            Log::Info(L"Finder: AFortAthenaMutator's FortGameModeAthena_ShouldRemoveFromAlivePlayers is slot 0x{:X}, asked outside RemoveFromAlivePlayers 0x{:X} ({} candidates)", Question,
+                Remove - Finder::ImageBase(), Questions);
+        }
     }
     if (Matches != 1)
     {

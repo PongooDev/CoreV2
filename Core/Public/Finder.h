@@ -307,7 +307,8 @@ namespace Finder
     bool LoadsSecondArgumentFromMemory(uintptr_t Function, uintptr_t CallSite);
     // Whether the function takes the address of a member at [reg+Displacement] (lea, disp32): what it hands a helper, a
     // TWeakObjectPtr's Get or IsValid among them. Also add r64, imm32 (Displacement), the object pointer moved onto it.
-    bool TakesMemberAddressAt(uintptr_t Function, int32_t Displacement);
+    // bRbpBase: rbp may hold the object (a function with its frame in rsp).
+    bool TakesMemberAddressAt(uintptr_t Function, int32_t Displacement, bool bRbpBase = false);
     std::vector<uintptr_t> CallsTo(uintptr_t Target, bool bIncludeJumps);
     // The first place in [Begin, End) with these bytes, -1 for any byte, or 0.
     uintptr_t FindBytes(uintptr_t Begin, uintptr_t End, const int32_t* Pattern, size_t Length);

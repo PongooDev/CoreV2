@@ -2425,7 +2425,7 @@ static bool HookAssignPlayersToBucketsInSetup(UFunction* AddFunction, int32_t Bu
     {
         const auto& [BucketsCall, AddBuckets] = Calls[Index + 1];
         const auto& [NextCall, Next] = Calls[Index + 2];
-        if (Calls[Index].first == RulesCall && NextCall > RulesCall && NextCall < RulesCall + 0x20 && Finder::TakesMemberAddressAt(AddBuckets, BucketsOffset)
+        if (Calls[Index].first == RulesCall && NextCall > RulesCall && NextCall < RulesCall + 0x20 && Finder::TakesMemberAddressAt(AddBuckets, BucketsOffset, true)
             && !Finder::TakesMemberAddressAt(Next, BucketsOffset) && !Finder::ReadsMemberAt(Next, BucketsOffset) && !Finder::ReadsMemberAt(Next, BucketsOffset + 8))
         {
             AfterCall = NextCall;
@@ -2446,6 +2446,8 @@ static bool HookAssignPlayersToBucketsInSetup(UFunction* AddFunction, int32_t Bu
     }
     if (JoinBuckets.Num() != 1)
     {
+        UE_LOG(LogMinigame, Warning, TEXT("Finder: SetMinigameState's Setup without AssignPlayersToBuckets: SetupGameRules' call 0x%llX, the call after the empty buckets 0x%llX, AddMinigamePlayer %s, %d bucket picks"),
+            RulesCall ? RulesCall - Finder::ImageBase() : 0, AfterCall ? AfterCall - Finder::ImageBase() : 0, AddCall ? L"found" : L"not looked at", JoinBuckets.Num());
         return false;
     }
     FindOrAddBucketOG = reinterpret_cast<decltype(FindOrAddBucketOG)>(JoinBuckets[0]);

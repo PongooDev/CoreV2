@@ -12847,7 +12847,16 @@ bool Finder::ResolveCraftingLive()
     const int32_t CraftIndex = ServerCraftEnd ? VirtualSlot(FindVirtualCall(ServerCraft, ServerCraftEnd)) : -1;
 
     const uintptr_t InventoryContextCanCraft = LastCall(ExecOf(L"/Script/FortniteUI.FortInventoryContext:CanCraftSchematic"));
-    const uintptr_t CanCraft = InventoryContextCanCraft ? LastCall(InventoryContextCanCraft) : 0;
+    uintptr_t CanCraft = InventoryContextCanCraft ? LastCall(InventoryContextCanCraft) : 0;
+    // 16.00 (CL-15685441): the inventory context's function is inlined into its exec (0x677AA04), whose last call is already
+    // UFortSchematicItem::CanCraftSchematic (0x4AB6290), the one that asks itself for a missing ingredient.
+    if (InventoryContextCanCraft && Finder::HasColdPieces())
+    {
+        for (const auto& [Site, Target] : Finder::DecodedDirectCalls(InventoryContextCanCraft))
+        {
+            CanCraft = Target == InventoryContextCanCraft ? InventoryContextCanCraft : CanCraft;
+        }
+    }
     const uintptr_t QuantityProduced = LastCall(ExecOf(L"/Script/FortniteGame.FortSchematicItem:GetSchematicQuantityProduced"));
 
     const uintptr_t CanCraftEnd = CanCraft && QuantityProduced ? Finder::FunctionEnd(CanCraft) : 0;
@@ -20045,6 +20054,15 @@ bool Finder::ResolveDisassemblyLive(UFunction* ServerDisassembleInventoryItem, U
         // first; its last call checks them (0x873910) and, off the server, sends them on. The server's part is stripped.
         Disassemble = LastCall(Implementation);
         bBatch = true;
+        // 16.00 (CL-15685441): the last call of its implementation (0x49BA4AC) is the pairs' FMemory::Free, the check (0x4997FB8)
+        // the one before.
+        if (Finder::HasColdPieces() && !Checks(Disassemble, CanBeDisassembled))
+        {
+            for (const auto& [Site, Target] : IsInText(Implementation) ? Finder::DecodedDirectCalls(Implementation) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+            {
+                Disassemble = Checks(Target, CanBeDisassembled) ? Target : Disassemble;
+            }
+        }
     }
     const uintptr_t Results = FunctionOf(L"UFortWorldItemDefinition::GetDisassemblyResults");
 

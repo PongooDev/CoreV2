@@ -31379,8 +31379,10 @@ uint8_t* Finder::ShouldWaitToRestartClassCall(const UClass* GameModeAthenaClass)
     // The log is a function of its own (0x482DCEC), which CheckForPossibleIdleRestart (its call at 0x4836A81) shares with nobody.
     //   0x4836A0B call AFortGameModeAthena::GetPrivateStaticClass (0x1003E78: ...; mov rax, cs:PrivateStaticClass; ...)
     //   0x4836A10 mov rcx, [r14+10h]; mov rdx, rax; call IsChildOf; neg al; sbb r15, r15; and r15, r14
-    const uintptr_t LogBody = Finder::HasColdPieces() ? Finder::FunctionStart(First(Finder::StringRefs(L"CheckForPossibleIdleRestart [%s] NumInZonePlayers: %d NumLobbyConnections: %d NumReservations: %d"))) : 0;
-    const std::vector<uintptr_t> Callers = LogBody ? Finder::CallsTo(LogBody, false) : std::vector<uintptr_t>();
+    // StringRefs gives that call rather than the body (16.10 0x4925DCE, 16.20 0x4A5A73E).
+    const uintptr_t LogSite = Finder::HasColdPieces() ? First(Finder::StringRefs(L"CheckForPossibleIdleRestart [%s] NumInZonePlayers: %d NumLobbyConnections: %d NumReservations: %d")) : 0;
+    const uintptr_t LogBody = LogSite && Byte(LogSite) != 0xE8 ? Finder::FunctionStart(LogSite) : 0;
+    const std::vector<uintptr_t> Callers = LogBody ? Finder::CallsTo(LogBody, false) : LogSite ? std::vector<uintptr_t>{ LogSite } : std::vector<uintptr_t>();
     uint8_t* Call = nullptr;
     for (uintptr_t Site = Callers.size() == 1 ? Callers[0] - 0x100 : 0; Site && Site < Callers[0]; ++Site)
     {
@@ -31404,6 +31406,10 @@ uint8_t* Finder::ShouldWaitToRestartClassCall(const UClass* GameModeAthenaClass)
     if (Call)
     {
         Log::Info(L"Finder: CheckForPossibleIdleRestart asks nothing of ShouldWaitToRestart in this build, only whether the game mode is an AFortGameModeAthena, at 0x{:X}", reinterpret_cast<uintptr_t>(Call) - Finder::ImageBase());
+    }
+    else if (Finder::HasColdPieces())
+    {
+        Log::Warning(L"Finder: CheckForPossibleIdleRestart's cast of the game mode not found (its log 0x{:X}), an idle restart doesn't wait for reserved players", LogSite ? LogSite - Finder::ImageBase() : 0);
     }
     return Call;
 }

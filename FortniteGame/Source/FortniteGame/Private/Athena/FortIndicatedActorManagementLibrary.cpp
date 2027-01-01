@@ -28,13 +28,13 @@ static UFortControllerComponent_IndicatedActorManagement* GetIndicatedActorManag
     return PlayerController ? PlayerController->IndicatedActorManagementComponent : nullptr;
 }
 
-// One filter's actors around the instigator's pawn (UKismetSystemLibrary::SphereOverlapActors), kept by the actors' own
+// One filter's actors around the instigator's pawn, or the actor that stands for it from 16.10 (UKismetSystemLibrary::SphereOverlapActors), kept by the actors' own
 // gameplay tags (IGameplayTagAssetInterface::HasAnyMatchingGameplayTags) and, from 14.10, by the filter's tag query;
 // Found is the overlap's count.
-static TArray<AActor*> OverlapFilteredActors(AController* InstigatingController, APawn* Pawn, USceneComponent* PawnRoot, const FIndicatedActorDataWithFilter& Filter,
+static TArray<AActor*> OverlapFilteredActors(AController* InstigatingController, AActor* InstigatingActor, USceneComponent* InstigatingRoot, const FIndicatedActorDataWithFilter& Filter,
     int32_t& Found)
 {
-    const TArray<AActor*> ActorsToIgnore{ Pawn };
+    const TArray<AActor*> ActorsToIgnore{ InstigatingActor };
     const FGameplayTagContainer& Tags = Filter.IndicatedActorTags;
     const FGameplayTagQuery* TagQuery = nullptr;
     if (FIndicatedActorDataWithFilter::HasIndicatedActorTagQuery())
@@ -42,7 +42,7 @@ static TArray<AActor*> OverlapFilteredActors(AController* InstigatingController,
         const FGameplayTagQuery& FilterQuery = Filter.IndicatedActorTagQuery;
         TagQuery = FilterQuery.IsEmpty() ? nullptr : &FilterQuery;
     }
-    const TArray<AActor*> Overlapping = UKismetSystemLibrary::SphereOverlapActors(InstigatingController, PawnRoot->GetComponentLocation(), Filter.OverlapRadius, Filter.ObjectTypes,
+    const TArray<AActor*> Overlapping = UKismetSystemLibrary::SphereOverlapActors(InstigatingController, InstigatingRoot->GetComponentLocation(), Filter.OverlapRadius, Filter.ObjectTypes,
         Filter.ActorClassFilter, ActorsToIgnore);
     Found = Overlapping.Num();
     TArray<AActor*> Kept;
@@ -58,16 +58,17 @@ static TArray<AActor*> OverlapFilteredActors(AController* InstigatingController,
     return Kept;
 }
 
-void UFortIndicatedActorManagementLibrary::AddActorsInRadiusToIndicatedList(AController* InstigatingController, const TStructArray<FIndicatedActorDataWithFilter>& IndicatedActorFilterDatas)
+void UFortIndicatedActorManagementLibrary::AddActorsInRadiusToIndicatedList(AController* InstigatingController, const TStructArray<FIndicatedActorDataWithFilter>& IndicatedActorFilterDatas,
+    AActor* InstigatingActorOverride)
 {
 #if WITH_SERVER_CODE
     // Best guess at the stripped body (12.00's exec 0x2671060 keeps only the parameters): each filter's overlap around
     // the instigator's pawn (UKismetSystemLibrary::SphereOverlapActors), kept by the actors' own gameplay tags
     // (IGameplayTagAssetInterface::HasAnyMatchingGameplayTags), each filter's actors added with its own data.
     UFortControllerComponent_IndicatedActorManagement* Component = GetIndicatedActorManagementComponent(InstigatingController);
-    APawn* Pawn = InstigatingController ? InstigatingController->GetPawn() : nullptr;
-    USceneComponent* PawnRoot = Pawn ? Pawn->GetRootComponent() : nullptr;
-    if (!Component || !PawnRoot)
+    AActor* const InstigatingActor = InstigatingActorOverride ? InstigatingActorOverride : InstigatingController ? InstigatingController->GetPawn() : nullptr;
+    USceneComponent* const InstigatingRoot = InstigatingActor ? InstigatingActor->GetRootComponent() : nullptr;
+    if (!Component || !InstigatingRoot)
     {
         return;
     }
@@ -75,7 +76,7 @@ void UFortIndicatedActorManagementLibrary::AddActorsInRadiusToIndicatedList(ACon
     {
         const FIndicatedActorDataWithFilter& Filter = IndicatedActorFilterDatas[FilterIndex];
         int32_t Found = 0;
-        TArray<AActor*> Indicated = OverlapFilteredActors(InstigatingController, Pawn, PawnRoot, Filter, Found);
+        TArray<AActor*> Indicated = OverlapFilteredActors(InstigatingController, InstigatingActor, InstigatingRoot, Filter, Found);
         UE_LOG(LogFort, Log, TEXT("IndicatedActorManagement: %s reveals %d of %d actors within %.0f for filter %d"), *InstigatingController->GetName(), Indicated.Num(), Found,
             Filter.OverlapRadius, FilterIndex);
         if (Indicated.Num() > 0)
@@ -121,15 +122,16 @@ void UFortIndicatedActorManagementLibrary::RemoveGroupFromIndicatedList(AControl
 #endif
 }
 
-void UFortIndicatedActorManagementLibrary::AddActorsInRadiusToStenciledList(AController* InstigatingController, const TStructArray<FIndicatedActorDataWithFilter>& StenciledActorFilterDatas)
+void UFortIndicatedActorManagementLibrary::AddActorsInRadiusToStenciledList(AController* InstigatingController, const TStructArray<FIndicatedActorDataWithFilter>& StenciledActorFilterDatas,
+    AActor* InstigatingActorOverride)
 {
 #if WITH_SERVER_CODE
     // Best guess at the stripped body, as AddActorsInRadiusToIndicatedList's: each filter's actors outlined with its
     // StenciledData.
     UFortControllerComponent_IndicatedActorManagement* Component = GetIndicatedActorManagementComponent(InstigatingController);
-    APawn* Pawn = InstigatingController ? InstigatingController->GetPawn() : nullptr;
-    USceneComponent* PawnRoot = Pawn ? Pawn->GetRootComponent() : nullptr;
-    if (!Component || !PawnRoot)
+    AActor* const InstigatingActor = InstigatingActorOverride ? InstigatingActorOverride : InstigatingController ? InstigatingController->GetPawn() : nullptr;
+    USceneComponent* const InstigatingRoot = InstigatingActor ? InstigatingActor->GetRootComponent() : nullptr;
+    if (!Component || !InstigatingRoot)
     {
         return;
     }
@@ -137,7 +139,7 @@ void UFortIndicatedActorManagementLibrary::AddActorsInRadiusToStenciledList(ACon
     {
         const FIndicatedActorDataWithFilter& Filter = StenciledActorFilterDatas[FilterIndex];
         int32_t Found = 0;
-        TArray<AActor*> Stenciled = OverlapFilteredActors(InstigatingController, Pawn, PawnRoot, Filter, Found);
+        TArray<AActor*> Stenciled = OverlapFilteredActors(InstigatingController, InstigatingActor, InstigatingRoot, Filter, Found);
         UE_LOG(LogFort, Log, TEXT("IndicatedActorManagement: %s outlines %d of %d actors within %.0f for filter %d"), *InstigatingController->GetName(), Stenciled.Num(), Found,
             Filter.OverlapRadius, FilterIndex);
         if (Stenciled.Num() > 0)
@@ -199,9 +201,17 @@ DEFINE_FUNCTION(UFortIndicatedActorManagementLibrary::execAddActorsInRadiusToInd
     {
         P_GET_UBOOL(Z_Param_bReplaceExistingEntry);
     }
+    // 16.10 (CL-15913292) adds AActor* InstigatingActorOverride: the actor the radius is around in place of the pawn.
+    AActor* InstigatingActorOverride = nullptr;
+    static const bool bTakesInstigatingActorOverride = FindStaticFunction_AddActorsInRadiusToIndicatedList()->FindPropertyByName(FName(L"InstigatingActorOverride", FNAME_Find)) != nullptr;
+    if (bTakesInstigatingActorOverride)
+    {
+        P_GET_OBJECT(AActor, Z_Param_InstigatingActorOverride);
+        InstigatingActorOverride = Z_Param_InstigatingActorOverride;
+    }
     P_FINISH;
     P_NATIVE_BEGIN;
-    AddActorsInRadiusToIndicatedList(Z_Param_InstigatingController, Z_Param_IndicatedActorFilterDatas);
+    AddActorsInRadiusToIndicatedList(Z_Param_InstigatingController, Z_Param_IndicatedActorFilterDatas, InstigatingActorOverride);
     P_NATIVE_END;
     Z_Param_IndicatedActorFilterDatas.Empty();
 }
@@ -286,9 +296,17 @@ DEFINE_FUNCTION(UFortIndicatedActorManagementLibrary::execAddActorsInRadiusToSte
     {
         P_GET_UBOOL(Z_Param_bReplaceExistingEntry);
     }
+    // 16.10 (CL-15913292) adds AActor* InstigatingActorOverride: the actor the radius is around in place of the pawn.
+    AActor* InstigatingActorOverride = nullptr;
+    static const bool bTakesInstigatingActorOverride = FindStaticFunction_AddActorsInRadiusToStenciledList()->FindPropertyByName(FName(L"InstigatingActorOverride", FNAME_Find)) != nullptr;
+    if (bTakesInstigatingActorOverride)
+    {
+        P_GET_OBJECT(AActor, Z_Param_InstigatingActorOverride);
+        InstigatingActorOverride = Z_Param_InstigatingActorOverride;
+    }
     P_FINISH;
     P_NATIVE_BEGIN;
-    AddActorsInRadiusToStenciledList(Z_Param_InstigatingController, Z_Param_StenciledActorFilterDatas);
+    AddActorsInRadiusToStenciledList(Z_Param_InstigatingController, Z_Param_StenciledActorFilterDatas, InstigatingActorOverride);
     P_NATIVE_END;
     Z_Param_StenciledActorFilterDatas.Empty();
 }

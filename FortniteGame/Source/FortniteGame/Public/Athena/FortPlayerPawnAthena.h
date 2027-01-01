@@ -122,7 +122,7 @@ public:
     // EventInstigator): gets a downed pawn up without a reviver. The Butterfly's mutator
     // (AFortAthenaMutator_ButterflyEvent) calls it for every downed player it gathers before the event takes them to
     // the In-Between. The build strips it (FortPlayerPawnAthena.cpp); Core's body is inferred.
-    void ForceReviveFromDBNO();
+    void ForceReviveFromDBNO(AController* EventInstigator = nullptr);
 
     // 11.10+ (edited per pawn class).
     DefineUProperty(bool, bShouldDropItemsOnDeath)

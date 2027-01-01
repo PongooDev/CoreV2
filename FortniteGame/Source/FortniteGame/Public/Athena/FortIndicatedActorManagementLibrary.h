@@ -55,12 +55,12 @@ class UFortIndicatedActorManagementLibrary : public UObject
     DefineUFunction(RemoveGroupFromStenciledList)
 
 public:
-    static void AddActorsInRadiusToIndicatedList(AController* InstigatingController, const TStructArray<FIndicatedActorDataWithFilter>& IndicatedActorFilterDatas);
+    static void AddActorsInRadiusToIndicatedList(AController* InstigatingController, const TStructArray<FIndicatedActorDataWithFilter>& IndicatedActorFilterDatas, AActor* InstigatingActorOverride = nullptr);
     static void AddActorsToIndicatedList(AController* InstigatingController, const TArray<AActor*>& IndicatedActors, const FIndicatedActorData& IndicatedActorData,
         bool bAllowOwningPlayer = true);
     static void RemoveActorFromIndicatedList(AController* InstigatingController, AActor* IndicatedActor, uint8_t IndicatedType, bool bIncludeSquad);
     static void RemoveGroupFromIndicatedList(AController* InstigatingController, const FString& GroupIdentifier, uint8_t IndicatedType, bool bIncludeSquad);
-    static void AddActorsInRadiusToStenciledList(AController* InstigatingController, const TStructArray<FIndicatedActorDataWithFilter>& StenciledActorFilterDatas);
+    static void AddActorsInRadiusToStenciledList(AController* InstigatingController, const TStructArray<FIndicatedActorDataWithFilter>& StenciledActorFilterDatas, AActor* InstigatingActorOverride = nullptr);
     static void AddActorsToStenciledList(AController* InstigatingController, const TArray<AActor*>& StenciledActors, const FStenciledActorData& StenciledActorData);
     static void RemoveActorFromStenciledList(AController* InstigatingController, AActor* StenciledActor, bool bIncludeSquad);
     static void RemoveGroupFromStenciledList(AController* InstigatingController, const FString& GroupIdentifier, bool bIncludeSquad);

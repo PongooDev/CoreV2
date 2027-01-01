@@ -621,7 +621,7 @@ void AFortPlayerPawnAthena::HookVTables()
     }
 }
 
-void AFortPlayerPawnAthena::ForceReviveFromDBNO()
+void AFortPlayerPawnAthena::ForceReviveFromDBNO(AController* EventInstigator)
 {
 #if WITH_SERVER_CODE
     // 6.21 (CL-4526925) adds ForceReviveFromDBNO (Final, BlueprintAuthorityOnly, no parameters), and its body is server
@@ -637,6 +637,8 @@ void AFortPlayerPawnAthena::ForceReviveFromDBNO()
     // 0xCD43C0) takes the pawn's own AFortPlayerControllerAthena on the server: the controller's pawn is this one, on
     // its own team, and the server is the authority. GE_Athena_Revive_Self (PlayerPawn_Athena's SelfReviveGameplayEffect)
     // gets it up, as a self revive.
+    // 16.10 (CL-15913292, exec without a body) adds EventInstigator, as 21.40 has it: the revive is that controller's, and the
+    // pawn's own where there is none or the build's CanReviveFromDBNO refuses it, as a forced revive must not depend on it.
     if (Role != ROLE_Authority || !bIsDBNO)
     {
         return;
@@ -644,6 +646,15 @@ void AFortPlayerPawnAthena::ForceReviveFromDBNO()
     AController* const PawnController = static_cast<AController*>(Controller);
     static UFunction* const Revive = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortPlayerPawn:ReviveFromDBNO");
     Reflection::FParams Params(Revive, true);
+    if (EventInstigator && EventInstigator != PawnController && Revive)
+    {
+        Reflection::FParams InstigatorParams(Revive, true);
+        if (InstigatorParams.Set(L"EventInstigator", EventInstigator) && InstigatorParams.Call(this) && !bIsDBNO)
+        {
+            UE_LOG(LogFort, Log, TEXT("ForceReviveFromDBNO: %s is up, by %s"), *GetName(), *GetNameSafe(EventInstigator));
+            return;
+        }
+    }
     if (!PawnController || !Revive || !Params.Set(L"EventInstigator", PawnController) || !Params.Call(this))
     {
         UE_LOG(LogFort, Warning, TEXT("ForceReviveFromDBNO: %s can't be revived (controller %s, ReviveFromDBNO %s)"), *GetName(), *GetNameSafe(PawnController),
@@ -656,9 +667,17 @@ void AFortPlayerPawnAthena::ForceReviveFromDBNO()
 
 DEFINE_FUNCTION(AFortPlayerPawnAthena::execForceReviveFromDBNO)
 {
+    // 16.10 (CL-15913292) adds it.
+    AController* EventInstigator = nullptr;
+    static const bool bTakesEventInstigator = FindStaticFunction_ForceReviveFromDBNO()->FindPropertyByName(FName(L"EventInstigator", FNAME_Find)) != nullptr;
+    if (bTakesEventInstigator)
+    {
+        P_GET_OBJECT(AController, Z_Param_EventInstigator);
+        EventInstigator = Z_Param_EventInstigator;
+    }
     P_FINISH;
     P_NATIVE_BEGIN;
-    static_cast<AFortPlayerPawnAthena*>(Context)->ForceReviveFromDBNO();
+    static_cast<AFortPlayerPawnAthena*>(Context)->ForceReviveFromDBNO(EventInstigator);
     P_NATIVE_END;
 }
 

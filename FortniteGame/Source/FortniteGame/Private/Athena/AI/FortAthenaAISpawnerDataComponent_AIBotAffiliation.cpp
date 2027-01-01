@@ -28,7 +28,8 @@ void UFortAthenaAISpawnerDataComponent_AIBotAffiliation::AssignTeamAndSquad(UFor
     }
     Reflection::FParams Params(This->FindFunction(FName(L"GetSquadID", FNAME_Find)), true);
     const bool bHasSquad = Params.Call(This) && Params.Take<bool>(L"ReturnValue");
-    const uint8_t SquadId = bHasSquad ? Params.Take<uint8_t>(L"OutSquadId") : 0;
+    // An int32 out parameter (21.40 0x15323DF40 GetSquadID(int&)), the step takes a byte. 16.00: only the Battle Lab Bot Grenades answer (50).
+    const uint8_t SquadId = bHasSquad ? static_cast<uint8_t>(Params.Take<int32_t>(L"OutSquadId")) : 0;
     AssignTeamAndSquadNative(Manager, BotController, bHasSquad ? &SquadId : nullptr);
 #endif
 }

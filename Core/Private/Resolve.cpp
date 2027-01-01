@@ -41126,7 +41126,13 @@ bool Finder::ResolvePlaylistTimerLive(uintptr_t StartPlaylistTimer, ptrdiff_t Pl
         }
         return false;
     };
-    if (WritesInt(StartPlaylistTimer, CountOffset))
+    // 16.00 (CL-15685441 0x42DFE6C) takes its address first, for the log: lea rcx, [rbx+PlaylistSecondsRemainingCount]; mov [rcx], eax.
+    const auto TakesAddressToWrite = [StartPlaylistTimer, CountOffset]()
+    {
+        const auto Part = [CountOffset](int32_t Index) { return static_cast<int32_t>((CountOffset >> (8 * Index)) & 0xFF); };
+        return FindInstruction(StartPlaylistTimer, Finder::FunctionEnd(StartPlaylistTimer), { 0x48, 0x8D, 0x8B, Part(0), Part(1), Part(2), Part(3), 0x89, 0x01 }) != 0;
+    };
+    if (WritesInt(StartPlaylistTimer, CountOffset) || (Finder::HasColdPieces() && TakesAddressToWrite()))
     {
         OutSites.SecondsRemainingCountOffset = CountOffset;
     }
@@ -41216,6 +41222,11 @@ bool Finder::ResolvePlaylistTimerLive(uintptr_t StartPlaylistTimer, ptrdiff_t Pl
             if (Byte(At) == 0x80 && Byte(At + 1) == 0xB9 && Byte(At + 6) == 0)
             {
                 Flags.Add(*reinterpret_cast<const int32_t*>(At + 2));
+            }
+            // 16.00 (CL-15685441, slot 0x12C, 0x44078D0) compares with its zeroed r13: cmp byte ptr [rcx+Flag], r13b.
+            else if (Finder::HasColdPieces() && Byte(At) == 0x44 && Byte(At + 1) == 0x38 && Byte(At + 2) == 0xA9)
+            {
+                Flags.Add(*reinterpret_cast<const int32_t*>(At + 3));
             }
         }
         if (Flags.Num() == 2 && Flags[1] == Flags[0] + 1)

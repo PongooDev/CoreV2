@@ -724,6 +724,10 @@ static void InstallHooks()
     {
         static constexpr void (*AtStart)() = []
         {
+            // 16.20 on: the packer's periodic code checker (an FTicker delegate into a .text#2 VM) crashes the server
+            // ~20 s in when it sees Core's .text patches. The ticker is running and its delegates are registered by now,
+            // so redirect them to an inert tick before the hooks land; no .text is touched. No-op on older builds.
+            Packed::DisablePeriodicCheckers();
             Hooks::ReleaseCode();
             FEngineLoop::ServerAtStart();
             UEngine::SuspendHeartBeatDuringLoadMap();

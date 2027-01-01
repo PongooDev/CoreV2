@@ -92,4 +92,25 @@ namespace Packed
     /// on the first ticks turned GMalloc into a stray pointer. Returns how many keys it set.
     /// </summary>
     int32_t ArmGuardKeys();
+
+    /// <summary>
+    /// 16.20 on (CL-15987165), on the server: the packer adds a periodic code-integrity checker — an FTicker delegate
+    /// bool(this, float) in the game's .text (+0x161e1bc on 16.20, one of a family of ~26) that thunks into a
+    /// virtualised routine in the packer's .text#2. That routine rescans the game's .text as the server runs, and when
+    /// it finds Core's patches it jumps to a computed address and runs garbage there (on 16.20, into .data: an illegal
+    /// instruction, ~20 s after the hooks land). It is virtualised and reached through indirect thunks, so it can't be
+    /// turned off with a byte patch, and any .text byte Core changes to try is itself seen as tampering (that crashed
+    /// 16.10 and the attempt was removed, d82d9feb4); the crash jumps (not calls) to the bad address, leaving no return
+    /// address on the stack, so it can't be caught and resumed either.
+    /// <para>
+    /// So stop the checker being called at all. Its function's address is never taken by a lea in code — only stored in
+    /// a dispatch table / delegate the ticker holds — so this walks committed, readable, non-executable data (the heap,
+    /// .data and .rdata, never .text) for a pointer to a function that begins with the checker's prologue and repoints
+    /// it at an inert stub that returns true. The checker then never runs, never scans and never crashes. Only a data
+    /// pointer is written, never .text, so the checker that hashes .text has nothing to detect. Called once the ticker
+    /// is running and the delegates are registered, as the hooks land (Server/Boot.cpp).
+    /// </para>
+    /// <para>Returns how many checker entries were redirected; 0 on older or unpacked builds, or if none were found.</para>
+    /// </summary>
+    int32_t DisablePeriodicCheckers();
 }

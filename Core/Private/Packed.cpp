@@ -58,6 +58,12 @@ static constexpr uint32_t FirstRecheckChangelist = 4000805;
 // function it calls from the broadcast of the delegate at +0x836E638 jumps to a wrong address (exe+0x4165A240).
 static constexpr uint32_t FirstUnsetGuardKeyChangelist = 7658179;
 
+// 16.20 (CL-15987165) is the first build whose packer adds a periodic code-integrity checker that crashes the running
+// server (GuardCodeCheckerCrash). 16.00/16.10 have the same family of check functions in .text but boot without this
+// (d82d9feb4: the crash only appeared once the removed byte-patch neutraliser wrote to .text). Gated here so the crash
+// guard is armed only on the builds known to have the live checker; it is harmless on any other build regardless.
+static constexpr uint32_t FirstPeriodicCheckerChangelist = 15987165;
+
 // Set from FCoreDelegates::OnFEngineLoopInitComplete's broadcast, on the game thread (WaitForCodeCheck).
 static HANDLE GEngineLoopInitComplete = nullptr;
 
@@ -662,6 +668,122 @@ int32_t Packed::ArmGuardKeys()
     }
     Log::Info(L"Packed exe: {} of the packer's {} guard keys were unset and are set now", Armed, Guards);
     return Armed;
+}
+
+// The inert tick the checkers' entries are repointed at, as machine code: `mov al, 1 ; ret`, i.e. bool(this, float)
+// returning true. True so FTicker keeps the (now dead) entry rather than removing and perhaps re-adding it. Allocated
+// once, executable, outside the image so nothing the packer hashes changes.
+static constexpr uint8_t InertTickBytes[] = { 0xB0, 0x01, 0xC3 };
+static void* GInertTick = nullptr;
+
+int32_t Packed::DisablePeriodicCheckers()
+{
+    const std::vector<std::pair<uintptr_t, uintptr_t>>& Sections = Finder::ExecutableSections();
+    if (!IsPacked() || BuildChangelist() < FirstPeriodicCheckerChangelist || Sections.empty())
+    {
+        return 0;
+    }
+
+    // Each checker is an FTicker delegate bool(this, float) whose function, in the game's .text, begins with the
+    // packer's distinctive prologue: sub rsp,28h (48 83 EC 28) then test byte [rcx+13h],1 (F6 41 13 01), the object's
+    // active flag. Its address is never taken by a lea in code — only stored in a dispatch table / delegate the ticker
+    // holds — so the ticker reaches it through a pointer in data. Repointing that pointer at an inert stub stops the
+    // checker being called at all, so it never scans .text and never takes its crash path. Only data is written (a
+    // function pointer in the heap, .data or a .rdata table), never .text, so the checker that hashes .text sees nothing.
+    static constexpr uint8_t CheckerPrologue[] = { 0x48, 0x83, 0xEC, 0x28, 0xF6, 0x41, 0x13, 0x01 };
+    const auto [GameBegin, GameEnd] = Sections.front();
+    const auto InGameText = [&](uintptr_t Target)
+    {
+        // Target <= GameEnd - width, not Target + width <= GameEnd: a scanned slot holding 0xFFFF...FF would overflow
+        // the add, pass the bound and have the read below dereference a bad pointer (0xC6F38 crash, reading -1).
+        return GameEnd >= sizeof(CheckerPrologue) && Target >= GameBegin && Target <= GameEnd - sizeof(CheckerPrologue);
+    };
+    const auto PointsAtChecker = [&](uintptr_t Target)
+    {
+        return InGameText(Target)
+            && memcmp(reinterpret_cast<const void*>(Target), CheckerPrologue, sizeof(CheckerPrologue)) == 0;
+    };
+    // A slot that is itself code must never be overwritten: the pointer tables live in .rdata/.data/the heap, and the
+    // packer re-flags sections to execute at runtime, so identify the real executable sections (from the PE header, not
+    // the runtime page flags) and skip writing any slot inside them. Reading them is harmless.
+    const auto InExecutableSection = [&](uintptr_t Slot)
+    {
+        for (const auto& [Begin, End] : Sections)
+        {
+            if (Slot >= Begin && Slot < End)
+            {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    if (!GInertTick)
+    {
+        void* const Stub = VirtualAlloc(nullptr, sizeof(InertTickBytes), MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+        if (!Stub)
+        {
+            Log::Error(L"Packed exe: could not allocate the inert tick stub for the periodic code checkers");
+            return 0;
+        }
+        memcpy(Stub, InertTickBytes, sizeof(InertTickBytes));
+        FlushInstructionCache(GetCurrentProcess(), Stub, sizeof(InertTickBytes));
+        GInertTick = Stub;
+    }
+    const uintptr_t Inert = reinterpret_cast<uintptr_t>(GInertTick);
+
+    // Walk committed, readable memory (the heap, .data and .rdata) for a stored pointer to a checker function, and swap
+    // it for the stub. Any readable protection counts, execute-flagged included: this is a packer, and it re-flags its
+    // sections to execute-read at runtime, so a non-executable-only filter (the first attempt) skipped .rdata and found
+    // nothing. A code slot is never written — the prologue match all but rules out a false hit in data, and a slot
+    // inside a real executable section is skipped outright. Candidates (a slot pointing into .text but not matching the
+    // prologue) are counted so a 0-redirect boot says whether the scan reached the right memory at all.
+    SYSTEM_INFO SystemInfo = {};
+    GetSystemInfo(&SystemInfo);
+    uintptr_t Address = reinterpret_cast<uintptr_t>(SystemInfo.lpMinimumApplicationAddress);
+    const uintptr_t Ceiling = reinterpret_cast<uintptr_t>(SystemInfo.lpMaximumApplicationAddress);
+    int32_t Patched = 0;
+    int32_t Candidates = 0;
+    MEMORY_BASIC_INFORMATION Region = {};
+    while (Address < Ceiling && VirtualQuery(reinterpret_cast<const void*>(Address), &Region, sizeof(Region)))
+    {
+        const uintptr_t RegionBegin = reinterpret_cast<uintptr_t>(Region.BaseAddress);
+        const uintptr_t RegionEnd = RegionBegin + Region.RegionSize;
+        const DWORD Access = Region.Protect & 0xFF;
+        const bool bReadable = Region.State == MEM_COMMIT
+            && (Region.Type == MEM_PRIVATE || Region.Type == MEM_IMAGE)
+            && !(Region.Protect & (PAGE_GUARD | PAGE_NOACCESS))
+            && (Access == PAGE_READONLY || Access == PAGE_READWRITE || Access == PAGE_WRITECOPY
+                || Access == PAGE_EXECUTE_READ || Access == PAGE_EXECUTE_READWRITE || Access == PAGE_EXECUTE_WRITECOPY);
+        if (bReadable)
+        {
+            for (uintptr_t Slot = RegionBegin; Slot + sizeof(uintptr_t) <= RegionEnd; Slot += sizeof(uintptr_t))
+            {
+                const uintptr_t Value = *reinterpret_cast<const uintptr_t*>(Slot);
+                if (!InGameText(Value))
+                {
+                    continue;
+                }
+                ++Candidates;
+                if (!PointsAtChecker(Value) || InExecutableSection(Slot))
+                {
+                    continue;
+                }
+                DWORD Protection = 0;
+                if (VirtualProtect(reinterpret_cast<void*>(Slot), sizeof(uintptr_t), PAGE_READWRITE, &Protection))
+                {
+                    *reinterpret_cast<uintptr_t*>(Slot) = Inert;
+                    VirtualProtect(reinterpret_cast<void*>(Slot), sizeof(uintptr_t), Protection, &Protection);
+                    ++Patched;
+                }
+            }
+        }
+        Address = RegionEnd > RegionBegin ? RegionEnd : Address + SystemInfo.dwPageSize;
+    }
+
+    Log::Info(L"Packed exe: {} periodic code checker entr{} redirected to an inert tick ({} code pointer candidate{} seen)",
+        Patched, Patched == 1 ? L"y" : L"ies", Candidates, Candidates == 1 ? L"" : L"s");
+    return Patched;
 }
 
 // HoldEngineInit's: the engine class's base, and the thread that keeps holding its subclasses' Inits (as

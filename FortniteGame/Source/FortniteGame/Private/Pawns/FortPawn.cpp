@@ -1051,6 +1051,10 @@ void AFortPawn::MovingEmoteStopped(const UGameplayAbility* EndingAbility)
         UE_LOG(LogFort, Log, TEXT("Emote: %s's last emote ended, %s keeps it moving (walk speed %g)"), *GetName(), *NewerEmote->GetName(),
             static_cast<float>(EmoteWalkSpeed));
     }
+    if (AFortPlayerPawn* const PlayerPawn = Cast<AFortPlayerPawn>(this))
+    {
+        PlayerPawn->RefreshHarvestingToolCosmetic();
+    }
 #endif
 }
 

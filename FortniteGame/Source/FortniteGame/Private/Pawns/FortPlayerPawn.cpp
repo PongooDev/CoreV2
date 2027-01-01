@@ -43,6 +43,7 @@
 #include "UObject/WeakObjectPtr.h"
 #include "Templates/Tuple.h"
 #include "TimerManager.h"
+#include "Weapons/FortWeapon.h"
 #if WITH_SERVER_CODE
 #include "BodyguardPlayerComponent.h"
 #endif
@@ -773,6 +774,59 @@ void AFortPlayerPawn::HookLastEquippedWeaponVTables()
             Hooks::SwapVTable(L"AFortPlayerPawn::SetLastEquippedWeaponOrGadget", VTable, Index, reinterpret_cast<void*>(&SetLastEquippedWeaponOrGadgetHK));
         }
     }
+}
+
+// Save the World, 14.00 on. An emote's montage swaps the pickaxe in the controller's loadout (Wolverine's claws: the 14.60
+// notifies 0x1F299E0 and 0x1F2E100, FortAnimNotify(State)_SwapEquippedItem). The pawn gives the harvesting tool the loadout's
+// look only as it spawns the weapon (0x2ABF3E0) and keeps the weapon an item already has, so the tool kept its old look (#1300).
+// Best guess: SetCosmeticLoadout (0x2B970A0) leaves a "pickaxe changed" bit on the controller (+0x14AD, 2) on the server only,
+// which nothing in the exe reads, so what replaced the weapon is stripped. The emote's end (MovingEmoteStopped) stands in for
+// it: the montage holsters the weapon until then. The pawn's cosmetics delegate (+0x18F0) only fires when variants differ.
+void AFortPlayerPawn::RefreshHarvestingToolCosmetic()
+{
+#if WITH_SERVER_CODE
+    if (Role != ROLE_Authority || !AFortPlayerPawnAthena::HasBaseCosmeticLoadout() || !AFortWeapon::HasCosmeticOverrideWeaponData()
+        || IsA(AFortPlayerPawnAthena::StaticClass()))
+    {
+        return;
+    }
+    AFortPlayerController* const PlayerController = Cast<AFortPlayerController>(reinterpret_cast<UObject*>(static_cast<AController*>(Controller)));
+    if (!PlayerController || IsDead())
+    {
+        return;
+    }
+    // Declared on the Battle Royale controller, a member of AFortPlayerController (14.60 +0x1948).
+    const FFortAthenaLoadout* const Loadout = reinterpret_cast<AFortPlayerControllerAthena*>(PlayerController)->GetCosmeticLoadout();
+    UAthenaPickaxeItemDefinition* const Pickaxe = Loadout ? static_cast<UAthenaPickaxeItemDefinition*>(Loadout->Pickaxe) : nullptr;
+    UFortWeaponItemDefinition* const PickaxeWeapon = Pickaxe ? static_cast<UFortWeaponItemDefinition*>(Pickaxe->WeaponDefinition) : nullptr;
+    if (!PickaxeWeapon)
+    {
+        return;
+    }
+    TArray<AFortWeapon*>& Weapons = CurrentWeaponList;
+    for (int32_t Index = Weapons.Num() - 1; Index >= 0; --Index)
+    {
+        AFortWeapon* const Weapon = Weapons[Index];
+        UFortWeaponItemDefinition* const Tool = Weapon ? static_cast<UFortWeaponItemDefinition*>(Weapon->WeaponData) : nullptr;
+        UFortWeaponItemDefinition* const Look = Weapon ? static_cast<UFortWeaponItemDefinition*>(Weapon->CosmeticOverrideWeaponData) : nullptr;
+        if (!Tool || Look == PickaxeWeapon || Tool->ItemType != EFortItemType::GetWeaponHarvest())
+        {
+            continue;
+        }
+        const FGuid ItemGuid = Weapon->ItemEntryGuid;
+        const bool bHeld = static_cast<AFortWeapon*>(CurrentWeapon) == Weapon;
+        // Out of the list, as the game's own cleanup of an ability's weapon does it; it is gone once the client holds the new one.
+        Weapons.RemoveAt(Index);
+        Weapon->SetLifeSpan(3.0f);
+        if (bHeld)
+        {
+            EquipWeaponDefinition(Tool, ItemGuid);
+        }
+        UE_LOG(LogFortPlayerPawn, Log, TEXT("Item swap: %s's harvesting tool looks like %s, not %s%s"), *PlayerController->GetName(), *PickaxeWeapon->GetName(), *GetNameSafe(Look),
+            bHeld ? TEXT("") : TEXT(", from its next equip"));
+        break;
+    }
+#endif
 }
 
 void AFortPlayerPawn::HookVTables()

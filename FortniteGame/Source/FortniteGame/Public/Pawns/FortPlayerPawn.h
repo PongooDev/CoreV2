@@ -293,6 +293,10 @@ public:
     void LandscapeFailsafeKill(uint8_t UnderLandscapeFailsafe);
     static void HookCallSites();
 
+    // Server, Save the World, 14.00+: as an emote ends, a harvesting tool whose weapon doesn't have the loadout's pickaxe look
+    // (the emote swapped it) gets a new weapon.
+    void RefreshHarvestingToolCosmetic();
+
     static void HookVTables();
     static void HookPickupVTables();
     // ServerSendZiplineState_Implementation where the build strips it (7.20).

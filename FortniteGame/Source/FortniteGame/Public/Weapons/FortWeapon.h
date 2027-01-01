@@ -47,6 +47,9 @@ class AFortWeapon : public AActor
 
 public:
     DefineUProperty(UFortWeaponItemDefinition*, WeaponData)
+    // The weapon it looks like: a Save the World player's harvesting tool takes their pickaxe's as it is spawned.
+    DefineUProperty(UFortWeaponItemDefinition*, CosmeticOverrideWeaponData)
+    static bool HasCosmeticOverrideWeaponData() { return Member_CosmeticOverrideWeaponData.IsAvailable(); }
     DefineUProperty(bool, bIsEquippingWeapon)
     static bool HasIsEquippingWeapon() { return Member_bIsEquippingWeapon.IsAvailable(); }
     DefineUProperty(FGuid, ItemEntryGuid)

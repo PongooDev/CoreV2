@@ -786,6 +786,22 @@ void AFortPlayerStateAthena::HookSecondsAliveCalls()
 #endif
 }
 
+void AFortPlayerStateAthena::SetBotUniqueIdToUniqueId()
+{
+#if WITH_SERVER_CODE
+    if (Role != ROLE_Authority || !HasBotUniqueId() || !bIsABot || !UniqueId.IsValid())
+    {
+        return;
+    }
+    const FUniqueNetIdRepl& Id = GetMember_UniqueId();
+    FUniqueNetIdRepl& BotId = GetMember_BotUniqueId();
+    if (BotId.ToString() != Id.ToString())
+    {
+        FUniqueNetIdRepl::StaticStruct()->CopyScriptStruct(&BotId, &Id);
+    }
+#endif
+}
+
 void AFortPlayerStateAthena::ClearDeathInfo()
 {
 #if WITH_SERVER_CODE

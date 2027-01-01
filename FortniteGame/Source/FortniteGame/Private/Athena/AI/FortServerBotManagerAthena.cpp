@@ -1184,6 +1184,8 @@ void UFortServerBotManagerAthena::OnBotConfigured(AFortAthenaAIBotController* Bo
     {
         return;
     }
+    // The name step is over, and the player state hasn't replicated since the spawn.
+    State->SetBotUniqueIdToUniqueId();
     KeepTeamAfterRespawn(State);
     if (!FillsPlayersTeams(this))
     {
@@ -1252,6 +1254,9 @@ void UFortServerBotManagerAthena::OnBotConfigured(AFortAthenaAIBotController* Bo
 #endif
 }
 
+// The bot whose name step ran last, until its affiliation step (GetServerBotManagerForAffiliation).
+static TWeakObjectPtr<AFortAthenaAIBotController> NamedBot;
+
 static void NameBot(UFortServerBotManagerAthena* This, FString& OutName, FString& OutAccountId)
 {
     This->GetBotName(OutName, OutAccountId);
@@ -1262,6 +1267,7 @@ static void NameBot(UFortServerBotManagerAthena* This, FString& OutName, FString
     if (Bot && Bot->IsA(BotControllerClass))
     {
         This->AssignBotUniqueId(reinterpret_cast<AFortAthenaAIBotController*>(Bot), OutName, OutAccountId);
+        NamedBot = TWeakObjectPtr<AFortAthenaAIBotController>(reinterpret_cast<AFortAthenaAIBotController*>(Bot));
     }
 }
 
@@ -2709,8 +2715,26 @@ UFortServerBotManagerAthena* UFortServerBotManagerAthena::GetServerBotManagerFor
         // The component asks with the pawn's world (13.00 0x1C95AB0: GetWorld, vtable +0x150), not the pawn. Its controller,
         // which exists by then, has put itself last in PlayerBots from its BeginPlay (henchmen have MangBotControllers).
         const TStructArray<FFortServerBotInfo>* const PlayerBots = Manager->GetPlayerBots();
-        AFortAthenaAIBotController* const Bot = PlayerBots && PlayerBots->Num() > 0 ? static_cast<AFortAthenaAIBotController*>((*PlayerBots)[PlayerBots->Num() - 1].BotController) : nullptr;
+        AFortAthenaAIBotController* Bot = PlayerBots && PlayerBots->Num() > 0 ? static_cast<AFortAthenaAIBotController*>((*PlayerBots)[PlayerBots->Num() - 1].BotController) : nullptr;
+        // On 16.00 it isn't in PlayerBots yet, the last one there is the bot before it: then it is the one just named.
+        AFortAthenaAIBotController* const Named = NamedBot.Get();
+        NamedBot = TWeakObjectPtr<AFortAthenaAIBotController>();
+        bool bRegistered = false;
+        for (int32_t Index = 0; Named && PlayerBots && Index < PlayerBots->Num() && !bRegistered; ++Index)
+        {
+            bRegistered = static_cast<AFortAthenaAIBotController*>((*PlayerBots)[Index].BotController) == Named;
+        }
+        if (Named && !bRegistered)
+        {
+            Bot = Named;
+        }
         BotMutator->OnBotSpawnedBySpawnAI(Bot);
+        // The name step is over (16.00: another spawner data component's, 0x421B024, run before this one), and the player state
+        // hasn't replicated since the spawn.
+        if (AFortPlayerStateAthena* const State = Bot ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(reinterpret_cast<AController*>(Bot)->PlayerState))) : nullptr)
+        {
+            State->SetBotUniqueIdToUniqueId();
+        }
         // The team step comes right after this answer (14.10 0x1EE1940, 0x2090810). These bots aren't configured by
         // SetStartupInventory, so OnBotConfigured never picked a team for them. Only in the warmup: a respawn keeps its team.
         AFortGameStateAthena* const GameState = Manager->CachedGameState;

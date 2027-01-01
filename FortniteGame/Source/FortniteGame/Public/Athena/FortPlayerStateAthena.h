@@ -253,6 +253,13 @@ public:
     // UniqueId for a bIsABot player state.
     DefineUStructProperty(FUniqueNetIdRepl, BotUniqueId)
     static bool HasBotUniqueId() { return Member_BotUniqueId.IsAvailable(); }
+    // Core's name: a bot's BotUniqueId is its UniqueId again, which the bot controller's name step (16.00 0x4049544) replaced
+    // with an id made of the name alone after Core had given it. It has to be right before the player state first
+    // replicates: the clients' NotifyGameMemberAdded (16.00 0xF72638) finds a bot by it, and one it doesn't find waits for
+    // CheckAndAddMissedPlayerStatesToMaps (0x42E00A8), which only OnRep_UniqueId runs (0xFB3AC0). BotUniqueId has no
+    // RepNotify, so a bot whose id came right later never got into the client's squad map (#1290: a teammate without
+    // a colour and a place in the squad list).
+    void SetBotUniqueIdToUniqueId();
     // 1.10: the other teams' players the player knocked down (the DBNO handling adds to it), and those they hit (the
     // hit's stat, 0x43D8E0, adds each to the set), for the end-of-match screen's Downs and Assists.
     DefineUProperty(int32_t, DownScore)

@@ -118,6 +118,7 @@ public:
     DefineBitfieldUProperty(bAllowMultipleStacks)
     DefineBitfieldUProperty(bInventorySizeLimited)
     DefineUProperty(FGameplayTagContainer, GameplayTags)
+    static bool HasGameplayTags() { return Member_GameplayTags.IsAvailable(); }
     DefineBitfieldUProperty(bCalculateRarityFromQualityAndTier)
     DefineUProperty(uint8_t, Quality)
     DefineUProperty(uint8_t, Tier)

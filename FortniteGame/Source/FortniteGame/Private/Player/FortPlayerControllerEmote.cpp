@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "Player/FortPlayerController.h"
 #include "Abilities/GameplayAbility.h"
+#include "Athena/FortGameStateAthena.h"
 #include "AbilitySystemBlueprintLibrary.h"
 #include "AbilitySystemComponent.h"
 #include "Configuration.h"
@@ -84,6 +85,30 @@ static void SendCosmeticStatEvent(UFortQuestManager* QuestManager, EFortQuestObj
 static void SendEmoteStatEvent(AFortPlayerController* PlayerController, const UFortMontageItemDefinitionBase* EmoteAsset);
 static void SendSprayStatEvent(AFortPlayerController* PlayerController, UAthenaSprayItemDefinition* SprayAsset);
 
+// Core's own completion of the host's switch for the built-in emotes, not a function of the game's (#1300). The emote
+// ability asks UFortMontageItemDefinitionBase::CanActivateMontageItem (14.60 0x2495E60), which lets an emote that needs a
+// Victory Royale (EID_HightowerDate, Doctor Doom's) through with ItemAccess.ForcedMontageAccess on, but only for a Battle
+// Royale controller with its game state: in Save the World the switch did nothing for it. With the switch on, the condition
+// is taken off this server's copy of the emote.
+static void ClearVictoryRoyaleCondition(const UWorld* World, const UFortMontageItemDefinitionBase* EmoteAsset)
+{
+#if WITH_SERVER_CODE
+    IConsoleVariable* const Forced = Natives::IConsoleManager_Singleton ? IConsoleManager::Get().FindConsoleVariable(L"ItemAccess.ForcedMontageAccess") : nullptr;
+    if (!Forced || Forced->GetInt() == 0 || !World || !World->GetGameState() || !UFortItemDefinition::HasGameplayTags()
+        || Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())))
+    {
+        return;
+    }
+    const FGameplayTag Condition{ FName(L"Emote.ActivationCondition.RequiresVictoryRoyale") };
+    FGameplayTagContainer& Tags = const_cast<UFortMontageItemDefinitionBase*>(EmoteAsset)->GameplayTags;
+    if (Tags.GameplayTags.Contains(Condition))
+    {
+        Tags.GameplayTags.RemoveSingle(Condition);
+        UE_LOG(LogFortPlayerController, Log, TEXT("Emote: %s needs no Victory Royale here, the host lets every built-in emote play"), *EmoteAsset->GetName());
+    }
+#endif
+}
+
 void AFortPlayerController::ServerPlayEmoteItem_Implementation(const UFortMontageItemDefinitionBase* EmoteAsset, float EmoteRandomNumber)
 {
 #if WITH_SERVER_CODE
@@ -161,6 +186,8 @@ void AFortPlayerController::ServerPlayEmoteItem_Implementation(const UFortMontag
         UE_LOG(LogFortPlayerController, Warning, TEXT("Emote: %s asked to play %s, but its %s isn't a gameplay ability"), *GetName(), *EmoteAsset->GetName(), Toy ? L"ToySpawnAbility" : CustomDanceAbility ? L"CustomDanceAbility" : L"UFortGameData::EmoteGameplayAbility");
         return;
     }
+
+    ClearVictoryRoyaleCondition(GetWorld(), EmoteAsset);
 
     // FGameplayAbilitySpec(Ability's default object, level 1, no input, EmoteAsset), with a new handle.
     UScriptStruct* SpecStruct = FGameplayAbilitySpec::StaticStruct();

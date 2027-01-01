@@ -316,6 +316,10 @@ static TArray<FTraceHit> LineTrace(UWorld* World, const FVector& Start, const FV
     }
     uint8_t ResponseParams[32];
     FMemory::Memset(ResponseParams, Response, sizeof(ResponseParams));
+    // 16.10 (CL-15913292) inlines LineTraceSingleByChannel into its callers, so what the finder reads there is
+    // FGenericPhysicsInterface::RaycastSingle (0xB9287C), which takes FCollisionObjectQueryParams::DefaultObjectQueryParam too. The
+    // world's function never reads an eighth argument.
+    const uint64_t DefaultObjectQueryParam = 0;
 
     const int32_t HitSize = HitStruct->GetStructureSize();
     const auto Read = [&](const uint8_t* Hit)
@@ -347,8 +351,8 @@ static TArray<FTraceHit> LineTrace(UWorld* World, const FVector& Start, const FV
         *reinterpret_cast<float*>(OutHit.GetData() + 8) = 1.0f;
         const FWeakObjectPtr None;
         FMemory::Memcpy(OutHit.GetData() + ActorProperty->GetOffset_ForInternal(), &None, sizeof(None));
-        using FSingleTrace = bool (*)(UWorld*, void*, const FVector*, const FVector*, uint8_t, const void*, const void*);
-        reinterpret_cast<FSingleTrace>(Natives::UWorld_LineTraceSingleByChannel)(World, OutHit.GetData(), &Start, &End, ECC_WorldStatic, QueryParams, ResponseParams);
+        using FSingleTrace = bool (*)(UWorld*, void*, const FVector*, const FVector*, uint8_t, const void*, const void*, const void*);
+        reinterpret_cast<FSingleTrace>(Natives::UWorld_LineTraceSingleByChannel)(World, OutHit.GetData(), &Start, &End, ECC_WorldStatic, QueryParams, ResponseParams, &DefaultObjectQueryParam);
         FTraceHit& Hit = Hits[Hits.Add(Read(OutHit.GetData()))];
         Hit.bHit = Hit.Actor != nullptr;
     }

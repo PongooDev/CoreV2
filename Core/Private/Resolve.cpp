@@ -31231,19 +31231,28 @@ bool Finder::ResolveSessionJoinabilityLive(ptrdiff_t MaxPlayersOffset)
     // 0x271A530/0x27321A0, 7.10 0x277F4A0/0x27972D0, 7.20 0x2866890/0x287E6A0), which the slot search takes as found.
     void** SessionVTable = CdoVTable(L"/Script/Engine.GameSession");
     void** InterfaceVTable = CdoVTable(L"/Script/OnlineSubsystemUtils.OnlineEngineInterfaceImpl");
-    // The last virtual call's slot in the function's first 0x90 bytes, or whether one calls Slot.
-    const auto LastVirtualSlot = [](uintptr_t Function)
+    // 16.00 (CL-15685441) on has GetNetMode inlined into UpdateSessionJoinability, and its call of the interface after that
+    // (16.10 0x5D25C34: call [rsi+300h] at 0x5D25D35), so there the whole function counts.
+    const auto SearchEnd = [](uintptr_t Function)
+    {
+        const uintptr_t End = Finder::HasColdPieces() ? Finder::FunctionEnd(Function) : 0;
+        return End > Function && End - Function <= 0x200 ? End : Function + 0x90;
+    };
+    // The last virtual call's slot in that part of the function, or whether one calls Slot.
+    const auto LastVirtualSlot = [&SearchEnd](uintptr_t Function)
     {
         int32_t Last = -1;
-        for (uintptr_t Site = FindVirtualCall(Function, Function + 0x90); Site; Site = FindVirtualCall(Site + 1, Function + 0x90))
+        const uintptr_t End = SearchEnd(Function);
+        for (uintptr_t Site = FindVirtualCall(Function, End); Site; Site = FindVirtualCall(Site + 1, End))
         {
             Last = VirtualSlot(Site);
         }
         return Last;
     };
-    const auto CallsVirtualSlot = [](uintptr_t Function, int32_t Slot)
+    const auto CallsVirtualSlot = [&SearchEnd](uintptr_t Function, int32_t Slot)
     {
-        for (uintptr_t Site = FindVirtualCall(Function, Function + 0x90); Site; Site = FindVirtualCall(Site + 1, Function + 0x90))
+        const uintptr_t End = SearchEnd(Function);
+        for (uintptr_t Site = FindVirtualCall(Function, End); Site; Site = FindVirtualCall(Site + 1, End))
         {
             if (VirtualSlot(Site) == Slot)
             {

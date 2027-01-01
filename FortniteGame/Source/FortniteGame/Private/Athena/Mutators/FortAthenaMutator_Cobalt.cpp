@@ -1786,7 +1786,7 @@ static void OnGamePhaseChangedHK(AFortAthenaMutator_Cobalt* This, uint8_t NewPha
 // the mutator's first elimination of the match, which only sets it) is set, a fight's first elimination just marks the
 // fight. No call to redirect is left, so its slot is swapped and the accolade given where the handler marks one.
 static ptrdiff_t bAwardedFirstElimination = -1;
-static void (*OnPostEarnedKillOG)(AFortAthenaMutator_Cobalt* This, AFortPlayerController* KillEarner) = nullptr;
+static void (*OnPostEarnedKillOG)(AFortAthenaMutator_Cobalt* This, AActor* KillEarner) = nullptr;
 
 static int32_t CountFirstEliminations(const AFortAthenaMutator_Cobalt* This)
 {
@@ -1799,14 +1799,16 @@ static int32_t CountFirstEliminations(const AFortAthenaMutator_Cobalt* This)
     return Count;
 }
 
-static void OnPostEarnedKillHK(AFortAthenaMutator_Cobalt* This, AFortPlayerController* KillEarner)
+static void OnPostEarnedKillHK(AFortAthenaMutator_Cobalt* This, AActor* KillEarner)
 {
     const bool bAwardedBefore = *(reinterpret_cast<const uint8_t*>(This) + bAwardedFirstElimination) != 0;
     const int32_t Before = CountFirstEliminations(This);
     OnPostEarnedKillOG(This, KillEarner);
     if (bAwardedBefore && CountFirstEliminations(This) > Before)
     {
-        UFortAthenaMutatorUtilities::GrantAccoladeToPlayer(This, This->FirstEliminationAccoladeTag, KillEarner);
+        // 12.21 hands over the killer's controller, 16.00 the player state, whose Owner the handler casts to a player's controller.
+        AActor* const Earner = Natives::AFortAthenaMutator_OnPostEarnedKillTakesPlayerState && KillEarner ? KillEarner->GetOwner() : KillEarner;
+        UFortAthenaMutatorUtilities::GrantAccoladeToPlayer(This, This->FirstEliminationAccoladeTag, Cast<AFortPlayerController>(reinterpret_cast<UObject*>(Earner)));
     }
 }
 

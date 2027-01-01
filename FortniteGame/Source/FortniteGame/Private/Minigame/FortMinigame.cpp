@@ -2413,7 +2413,7 @@ static TArray<int32_t> LoadMinusJoinImmediatelyDisplacements(uintptr_t Function,
 // 16.20 (CL-15987165): AssignPlayersToBuckets is stripped to nothing, call included. Setup makes SetupGameRules (0x49E986C),
 // the empty buckets (0x49E9874) and then what 16.10 called after AssignPlayersToBuckets (0x49E987C). A joiner's bucket
 // (16.10 0x48843D0, 16.20 0x49C7308) is intact, one call below AddMinigamePlayer: it picks the bucket and adds the player.
-static bool HookAssignPlayersToBucketsInSetup(const UFunction* AddFunction, int32_t BucketsOffset, int32_t NumTeamsOffset)
+static bool HookAssignPlayersToBucketsInSetup(UFunction* AddFunction, int32_t BucketsOffset, int32_t NumTeamsOffset)
 {
 #if WITH_SERVER_CODE
     const uintptr_t RulesCall = FindSetupGameRulesCall();

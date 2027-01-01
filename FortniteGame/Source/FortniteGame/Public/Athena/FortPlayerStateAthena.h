@@ -460,6 +460,9 @@ public:
     // AFortPlayerControllerAthena::OnPawnDied stores for a player's. Returns the eliminator: the downer or InstigatedBy, by
     // the player state, or by the pawn where there is none; null for nobody. The eliminator's client is told of the kill.
     AActor* StoreDeath(AFortPawn* DeadPawn, AController* InstigatedBy);
+    // Core's: the knock of a bot by a bot's hit (FCoreAthenaBotController::EnterDBNO), as the pawn's DBNO handling stores a
+    // player's. From 6.00 the squad's HUD and the kill feed know of a knock by nothing else.
+    void StoreDBNO(AFortPawn* DownedPawn, AFortPlayerStateAthena* InDowner, const FGameplayTagContainer& DamageTags);
 
     // From 15.00: the bounties' Blueprints hear of the target's and the hunters' deaths by it.
     DefineUProperty(FMulticastScriptDelegate, OnPawnDiedDelegate)

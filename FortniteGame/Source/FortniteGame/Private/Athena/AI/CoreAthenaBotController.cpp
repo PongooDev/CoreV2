@@ -12799,6 +12799,12 @@ void FCoreAthenaBotController::EnterDBNO(AFortPlayerStateAthena* InDowner, float
     {
         return;
     }
+    // The knock's death report comes before the pawn is down, as in the pawn's DBNO handling (9.41 0x11F3F40, then
+    // SetIsDBNO at 0x11F3F5B).
+    if (AFortPlayerStateAthena* const PlayerState = GetPlayerState())
+    {
+        PlayerState->StoreDBNO(reinterpret_cast<AFortPawn*>(Pawn), InDowner, DamageTags);
+    }
     Pawn->bIsDBNO = true;
     Pawn->SetHealth(GetDBNOValues().InitialHealth);
     if (Natives::AFortPlayerPawn_UpdateDBNOInteractCollision)
@@ -12813,23 +12819,6 @@ void FCoreAthenaBotController::EnterDBNO(AFortPlayerStateAthena* InDowner, float
         GiveAbility(AbilitySystem, DBNOAbility);
         AController* DownerController = InDowner ? Cast<AController>(reinterpret_cast<UObject*>(InDowner->GetOwner())) : nullptr;
         bAbility = SendGameplayEvent(reinterpret_cast<AActor*>(Pawn), L"Event.Damage.DiedAthena", reinterpret_cast<UObject*>(DownerController));
-    }
-    // The knock's death report, as the pawn's DBNO handling stores a player's (1.10 0x4528F0): DeathCause from the hit's
-    // damage tags (ToDeathCause, not DBNO), bDBNO, the downer's player state as Killer. Its OnRep_DeathInfo (1.10
-    // 0x4878B0) writes the kill feed's "knocked out ... with a shotgun" line from them. Only on builds whose death report
-    // is these fields alone (no bInitialized, before 4.5); later ones store it whole and feed the squad bar from it.
-    AFortPlayerStateAthena* PlayerState = GetPlayerState();
-    if (PlayerState && AFortPlayerStateAthena::HasEliminator() && !FDeathInfo::HasInitialized() && AFortPlayerStateAthena::HasToDeathCause())
-    {
-        FDeathInfo& DeathInfo = PlayerState->DeathInfo;
-        DeathInfo.DeathCause = AFortPlayerStateAthena::ToDeathCause(Pawn, DamageTags, false);
-        DeathInfo.bDBNO = true;
-        DeathInfo.FinisherOrDowner = InDowner && InDowner != PlayerState ? InDowner : nullptr;
-        if (FDeathInfo::HasDistance())
-        {
-            DeathInfo.Distance = 0.0f;
-        }
-        PlayerState->ForceNetUpdate();
     }
     // The server part of the pawn's StartDBNO, which a player's knock runs after the build's: what drops on DBNO.
     Pawn->StartDBNO();

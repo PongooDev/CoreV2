@@ -971,6 +971,82 @@ AActor* AFortPlayerStateAthena::StoreDeath(AFortPawn* DeadPawn, AController* Ins
 #endif
 }
 
+void AFortPlayerStateAthena::StoreDBNO(AFortPawn* DownedPawn, AFortPlayerStateAthena* InDowner, const FGameplayTagContainer& DamageTags)
+{
+#if WITH_SERVER_CODE
+    if (!DownedPawn || !HasEliminator() || !HasToDeathCause())
+    {
+        return;
+    }
+    if (!FDeathInfo::HasInitialized())
+    {
+        // Before 4.4 the death report is these fields alone (1.10 0x4528F0): DeathCause from the hit's damage tags, bDBNO, the
+        // downer's player state as Killer. OnRep_DeathInfo (1.10 0x4878B0) writes the kill feed's knock line from them.
+        DeathInfo.DeathCause = ToDeathCause(DownedPawn, DamageTags, false);
+        DeathInfo.bDBNO = true;
+        DeathInfo.FinisherOrDowner = InDowner && InDowner != this ? InDowner : nullptr;
+        if (FDeathInfo::HasDistance())
+        {
+            DeathInfo.Distance = 0.0f;
+        }
+        ForceNetUpdate();
+        return;
+    }
+    // 4.4 to 5.40, whose store Core doesn't look for: their squad bar reads the pawn's bIsDBNO.
+    if (!HasSetDeathInfo())
+    {
+        return;
+    }
+    // 9.41 (CL-7609292) 0x11F3750, from 0x11F3D87: the knock's info, built apart, goes to the player state's store
+    // (0x11E3230, called at 0x11F3F40 and nowhere else). UAthenaRemotePlayerViewData::GetIsDBNO (0x37D67C0) is
+    // bInitialized && bDBNO (0x11E3B00), never the pawn's bIsDBNO.
+    FDeathInfo& StoredDeathInfo = DeathInfo;
+    TArray<uint8_t> NewDeathInfo;
+    const int32_t InfoSize = FDeathInfo::StaticStruct()->GetStructureSize();
+    NewDeathInfo.AddUninitialized(InfoSize);
+    FMemory::Memcpy(NewDeathInfo.GetData(), &StoredDeathInfo, InfoSize);
+    FDeathInfo& NewInfo = *reinterpret_cast<FDeathInfo*>(NewDeathInfo.GetData());
+    AFortPlayerStateAthena* const DownerState = InDowner ? InDowner : this;
+    AFortPlayerPawn* const DownerPawn = DownerState != this ? DownerState->GetCurrentPawn() : nullptr;
+    NewInfo.FinisherOrDowner = DownerState;
+    if (FDeathInfo::HasDowner())
+    {
+        NewInfo.Downer = reinterpret_cast<AActor*>(DownerState);
+    }
+    NewInfo.bDBNO = true;
+    NewInfo.DeathCause = ToDeathCause(DownedPawn, DamageTags, false);
+    if (FDeathInfo::HasDistance())
+    {
+        NewInfo.Distance = AFortPlayerPawnAthena::GetDeathInfoDistance(DownedPawn, DownerPawn, DamageTags);
+    }
+    if (FDeathInfo::HasDeathLocation())
+    {
+        NewInfo.DeathLocation = DownedPawn->GetTransform().GetLocation();
+    }
+    if (FDeathInfo::HasDeathCircumstance() && Natives::AFortPlayerPawnAthena_GetDeathCircumstance)
+    {
+        NewInfo.DeathCircumstance = Natives::AFortPlayerPawnAthena_GetDeathCircumstance(Cast<AFortPlayerPawnAthena>(reinterpret_cast<UObject*>(DownedPawn)));
+    }
+    // The store copies the tags; this raw copy only points at them and is never destroyed (as in StoreDeath).
+    if (FDeathInfo::HasDeathTags())
+    {
+        FMemory::Memcpy(&static_cast<FGameplayTagContainer&>(NewInfo.DeathTags), &DamageTags, sizeof(FGameplayTagContainer));
+    }
+    FGameplayTagContainer DownerTags;
+    FGameplayTagContainer VictimTags;
+    if (FDeathInfo::HasPawnTags())
+    {
+        FDeathInfo::GetPawnTags(DownerPawn, DownerTags);
+        FDeathInfo::GetPawnTags(DownedPawn, VictimTags);
+        FMemory::Memcpy(&static_cast<FGameplayTagContainer&>(NewInfo.FinisherOrDownerTags), &DownerTags, sizeof(FGameplayTagContainer));
+        FMemory::Memcpy(&static_cast<FGameplayTagContainer&>(NewInfo.VictimTags), &VictimTags, sizeof(FGameplayTagContainer));
+    }
+    SetDeathInfo(NewInfo);
+    UE_LOG(LogFort, Log, TEXT("StoreDBNO: %s's death info holds the knock (bDBNO %s, bInitialized %s, cause %d), its squad sees it down"), *GetPlayerName(),
+        DeathInfo.bDBNO ? TEXT("true") : TEXT("false"), DeathInfo.bInitialized ? TEXT("true") : TEXT("false"), static_cast<int32_t>(static_cast<uint8_t>(DeathInfo.DeathCause)));
+#endif
+}
+
 void AFortPlayerStateAthena::ClientReportKill(const AFortPlayerStateAthena* Player)
 {
     UFunction* Function = FindStaticFunction_ClientReportKill();

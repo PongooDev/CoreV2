@@ -9275,7 +9275,10 @@ bool Finder::ResolveScriptStructCopy()
         {
             for (uintptr_t Load = FindInstruction(Begin, End, { Opcode, -1, Displacement }); Load; Load = FindInstruction(Load + 1, End, { Opcode, -1, Displacement }))
             {
-                if ((Byte(Load + 1) & 0xC7) == 0x41)
+                const int32_t ModRM = Byte(Load + 1);
+                // 16.20 (CL-15987165 0xC0A434) keeps this in another register for the add: add esi, [rdi+58h].
+                const bool bAddFromCopy = Opcode == 0x03 && Finder::HasColdPieces() && (ModRM & 0xC0) == 0x40 && (ModRM & 7) != 4;
+                if ((ModRM & 0xC7) == 0x41 || bAddFromCopy)
                 {
                     return true;
                 }
@@ -9346,6 +9349,26 @@ bool Finder::ResolveScriptStructCopy()
         return false;
     }
     Log::Info(L"Finder: UScriptStruct::CopyScriptStruct 0x{:X}, UStruct::InitializeStruct slot 0x{:X}, DestroyStruct slot 0x{:X}", reinterpret_cast<uintptr_t>(Natives::UScriptStruct_CopyScriptStruct) - Finder::ImageBase(), Natives::UStruct_InitializeStructIndex, Natives::UStruct_DestroyStructIndex);
+
+    // ClearScriptStruct looks the same to the rule above and empties what Core copies: on 16.20 every predicted ability was
+    // refused for its empty prediction key. So a copy is tried once.
+    if (const UScriptStruct* const VectorStruct = FindObject<UScriptStruct>(nullptr, L"/Script/CoreUObject.Vector"))
+    {
+        const float Source[3] = { 1.0f, 2.0f, 3.0f };
+        float Copy[3] = {};
+        if (VectorStruct->GetStructureSize() == static_cast<int32_t>(sizeof(Copy)))
+        {
+            Natives::UScriptStruct_CopyScriptStruct(VectorStruct, Copy, Source, 1);
+            if (memcmp(Copy, Source, sizeof(Copy)) != 0)
+            {
+                Log::Error(L"Finder: UScriptStruct::CopyScriptStruct doesn't copy (another function was found), so every struct Core copies is wrong");
+            }
+            else
+            {
+                Log::Info(L"Finder: UScriptStruct::CopyScriptStruct copies a FVector right");
+            }
+        }
+    }
     return true;
 }
 

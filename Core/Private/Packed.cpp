@@ -680,24 +680,36 @@ int32_t Packed::NeutralizePeriodicCheckers()
     // dispatches to routines that start with a jmp into the packer's .text#2. Those routines scan the game's code
     // for modifications; when one is found they jump to base + 0x40000000 + the routine's own RVA, which is unmapped.
     //
-    // The dispatch function has this unique prologue:
-    //   sub rsp, 28h              48 83 EC 28
+    // The dispatch function (one per build that has it) has this unique prologue, in two parts around the je's
+    // variable displacement:
+    //   sub rsp, 28h                48 83 EC 28
     //   test byte ptr [rcx+13h], 1  F6 41 13 01    (the object's active flag)
-    //   mov r11, rcx              4C 8B D9
-    //   je <end>                  74 xx             (skip when not active)
+    //   mov r11, rcx                4C 8B D9
+    //   je <end>                    74 xx           (skip when not active)
+    //   movss xmm0, [rcx+0Ch]      F3 0F 10 41 0C (the countdown timer)
+    //   subss xmm0, xmm1           F3 0F 5C C1    (subtract delta time)
+    // and near the end, "and al, 3" (24 03): the state byte cycles through four routines.
+    // The prologue alone matches dozens of the packer's own small checking functions (16.10 has 25); the timer
+    // decrement and the state cycle are what set the dispatch function apart.
     // The je is changed to jmp: the function always takes its skip path and the checker never runs.
-    static constexpr uint8_t Prologue[] = {
+    static constexpr uint8_t PrologueA[] = {
         0x48, 0x83, 0xEC, 0x28,
         0xF6, 0x41, 0x13, 0x01,
         0x4C, 0x8B, 0xD9,
+        0x74,
     };
+    static constexpr uint8_t PrologueB[] = {
+        0xF3, 0x0F, 0x10, 0x41, 0x0C,
+        0xF3, 0x0F, 0x5C, 0xC1,
+    };
+    static constexpr size_t FullWidth = sizeof(PrologueA) + 1 + sizeof(PrologueB);
 
     int32_t Patched = 0;
     uintptr_t ReadableEnd = GameBegin;
 
-    for (uintptr_t Site = GameBegin; Site + sizeof(Prologue) + 1 <= GameEnd; ++Site)
+    for (uintptr_t Site = GameBegin; Site + FullWidth <= GameEnd; ++Site)
     {
-        if (Site + sizeof(Prologue) + 1 > ReadableEnd)
+        if (Site + FullWidth > ReadableEnd)
         {
             MEMORY_BASIC_INFORMATION Region = {};
             if (!VirtualQuery(reinterpret_cast<const void*>(ReadableEnd), &Region, sizeof(Region)))
@@ -710,48 +722,34 @@ int32_t Packed::NeutralizePeriodicCheckers()
             continue;
         }
 
-        if (memcmp(reinterpret_cast<const void*>(Site), Prologue, sizeof(Prologue)) != 0)
+        if (memcmp(reinterpret_cast<const void*>(Site), PrologueA, sizeof(PrologueA)) != 0)
         {
             continue;
         }
 
-        // The je (0x74) should follow the prologue.
-        if (*reinterpret_cast<const uint8_t*>(Site + sizeof(Prologue)) != 0x74)
+        // After the je + its displacement byte, the timer decrement.
+        if (memcmp(reinterpret_cast<const void*>(Site + sizeof(PrologueA) + 1), PrologueB, sizeof(PrologueB)) != 0)
         {
             continue;
         }
 
-        // The body should have calls to routines in .text that start with a jmp into the packer's section.
-        int32_t PackerCalls = 0;
+        // The function cycles through 4 routines: and al, 3 (0x24 0x03) near the end.
         const uintptr_t BodyEnd = std::min(Site + 0xA0, GameEnd);
-        for (uintptr_t At = Site + sizeof(Prologue) + 2; At + 5 <= BodyEnd; ++At)
+        bool bHasStateCycle = false;
+        for (uintptr_t At = Site + FullWidth; At + 2 <= BodyEnd; ++At)
         {
-            if (*reinterpret_cast<const uint8_t*>(At) != 0xE8)
+            if (*reinterpret_cast<const uint8_t*>(At) == 0x24 && *reinterpret_cast<const uint8_t*>(At + 1) == 0x03)
             {
-                continue;
-            }
-            const uintptr_t CallTarget = At + 5 + *reinterpret_cast<const int32_t*>(At + 1);
-            if (CallTarget < GameBegin || CallTarget + 5 > GameEnd)
-            {
-                continue;
-            }
-            if (*reinterpret_cast<const uint8_t*>(CallTarget) != 0xE9)
-            {
-                continue;
-            }
-            const uintptr_t JmpTarget = CallTarget + 5 + *reinterpret_cast<const int32_t*>(CallTarget + 1);
-            if (JmpTarget >= PackerBegin && JmpTarget < PackerEnd)
-            {
-                ++PackerCalls;
+                bHasStateCycle = true;
+                break;
             }
         }
-
-        if (PackerCalls < 2)
+        if (!bHasStateCycle)
         {
             continue;
         }
 
-        uint8_t* const Je = reinterpret_cast<uint8_t*>(Site + sizeof(Prologue));
+        uint8_t* const Je = reinterpret_cast<uint8_t*>(Site + sizeof(PrologueA) - 1);
         DWORD Protection = 0;
         if (VirtualProtect(Je, 1, PAGE_EXECUTE_READWRITE, &Protection))
         {
@@ -759,8 +757,7 @@ int32_t Packed::NeutralizePeriodicCheckers()
             VirtualProtect(Je, 1, Protection, &Protection);
             FlushInstructionCache(GetCurrentProcess(), Je, 1);
             ++Patched;
-            Log::Info(L"Packed exe: the packer's periodic code checker at +0x{:X} ({} calls into the packer's section) is neutralised",
-                Site - Finder::ImageBase(), PackerCalls);
+            Log::Info(L"Packed exe: the packer's periodic code checker at +0x{:X} is neutralised", Site - Finder::ImageBase());
         }
     }
 

@@ -27150,7 +27150,9 @@ std::vector<uint8_t*> Finder::WeaponUpgradeConsumeItemsCostCalls(void** UpgradeA
         const uintptr_t Grant = Direct[Index].second == Direct[Index + 1].second && Direct[Index].second == Direct[Index + 2].second
             ? FindInstructionInRange(Last, Last + 0x40, { 0xFF, 0x90 }) : 0;
         if (Grant && *reinterpret_cast<const int32_t*>(Grant + 2) == Natives::ABuildingItemCollectorActor_GrantOutputIndex * static_cast<int32_t>(sizeof(void*))
-            && FindInstructionInRange(Direct[Index].first - 0x10, Direct[Index].first, { 0x49, 0x8D, 0x56, 0x18 }))
+            // 16.20 (CL-15987165 0x4703994) has the row in r15: lea rdx, [r15+18h].
+            && (FindInstructionInRange(Direct[Index].first - 0x10, Direct[Index].first, { 0x49, 0x8D, 0x56, 0x18 })
+                || FindInstructionInRange(Direct[Index].first - 0x10, Direct[Index].first, { 0x49, 0x8D, 0x57, 0x18 })))
         {
             Calls = { reinterpret_cast<uint8_t*>(Direct[Index].first), reinterpret_cast<uint8_t*>(Direct[Index + 1].first), reinterpret_cast<uint8_t*>(Last) };
             Log::Info(L"Finder: ABuildingItemWeaponUpgradeActor::ConsumeItems (0x{:X}) reads the costs with 3 calls, the first at 0x{:X}, and takes nothing", ConsumeItems - Finder::ImageBase(),

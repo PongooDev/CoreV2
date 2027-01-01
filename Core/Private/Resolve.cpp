@@ -37088,7 +37088,9 @@ bool Finder::ResolvePhoebeLootLive(void** PickUpLootVTable, void** ServiceVTable
         }
         else
         {
-            Log::Info(L"Finder: the bot controller's death drop not found ({} candidates), Epic's bots drop nothing", Matches);
+            // 16.00 (CL-15685441) has it inlined: AFortAthenaAIBotController::HookDropInventoryItemsOnDeath takes the drop's own calls and
+            // says so when they aren't found.
+            Log::Info(L"Finder: the bot controller's death drop {} ({} candidates)", Finder::HasColdPieces() ? L"has no call left, its callers are taken instead" : L"not found, Epic's bots drop nothing", Matches);
         }
     }
 
@@ -37117,7 +37119,8 @@ bool Finder::ResolvePhoebeLootLive(void** PickUpLootVTable, void** ServiceVTable
         }
         else if (DropLootOnDeath)
         {
-            Log::Info(L"Finder: AFortAthenaAIBotController::DropLootOnDeath's loot tier call not found ({} candidates), AI drops only what it carried", Matches);
+            Log::Info(L"Finder: AFortAthenaAIBotController::DropLootOnDeath's loot tier call {} ({} candidates)",
+                Finder::HasColdPieces() ? L"isn't in this build, SpawnLootTiersOnDeath runs after it" : L"not found, AI drops only what it carried", Matches);
         }
     }
 

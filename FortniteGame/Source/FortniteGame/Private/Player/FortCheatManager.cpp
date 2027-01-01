@@ -17,9 +17,11 @@
 #include "Athena/AthenaMarkerComponent.h"
 #include "Athena/FortAthenaExitCraft.h"
 #include "Athena/FortAthenaMapInfo.h"
+#include "Athena/FortAthenaVehicle.h"
 #include "Athena/FortControllerComponent_IndicatedActorManagement.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
+#include "Athena/FortHoagieVehicle.h"
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/FortPlayerPawnAthena.h"
 #include "Athena/FortPlaylistAthena.h"
@@ -119,6 +121,7 @@
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
 #include "UObject/WeakObjectPtr.h"
+#include "Vehicles/FortCharacterVehicle.h"
 #include "Weapons/FortWeapon.h"
 #include "Templates/Tuple.h"
 
@@ -994,6 +997,7 @@ static constexpr FCoreCheat CoreCheats[] = {
     { L"Match", L"BringDownWall", L"bringdownwall", L"Food Fight: the barrier comes down", ECheatMode::BattleRoyale },
     { L"Match", L"CheatMountExitVan", L"cheatmountexitvan", L"The Getaway: to the nearest van", ECheatMode::BattleRoyale },
     { L"Match", L"SetVehicleFuel", L"setvehiclefuel <amount>", L"the fuel of the car you're in", ECheatMode::BattleRoyale },
+    { L"Match", nullptr, L"vehiclespeed <multiplier | reset>", L"the top speed of the vehicle you're in", ECheatMode::BattleRoyale },
     { L"Match", L"TeleportToBountyTarget", L"teleporttobountytarget", L"next to the player you hunt for a bounty", ECheatMode::BattleRoyale },
     { L"Match", L"Collection_ShowNpcCount", L"collection_shownpccount", L"how many characters you have met", ECheatMode::BattleRoyale },
     { L"Storm", L"SetSafeZoneLocationToPlayer", L"safezonelocationtoplayer", L"storm closes on you", ECheatMode::BattleRoyale },
@@ -9409,6 +9413,77 @@ void UFortCheatManager::SetVehicleFuel(float FuelAmount)
     }
     Car->SetFuel(FMath::Clamp(FuelAmount, 0.0f, Car->GetFuelCapacity()));
     Reply(FString::Printf(TEXT("Your car has %.0f of %.0f fuel"), Car->GetFuel(), Car->GetFuelCapacity()));
+#endif
+}
+
+void UFortCheatManager::VehicleSpeed(const FString& Arguments)
+{
+#if WITH_SERVER_CODE
+    constexpr float MaxMultiplier = 20.0f;
+    const FString Word = Trim(Arguments).ToLower();
+    const bool bReset = Word.Equals(TEXT("reset")) || Word.Equals(TEXT("off"));
+    const TOptional<float> Multiplier = bReset ? TOptional<float>(1.0f) : ParseMultiplier(Word, MaxMultiplier);
+    APawn* const Pawn = LivePawnOf(GetPlayerController());
+    AFortPlayerPawn* const PlayerPawn = Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(Pawn));
+    const FString Done = bReset ? FString(TEXT("The vehicle has its own top speed again"))
+        : FString::Printf(TEXT("The vehicle's top speed is %.2fx its own (vehiclespeed reset: its own again)"), Multiplier.Get(1.0f));
+    const FString Usage = FString::Printf(TEXT("Usage: vehiclespeed <0.05-%.0f | reset>, \"vehiclespeed 2\" doubles the top speed of the vehicle you're in"), MaxMultiplier);
+
+    // The B.R.U.T.E. is the driver's pawn and walks by its movement set, as in "speed".
+    if (PlayerPawn && AFortCharacterVehicle::StaticClass() && PlayerPawn->IsA(AFortCharacterVehicle::StaticClass()))
+    {
+        if (!Multiplier || !AFortPawn::FindStaticFunction_SetMovementSpeedMultiplier())
+        {
+            Reply(Multiplier ? FString(TEXT("This build's game has no speed the server can set for this vehicle")) : Usage);
+            return;
+        }
+        SetPlayerSpeedMultiplier(PlayerPawn, Multiplier.GetValue());
+        UE_LOG(LogFortCheats, Log, TEXT("VehicleSpeed: %s drives %s at %.2fx"), *GetNameSafe(GetPlayerController()), *PlayerPawn->GetName(), Multiplier.GetValue());
+        Reply(Done);
+        return;
+    }
+
+    AFortAthenaVehicle* const Vehicle = PlayerPawn && AFortAthenaVehicle::StaticClass() ? Cast<AFortAthenaVehicle>(reinterpret_cast<UObject*>(PlayerPawn->GetVehicleActor())) : nullptr;
+    if (!Vehicle)
+    {
+        Reply(Multiplier ? FString(TEXT("vehiclespeed needs you in a vehicle")) : Usage);
+        return;
+    }
+    // The driver's game drives the vehicle, so only what replicates to it counts: VehicleAttributes, by whose TopSpeedScale both
+    // sides multiply the gear's top speed (16.00 0x42711A4) and a plane's (0x425C9D4). Nothing else of the vehicle's speed
+    // replicates: its configs are each game's own class defaults, and the Choppa flies by its own alone.
+    static const FName TopSpeedScale(L"TopSpeedScale");
+    const TOptional<float> Current = Vehicle->GetVehicleAttribute(TopSpeedScale);
+    if (!Current)
+    {
+        Reply(TEXT("This build's game takes no top speed from the server: vehiclespeed needs a later build"));
+        return;
+    }
+    if (AFortHoagieVehicle::StaticClass() && Vehicle->IsA(AFortHoagieVehicle::StaticClass()))
+    {
+        Reply(TEXT("The Choppa flies at its own game's speed: the server can't set it"));
+        return;
+    }
+    if (!Multiplier)
+    {
+        Reply(FString::Printf(TEXT("The vehicle's top speed is %.2fx its own. %s"), Current.GetValue(), *Usage));
+        return;
+    }
+    // The set's too, which an effect on the vehicle (ice) writes back from.
+    UProperty* const SetProperty = FindReflected(Vehicle->GetClass(), L"VehicleMovementSet", CASTCLASS_UObjectProperty);
+    UObject* const MovementSet = SetProperty ? *SetProperty->ContainerPtrToValuePtr<UObject*>(Vehicle) : nullptr;
+    UProperty* const Attribute = MovementSet ? FindReflected(MovementSet->GetClass(), L"TopSpeedScale", CASTCLASS_UStructProperty) : nullptr;
+    if (Attribute && Attribute->ElementSize >= FGameplayAttributeData::StaticStruct()->GetPropertiesSize())
+    {
+        FGameplayAttributeData& Data = *Attribute->ContainerPtrToValuePtr<FGameplayAttributeData>(MovementSet);
+        Data.BaseValue = Multiplier.GetValue();
+        Data.CurrentValue = Multiplier.GetValue();
+    }
+    Vehicle->SetVehicleAttribute(TopSpeedScale, Multiplier.GetValue());
+    Vehicle->ForceNetUpdate();
+    UE_LOG(LogFortCheats, Log, TEXT("VehicleSpeed: %s's %s has TopSpeedScale %.2f (was %.2f)"), *GetNameSafe(GetPlayerController()), *Vehicle->GetName(),
+        Vehicle->GetVehicleAttribute(TopSpeedScale).Get(0.0f), Current.GetValue());
+    Reply(Done);
 #endif
 }
 

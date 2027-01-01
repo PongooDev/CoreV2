@@ -311,6 +311,16 @@ void AFortAthenaVehicle::SetVehicleAttribute(const FName& AttributeName, float V
     }
 }
 
+TOptional<float> AFortAthenaVehicle::GetVehicleAttribute(const FName& AttributeName) const
+{
+    const UProperty* const Property = HasVehicleAttributes() ? FReplicatedAthenaVehicleAttributes::StaticStruct()->FindPropertyByName(AttributeName) : nullptr;
+    if (!Property || Property->ElementSize != sizeof(float))
+    {
+        return {};
+    }
+    return *reinterpret_cast<const float*>(reinterpret_cast<const uint8_t*>(&GetMember_VehicleAttributes()) + Property->GetOffset_ForInternal());
+}
+
 // The material each wheel's last trace hit (null in the air), as of the driver's last state.
 static TMap<FWeakObjectPtr, TArray<FWeakObjectPtr>> WheelMaterials;
 

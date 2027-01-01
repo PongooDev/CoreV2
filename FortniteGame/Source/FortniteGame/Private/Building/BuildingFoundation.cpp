@@ -329,6 +329,27 @@ DEFINE_FUNCTION(ABuildingFoundation::execSetDynamicFoundationEnabled)
     P_NATIVE_END;
 }
 
+static UFunction::FNativeFuncPtr OnLevelStreamedInOG = nullptr;
+
+// 12.21 to 16.10 (15.30 0x23F4AA3) read each ChildSpawnedLODActors entry's ActorFName without a null check, and garbage
+// collection nulls the entry of a destroyed stand-in: the client crashes (#1298). 21.40 (0x149535DA0) skips a null entry.
+DEFINE_FUNCTION(ABuildingFoundation::execOnLevelStreamedIn)
+{
+    static_cast<ABuildingFoundation*>(Context)->ChildSpawnedLODActors.RemoveAll([](const AFortHLODSMActor* StandIn) { return !StandIn; });
+    OnLevelStreamedInOG(Context, TheStack, RESULT_PARAM);
+}
+
+void ABuildingFoundation::HookClientNatives()
+{
+    UFunction* const Function = FindStaticFunction_OnLevelStreamedIn();
+    if (!OnLevelStreamedInOG && Function && Member_ChildSpawnedLODActors.IsAvailable())
+    {
+        OnLevelStreamedInOG = Function->GetNativeFunc();
+        Function->SetNativeFunc(&execOnLevelStreamedIn);
+        UE_LOG(LogFortBuilding, Log, TEXT("Hook ABuildingFoundation::OnLevelStreamedIn: native"));
+    }
+}
+
 void ABuildingFoundation::HookNatives()
 {
 #if WITH_SERVER_CODE

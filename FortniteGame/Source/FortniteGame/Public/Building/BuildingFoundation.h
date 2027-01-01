@@ -59,6 +59,7 @@ class ABuildingFoundation : public ABuildingSMActor
     DefineUFunction(OnRep_FoundationEnabled)
     DefineUFunction(OnRep_FoundationEnabledState)
     DefineUFunction(OnRep_DynamicFoundationRepData)
+    DefineUFunction(OnLevelStreamedIn)
 
 public:
     // The streamed level's package (/Temp/Game/Athena/Maps/POI/Athena_POI_City_001_43); None until it streams.
@@ -141,4 +142,10 @@ public:
     // From 6.00: SetDynamicFoundationTransform's native, and from 6.20 SetDynamicFoundationEnabled's, where the build's
     // is the empty stub. Nothing on older builds.
     static void HookNatives();
+
+    // The HLOD stand-ins of the plots in this plot's level.
+    DefineUProperty(TArray<class AFortHLODSMActor*>, ChildSpawnedLODActors)
+    // Client only: OnLevelStreamedIn's missing null check.
+    static void HookClientNatives();
+    DECLARE_FUNCTION(execOnLevelStreamedIn);
 };

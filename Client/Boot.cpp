@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Boot.h"
+#include "Building/BuildingFoundation.h"
 #include "Building/BuildingSMActor.h"
 #include "Configuration.h"
 #include "CrashLog.h"
@@ -125,6 +126,7 @@ static void Start()
         UFortCheatManager::StartInfiniteMagazineView();
         UFortCheatManager::StartSpeedView();
         ABuildingSMActor::HookClientVTables();
+        ABuildingFoundation::HookClientNatives();
     });
 
     Log::Info(L"Core Client startup complete");

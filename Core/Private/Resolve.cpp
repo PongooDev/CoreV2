@@ -26107,6 +26107,7 @@ uint8_t* Finder::SpawnBotConfigureCall(uint8_t OverrideMask)
     // 16.00 (CL-15685441) SpawnBot 0x4366DDC makes the local loadout at 0x4367A43 and has nothing left that fills it. What follows
     // (0x4367ADC): mov al, cl; and al, 8 (bOverrideCharacterCustomization); neg al; lea rax, [the loadout]; sbb r13, r13; and r13, rax,
     // which goes to the configure step 0x4362804 in r9 (call 0x4367B4F), with the BotData as its 16th argument: mov [rsp+78h], rbx.
+    // 16.10 (CL-15913292, SpawnBot 0x4469CBC, call 0x446A6C2): the BotData is in r14, the loadout goes over the stack.
     UFunction* const SpawnBot = OverrideMask && Finder::HasColdPieces() ? FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortServerBotManagerAthena:SpawnBot") : nullptr;
     const uintptr_t ExecCall = SpawnBot ? reinterpret_cast<uintptr_t>(Finder::ImplementationCall(SpawnBot)) : 0;
     const uintptr_t Implementation = ExecCall && Byte(ExecCall) == 0xE8 ? Finder::RelativeTarget(ExecCall, 1, 5) : 0;
@@ -26124,7 +26125,7 @@ uint8_t* Finder::SpawnBotConfigureCall(uint8_t OverrideMask)
         bool bPassesBotData = false;
         for (uintptr_t At = Site - 0x48; At + 5 <= Site && !bPassesBotData; ++At)
         {
-            bPassesBotData = Byte(At) == 0x48 && Byte(At + 1) == 0x89 && (Byte(At + 2) & 0xC7) == 0x44 && Byte(At + 3) == 0x24 && Byte(At + 4) == 0x78;
+            bPassesBotData = (Byte(At) & 0xFB) == 0x48 && Byte(At + 1) == 0x89 && (Byte(At + 2) & 0xC7) == 0x44 && Byte(At + 3) == 0x24 && Byte(At + 4) == 0x78;
         }
         bool bChoosesLoadout = false;
         for (uintptr_t At = Site - 0x90; bPassesBotData && At + 4 <= Site && !bChoosesLoadout; ++At)

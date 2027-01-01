@@ -2207,6 +2207,8 @@ namespace Natives
     // (8.40 0xEA91B0), the one callee of the Fill mutator's OnPlaylistLoaded native (0xFE9F00) that starts by writing its
     // float argument to CapHeight ("movss dword ptr [rcx+708h], xmm1").
     inline void (*ABuildingFillFloor_SetCapHeight)(void* This, float NewCapHeight, bool bUpdateSpeedToPreserveTime) = nullptr;
+    // 16.00 on, where SetCapHeight is inlined: what it does after writing CapHeight (0x449B45C).
+    inline void (*ABuildingFillFloor_UpdateForCapHeight)(void* This) = nullptr;
 
     // From 3.5 (vending machines), Finder::ResolveItemCollectorSelectionSetupLive, off the collector's BeginPlay (6.21
     // slot 0x5F, 0xD52510): FinishItemSelectionSetup (6.21 0xD5B380), the client half the builds keep: it unbinds the

@@ -168,7 +168,7 @@ bool AAthenaFillFloor::HasSetCapHeight()
 {
 #if WITH_SERVER_CODE
     // CapHeight follows FloorZ (8.40 FloorZ +0x704, CapHeight +0x708; 21.40 +0xA6C, +0xA70).
-    return Natives::ABuildingFillFloor_SetCapHeight
+    return Natives::ABuildingFillFloor_SetCapHeight || Natives::ABuildingFillFloor_UpdateForCapHeight
         || (StaticClass() && Member_FloorZ.IsAvailable() && Finder::ResolveFillFloorSetCapHeightLive(Member_FloorZ.GetOffsetChecked() + static_cast<int32_t>(sizeof(float))));
 #else
     return false;
@@ -181,6 +181,16 @@ bool AAthenaFillFloor::SetCapHeight(float NewCapHeight, bool bUpdateSpeedToPrese
     if (!HasSetCapHeight())
     {
         return false;
+    }
+    if (!Natives::ABuildingFillFloor_SetCapHeight)
+    {
+        // CapHeight follows FloorZ.
+        (&GetMember_FloorZ())[1] = NewCapHeight;
+        if (bUpdateSpeedToPreserveTime)
+        {
+            Natives::ABuildingFillFloor_UpdateForCapHeight(this);
+        }
+        return true;
     }
     Natives::ABuildingFillFloor_SetCapHeight(this, NewCapHeight, bUpdateSpeedToPreserveTime);
     return true;

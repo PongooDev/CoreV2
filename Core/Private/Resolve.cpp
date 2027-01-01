@@ -13681,6 +13681,28 @@ bool Finder::ResolveFillFloorSetCapHeightLive(int32_t CapHeightOffset)
             ++Matches;
         }
     }
+    // 16.00 (CL-15685441) has it inlined into OnPlaylistLoaded (0x43BD422): movss dword ptr [rax+CapHeight], xmm0; mov rcx,
+    // [rbx+LavaFloor]; call 0x449B45C, which puts a floor that doesn't move on its way to the new height. The part for a moving floor
+    // is gone from the build.
+    if (Matches == 0 && Finder::HasColdPieces() && IsInText(PlaylistLoaded))
+    {
+        uintptr_t Update = 0;
+        for (const auto& [Site, Target] : Finder::DecodedDirectCalls(PlaylistLoaded))
+        {
+            if (FindInstruction(Site - 15, Site, { 0xF3, 0x0F, 0x11, 0x80, Offset[0], Offset[1], Offset[2], Offset[3], 0x48, 0x8B, 0x8B, -1, -1, -1, -1 }))
+            {
+                Update = Update ? UINTPTR_MAX : Target;
+            }
+        }
+        if (Update && Update != UINTPTR_MAX)
+        {
+            Natives::ABuildingFillFloor_UpdateForCapHeight = reinterpret_cast<decltype(Natives::ABuildingFillFloor_UpdateForCapHeight)>(Update);
+            bResolved = true;
+            Log::Info(L"Finder: ABuildingFillFloor::SetCapHeight is inlined into the Fill mutator's OnPlaylistLoaded 0x{:X}, its rest is 0x{:X} (CapHeight +0x{:X})", PlaylistLoaded - Finder::ImageBase(),
+                Update - Finder::ImageBase(), CapHeightOffset);
+            return true;
+        }
+    }
     if (Matches != 1)
     {
         Log::Error(L"Finder: ABuildingFillFloor::SetCapHeight not found ({} callees of the Fill mutator's OnPlaylistLoaded 0x{:X} write CapHeight +0x{:X} first), Deep Fried's lava won't stop under the restaurants",

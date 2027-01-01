@@ -512,7 +512,8 @@ namespace Finder
     // wave data's overrides (8.20 0x11CC6D0: nine calls of 0x11CD310). False (logged once) where it isn't found.
     bool ResolveEncounterOverrideCategoryLive();
     // From 8.40 (Food Fight: Deep Fried): Natives::ABuildingFillFloor_SetCapHeight, off the Fill mutator's OnPlaylistLoaded
-    // native. CapHeightOffset is the floor's unreflected CapHeight. False (logged once) where it isn't found.
+    // native, or from 16.00 on Natives::ABuildingFillFloor_UpdateForCapHeight. CapHeightOffset is the floor's unreflected CapHeight.
+    // False (logged once) where neither is found.
     bool ResolveFillFloorSetCapHeightLive(int32_t CapHeightOffset);
     // The floor's NumStepsToUse where the build doesn't reflect it (8.40 to 10.40): off SetCapHeight, which has to be
     // found first. 0 (logged once) where it isn't found.

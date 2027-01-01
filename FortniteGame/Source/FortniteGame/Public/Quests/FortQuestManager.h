@@ -301,6 +301,8 @@ public:
     UFortQuestItem* GetQuestWithDefinition(UFortQuestItemDefinition* Definition);
     bool HasActiveQuest(UFortQuestItemDefinition* Definition);
     bool HasCompletedTransientQuest(const UFortItemDefinition* Definition);
+    // Server, Core's: UFortControllerComponent_TransientQuests has given the quest.
+    void HandleTransientQuestGranted(const UFortItemDefinition* QuestDefinition);
     // Server, Battle Royale: whether stat events may move the challenges now, which they don't while the match is still
     // on the warmup island (#475).
     bool CanMakeQuestProgression() const;

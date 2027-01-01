@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ConversationNode.h"
+#include "Conversation/FortControllerEffect.h"
 #include "GameplayTagContainer.h"
 #include "Reflection.h"
 
@@ -43,6 +44,18 @@ class UFortConversationRequirement_AllSlottedQuestPrerequisitesCompleted : publi
 
 public:
     DefineUProperty(int32_t, QuestSlot)
+
+    EConversationRequirementResult IsRequirementSatisfied_Implementation(const FConversationContext& Context) const;
+};
+
+// A condition of a participant's controller. 16.10's Spire quests (Shared_Conversation_TheSpire_*) ask for their quests with it.
+class UFortConversationRequirement_ControllerRequirement : public UConversationRequirementNode
+{
+    DefineUnrealClass(UFortConversationRequirement_ControllerRequirement, FortniteGame)
+
+public:
+    DefineUProperty(FGameplayTag, ParticipantID)
+    DefineUProperty(UFortControllerRequirement*, Requirement)
 
     EConversationRequirementResult IsRequirementSatisfied_Implementation(const FConversationContext& Context) const;
 };

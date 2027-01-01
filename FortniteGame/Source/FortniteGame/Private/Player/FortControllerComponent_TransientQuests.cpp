@@ -61,6 +61,11 @@ void UFortControllerComponent_TransientQuests::GrantTransientQuest(const UFortIt
         UFortMcpCollectableCharacter::SavePlayerQuestUpdate(Cast<AFortPlayerController>(reinterpret_cast<UObject*>(GetOwner())), Character->GameplayTag, ESavePlayerQuestUpdate::GetQuestGiven());
     }
     UE_LOG(LogFortQuest, Log, TEXT("Quests: %s is given %s"), *GetOwner()->GetName(), *QuestDefAthenaToGrant->GetName());
+    const AFortPlayerController* const Player = Cast<AFortPlayerController>(reinterpret_cast<UObject*>(GetOwner()));
+    if (UFortQuestManager* const QuestManager = Player ? Player->GetQuestManager(ESubGame::GetAthena()) : nullptr)
+    {
+        QuestManager->HandleTransientQuestGranted(QuestDefAthenaToGrant);
+    }
 #endif
 }
 

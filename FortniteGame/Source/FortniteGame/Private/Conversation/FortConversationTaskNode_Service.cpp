@@ -624,6 +624,21 @@ FConversationTaskResult UFortConversationTaskNode_GrantQuest::ExecuteTaskNode_Im
     return AdvanceConversation();
 }
 
+// The node names no quest: the event goes to every quest that is ready (SendStatEventToQuests). Without a quest manager the
+// build's aborts.
+FConversationTaskResult UFortConversationTaskNode_TurnInQuest::ExecuteTaskNode_Implementation(const FConversationContext& Context) const
+{
+    const AFortPlayerControllerAthena* const Player = GetPlayer(Context);
+    UFortQuestManager* const QuestManager = Player ? Player->GetQuestManager(ESubGame::GetAthena()) : nullptr;
+    if (!QuestManager)
+    {
+        return FConversationTaskResult();
+    }
+    QuestManager->SendNamedStatEvent(L"AthenaTurnInQuest", reinterpret_cast<UObject*>(UFortConversationContextLibrary::GetParticipantActorNPC(Context)), FGameplayTagContainer(), FGameplayTagContainer(), 1, false);
+    UE_LOG(LogFortConversation, Log, TEXT("%s turns in what is ready"), *Player->GetName());
+    return AdvanceConversation();
+}
+
 TArray<AActor*> UFortConversationTaskNode_FindActorByClass::GetFoundActors(const FConversationContext& Context, FFindActorByClassData& OutFilterData) const
 {
     using FGetFoundActors = TArray<AActor*>* (*)(const UFortConversationTaskNode_FindActorByClass*, TArray<AActor*>*, const FConversationContext&, FFindActorByClassData*);

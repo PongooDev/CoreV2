@@ -2954,6 +2954,60 @@ static void UpdatePetResponses(AFortPlayerController* PlayerController, uint8_t 
     }
 }
 
+static void ReportTransientQuest(UFortQuestManager* QuestManager, const UFortItemDefinition* Definition, const TCHAR* What, const FString& Counts)
+{
+    const FString AccountId = AthenaAccountIdOf(QuestManager);
+    if (!AccountId.IsEmpty())
+    {
+        const FGuid Id = FGuid::NewGuid();
+        AFortGameModeAthena::SendPlayerProgress(What, FString::Printf(TEXT("/fortnite/api/game/v2/profile/%s/dedicated_server/UpdateQuests?profileId=athena&rvn=-1"), *AccountId),
+            FString::Printf(TEXT("{\"build\":%u,\"reportId\":\"%08X%08X%08X%08X\",\"advance\":[],\"grantedTransientQuests\":[{\"templateId\":\"Quest:%s\",\"objectives\":[%s]}]%s}"), Packed::Changelist(), Id.A, Id.B, Id.C, Id.D,
+                *EscapeJsonString(Definition->GetName()), *Counts, *AFortGameModeAthena::MatchSourceJson()));
+    }
+}
+
+// A quest given in the match that no match can do: its objectives listen to none of the gameplay's events (16.10's
+// quest_s16_tower_q07pre, which counts the quests the profile completes). The profile goes on with it.
+void UFortQuestManager::HandleTransientQuestGranted(const UFortItemDefinition* QuestDefinition)
+{
+    UFortQuestItemDefinitionObjectives* const Definition = Cast<UFortQuestItemDefinitionObjectives>(const_cast<UFortItemDefinition*>(QuestDefinition));
+    if (!Definition || !FFortMcpQuestObjectiveInfo::HasInlineObjectiveStats())
+    {
+        return;
+    }
+    const uint8_t NumGameplayEvents = EFortQuestObjectiveStatEvent::GetNumGameplayEvents();
+    bool bHasStats = false;
+    bool bHasGameplayStat = false;
+    TStructArray<FFortMcpQuestObjectiveInfo>& Objectives = Definition->Objectives;
+    for (int32_t Index = 0; Index < Objectives.Num(); ++Index)
+    {
+        ForEachInlineStatType(Objectives[Index], [&](uint8_t Type)
+        {
+            bHasStats = true;
+            bHasGameplayStat |= Type < NumGameplayEvents;
+        });
+    }
+    if (bHasStats && !bHasGameplayStat)
+    {
+        UE_LOG(LogFortQuest, Log, TEXT("Quests: %s goes on in the profile"), *Definition->GetName());
+        ReportTransientQuest(this, Definition, TEXT("A quest given for the profile"), FString());
+    }
+}
+
+// As the build's own reading (16.10 CL-15913292 0x4B110A4, UFortControllerRequirement_HasQuestToTurnIn's): every objective but
+// the one of the event is done.
+static bool IsReadyToTurnIn(UFortQuestItem* Quest, UFortQuestItemDefinitionObjectives* Definition)
+{
+    const int32_t CompletionCount = UFortQuestItemDefinitionObjectives::HasObjectiveCompletionCount() ? static_cast<int32_t>(Definition->ObjectiveCompletionCount) : 0;
+    const TArray<UFortQuestObjectiveInfo*>& Objectives = Quest->Objectives;
+    int32_t Completed = 0;
+    for (const UFortQuestObjectiveInfo* const Objective : Objectives)
+    {
+        Completed += Objective && Objective->AchievedCount >= Objective->RequiredCount ? 1 : 0;
+    }
+    return Completed >= (CompletionCount > 0 ? CompletionCount : Objectives.Num()) - 1;
+}
+
 // An objective of a quest given in the match is done. With the quest done too, its reward is paid and the backend told: what the
 // quest counts for in the profile (its hidden token) is the backend's. Best guess at the place, as Epic's end of such a quest
 // (UFortMcpProfileAthena::EndBattleRoyaleGameV2's GrantedTransientQuests) has no caller in the build.
@@ -3003,14 +3057,7 @@ static void HandleTransientQuestObjectiveCompleted(UFortQuestManager* QuestManag
     {
         InventoryService->PayGlobalCurrency(Bars);
     }
-    const FString AccountId = AthenaAccountIdOf(QuestManager);
-    if (!AccountId.IsEmpty())
-    {
-        const FGuid Id = FGuid::NewGuid();
-        AFortGameModeAthena::SendPlayerProgress(TEXT("A quest given in the match"), FString::Printf(TEXT("/fortnite/api/game/v2/profile/%s/dedicated_server/UpdateQuests?profileId=athena&rvn=-1"), *AccountId),
-            FString::Printf(TEXT("{\"build\":%u,\"reportId\":\"%08X%08X%08X%08X\",\"advance\":[],\"grantedTransientQuests\":[{\"templateId\":\"Quest:%s\",\"objectives\":[%s]}]%s}"), Packed::Changelist(), Id.A, Id.B, Id.C, Id.D,
-                *EscapeJsonString(Definition->GetName()), *Counts, *AFortGameModeAthena::MatchSourceJson()));
-    }
+    ReportTransientQuest(QuestManager, Definition, TEXT("A quest given in the match"), Counts);
 }
 
 // 1.9.1 0x8CAC40 (SendStatEventWithTags): every active quest's objectives of its current stage that listen to the
@@ -3071,6 +3118,8 @@ static void SendStatEventToQuests(UFortQuestManager* This, const void* CustomSta
     bool bConditionsMade = false;
     static FCaseSensitiveStringSet ReportedConditions;
     static const uint8_t TimeElapsed = EFortQuestObjectiveStatEvent::StaticEnumInfo().FindValue(L"TimeElapsed");
+    static const uint8_t TurnInQuest = EFortQuestObjectiveStatEvent::StaticEnumInfo().FindValue(L"AthenaTurnInQuest");
+    const bool bTurnInQuest = !bCustom && TurnInQuest != Reflection::InvalidEnumValue && Type == TurnInQuest;
     TArray<FName>* UpdatedThisMatch = nullptr;
 
     TArray<FName> Processed;
@@ -3087,7 +3136,7 @@ static void SendStatEventToQuests(UFortQuestManager* This, const void* CustomSta
         const uint8_t State = Quest ? static_cast<uint8_t>(Quest->quest_state) : static_cast<uint8_t>(EFortQuestState::GetCompleted());
         UFortQuestItemDefinitionObjectives* Definition = State == static_cast<uint8_t>(EFortQuestState::GetCompleted()) || State == static_cast<uint8_t>(EFortQuestState::GetClaimed()) ? nullptr
             : Cast<UFortQuestItemDefinitionObjectives>(Quest->GetQuestDefinition());
-        if (!Definition)
+        if (!Definition || (bTurnInQuest && !IsReadyToTurnIn(Quest, Definition)))
         {
             continue;
         }

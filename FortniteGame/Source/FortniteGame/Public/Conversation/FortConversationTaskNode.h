@@ -178,6 +178,15 @@ public:
     DefineUProperty(TAssetPtr<UFortItemDefinition>, QuestToGrantPtr)
 };
 
+// The player hands in the quest whose only objective left is this (from 16.00, first used by 16.10's Spire quests).
+class UFortConversationTaskNode_TurnInQuest : public UFortConversationTaskNode
+{
+    DefineUnrealClass(UFortConversationTaskNode_TurnInQuest, FortniteGame)
+
+public:
+    FConversationTaskResult ExecuteTaskNode_Implementation(const FConversationContext& Context) const;
+};
+
 // Intel: a price and what it finds.
 struct FFindActorByClassData
 {

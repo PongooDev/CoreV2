@@ -112,7 +112,7 @@ static bool IsConstantRequirement(void* Function)
 }
 
 template <class T>
-static void RestoreExecuteTaskNode(const wchar_t* Name, int32_t Index)
+static void RestoreExecuteTaskNode(const wchar_t* Name, int32_t Index, uintptr_t MaxStrippedSize = 0x20)
 {
     void** const VTable = GetVTable(T::StaticClass());
     void** const Base = GetVTable(UConversationTaskNode::StaticClass());
@@ -124,7 +124,7 @@ static void RestoreExecuteTaskNode(const wchar_t* Name, int32_t Index)
     // 0x2465CB0: 0x1A bytes).
     const uintptr_t Function = reinterpret_cast<uintptr_t>(VTable[Index]);
     const uintptr_t End = Finder::FunctionEnd(Function);
-    if (VTable[Index] != Base[Index] && (End <= Function || End - Function > 0x20))
+    if (VTable[Index] != Base[Index] && (End <= Function || End - Function > MaxStrippedSize))
     {
         UE_LOG(LogFortConversation, Log, TEXT("Finder: %s is the build's own, left alone"), Name);
         return;
@@ -183,6 +183,8 @@ void UFortConversationTaskNode::HookVTables()
     // The two that say which quest; the class between them is abstract.
     RestoreExecuteTaskNode<UFortConversationTaskNode_GrantStaticQuest>(L"UFortConversationTaskNode_GrantStaticQuest::ExecuteTaskNode_Implementation", ExecuteIndex);
     RestoreExecuteTaskNode<UFortConversationTaskNode_GrantSlottedQuest>(L"UFortConversationTaskNode_GrantSlottedQuest::ExecuteTaskNode_Implementation", ExecuteIndex);
+    // What is left of it (16.10 CL-15913292 0x467DD1C) finds the player's quest manager and advances the conversation.
+    RestoreExecuteTaskNode<UFortConversationTaskNode_TurnInQuest>(L"UFortConversationTaskNode_TurnInQuest::ExecuteTaskNode_Implementation", ExecuteIndex, 0x80);
 
     // Hire, upgrade and intel keep their own conditions; these two answer a constant.
     if (IsConstantRequirement(SellItem[RequirementIndex]))

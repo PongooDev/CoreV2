@@ -26104,6 +26104,32 @@ uint8_t* Finder::DropCarriedObjectDropHeldObjectCall()
     return reinterpret_cast<uint8_t*>(Found);
 }
 
+uint8_t* Finder::DropCarriedObjectGetHeldObjectCall()
+{
+    // 16.00 (CL-15685441): the empty DropHeldObject is inlined into nothing, so DropCarriedObject (0x4999B4C) ends in "mov rcx,
+    // rbx; call GetHeldObjectComponentAttachedToPlayer" (0x4999BFC) and its epilogue. The getter is inlined in its own exec, so
+    // the function is followed from the drop RPC: exec 0x4E3614C, _Implementation 0x49BA5CC "mov rax, [rcx]; jmp [rax+1698h]".
+    void** const VTable = CdoVTable(L"/Script/FortniteGame.FortPlayerController");
+    const int32_t Implementation = VTable && Finder::HasColdPieces() ? Finder::ImplementationIndex(FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortPlayerController:ServerDropCarriedObject")) : -1;
+    const uintptr_t Thunk = Implementation >= 0 ? reinterpret_cast<uintptr_t>(VTable[Implementation]) : 0;
+    const uintptr_t Jump = IsInText(Thunk) ? FindVirtualCall(Thunk, Thunk + 0x10) : 0;
+    const int32_t Slot = Jump && (Byte(Jump + 1) & 0x38) == 0x20 ? VirtualSlot(Jump) : -1;
+    const uintptr_t Entry = Slot > 0 && Slot < MaxVTableSlots() ? reinterpret_cast<uintptr_t>(VTable[Slot]) : 0;
+    const uintptr_t End = IsInText(Entry) && Finder::FunctionStart(Entry) == Entry ? Finder::FunctionEnd(Entry) : 0;
+    uintptr_t Last = 0;
+    for (const auto& [Site, Target] : End ? Finder::DirectCalls(Entry, End) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+    {
+        Last = Site;
+    }
+    // "mov rcx, r64" before it, "mov r64, [rsp+disp8]; add rsp, imm8" after it.
+    if (!Last || (Byte(Last - 3) & 0xFE) != 0x48 || Byte(Last - 2) != 0x8B || (Byte(Last - 1) & 0xF8) != 0xC8 || Byte(Last + 5) != 0x48 || Byte(Last + 6) != 0x8B
+        || (Byte(Last + 7) & 0xC7) != 0x44 || Byte(Last + 8) != 0x24 || Byte(Last + 10) != 0x48 || Byte(Last + 11) != 0x83 || Byte(Last + 12) != 0xC4)
+    {
+        return nullptr;
+    }
+    return reinterpret_cast<uint8_t*>(Last);
+}
+
 int32_t Finder::PerformSupplementalKillVolumeSweepIndex(ptrdiff_t& OutPreviousPosition)
 {
     // UpdatePreviousPositionAndVelocity(float DeltaSeconds, FVector OldPosition, FVector OldVelocity), which BeginPlay binds

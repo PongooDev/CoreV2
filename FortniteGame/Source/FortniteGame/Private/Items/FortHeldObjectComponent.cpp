@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Items/FortHeldObjectComponent.h"
+#include "Components/PrimitiveComponent.h"
 #include "Components/SceneComponent.h"
 #include "Engine/World.h"
 #include "Finder.h"
@@ -69,6 +70,53 @@ bool UFortHeldObjectComponent::CanInteract(const AFortPlayerPawn* RequestingPawn
     return Params.Call(const_cast<UFortHeldObjectComponent*>(this)) && Params.Take<bool>(L"ReturnValue");
 }
 
+// 21.40 0x14AAF1370: a body that still simulates stays where the physics has it, and an actor whose root simulates replicates
+// that movement instead of its attachment, so the object fell out of the hand on the server and was never in it on a client.
+void UFortPhysicsSimulationLibrary::StopSimulatingPhysicsObject(UFortPhysicsObjectComponent* PhysicsObject)
+{
+#if WITH_SERVER_CODE
+    UPrimitiveComponent* const Simulating = PhysicsObject ? static_cast<UPrimitiveComponent*>(PhysicsObject->SimulatingComponent) : nullptr;
+    if (!Simulating)
+    {
+        return;
+    }
+    if (Simulating->IsSimulatingPhysics())
+    {
+        Simulating->SetSimulatePhysics(false);
+    }
+    Simulating->SetNotifyRigidBodyCollision(false);
+#endif
+}
+
+// 21.40 0x14AAF10C0, without its collision object type: the presets' profile (FortHeldObjectPhysics) is a physics body.
+void UFortPhysicsSimulationLibrary::StartSimulatingPhysicsObject(UFortPhysicsObjectComponent* PhysicsObject)
+{
+#if WITH_SERVER_CODE
+    UPrimitiveComponent* const Simulating = PhysicsObject ? static_cast<UPrimitiveComponent*>(PhysicsObject->SimulatingComponent) : nullptr;
+    if (!Simulating)
+    {
+        return;
+    }
+    if (!Simulating->IsSimulatingPhysics())
+    {
+        Simulating->SetSimulatePhysics(true);
+    }
+    Simulating->SetNotifyRigidBodyCollision(true);
+#endif
+}
+
+void UFortHeldObjectComponent::SetHoldingObject(AFortPlayerController* Controller, bool bHolding)
+{
+#if WITH_SERVER_CODE
+    // Best guess at the place: only stripped code writes it in any build.
+    if (Controller && Member_PhysicsObjectComponent.IsAvailable() && AFortPlayerController::HasHoldingObject())
+    {
+        Controller->bHoldingObject = bHolding;
+        Controller->ForceNetUpdate();
+    }
+#endif
+}
+
 float UFortHeldObjectComponent::GetMaxSpeed() const
 {
     Reflection::FParams Params(StaticFunction_GetMaxSpeed());
@@ -111,6 +159,7 @@ void UFortHeldObjectComponent::AttachToOwningPawn()
         return;
     }
     HeldActor->FlushNetDormancy();
+    UFortPhysicsSimulationLibrary::StopSimulatingPhysicsObject(PhysicsObjectComponent);
     USceneComponent* Mesh = static_cast<ACharacter*>(static_cast<APawn*>(Pawn))->Mesh;
     if (Mesh && AActor::FindStaticFunction_K2_AttachToComponent() && AActor::FindStaticFunction_K2_SetActorRelativeLocation())
     {
@@ -200,6 +249,7 @@ void UFortHeldObjectComponent::PickupHeldObject(AFortPlayerPawn* PlayerPawn)
     SetOwningPawn(PlayerPawn);
     HeldObjectState = EHeldObjectState::GetHeld();
     bDroppedFromWeaponSwap = false;
+    SetHoldingObject(Controller, true);
 
     // GetHeldObjectAttachedToPlayer finds the object among the pawn's attached actors, so the throw and place abilities need
     // it attached.
@@ -310,6 +360,15 @@ void UFortHeldObjectComponent::ApplyMovementHeldObjectData()
         }
         UE_LOG(LogFortInventory, Warning, TEXT("Held object: failed to spawn the guide projectile of %s"), *HeldActor->GetName());
     }
+    if (UFortPhysicsObjectComponent* const PhysicsObject = PhysicsObjectComponent)
+    {
+        UFortPhysicsSimulationLibrary::StartSimulatingPhysicsObject(PhysicsObject);
+        if (UPrimitiveComponent* const Simulating = PhysicsObject->SimulatingComponent)
+        {
+            Simulating->SetPhysicsLinearVelocity(Velocity);
+        }
+        return;
+    }
     if (UProjectileMovementComponent* Projectile = ProjectileMovementComponent)
     {
         Projectile->SetUpdatedComponent(HeldActor->GetRootComponent());
@@ -366,6 +425,7 @@ void UFortHeldObjectComponent::DetachFromOwningPawn(const FVector& DetachLocatio
     ApplyMovementHeldObjectData();
 
     BindOwningPawnWeaponUnequipped(false);
+    SetHoldingObject(GetOwningController(), false);
     HeldObjectState = NewState;
     AFortPlayerPawn* const LastOwningPawn = GetOwningPawn();
     PreviousOwningPawn = TWeakObjectPtr<AFortPlayerPawn>(LastOwningPawn);
@@ -451,6 +511,18 @@ void UFortHeldObjectComponent::DropHeldObjectCall(UFortHeldObjectComponent* This
     This->DropHeldObject();
 }
 
+UFortHeldObjectComponent* UFortHeldObjectComponent::GetHeldObjectToDropCall(const AFortPlayerPawn* Pawn)
+{
+    Reflection::FParams Params(UFortKismetLibrary::StaticFunction_GetHeldObjectComponentAttachedToPlayer());
+    Params.Set(L"FortPawn", const_cast<AFortPlayerPawn*>(Pawn));
+    UFortHeldObjectComponent* const Component = Params.Call(UFortKismetLibrary::StaticClass()->GetDefaultObject()) ? Params.Take<UFortHeldObjectComponent*>(L"ReturnValue") : nullptr;
+    if (Component)
+    {
+        Component->DropHeldObject();
+    }
+    return Component;
+}
+
 void UFortHeldObjectComponent::PlaceHeldObject()
 {
 #if WITH_SERVER_CODE
@@ -489,6 +561,7 @@ void UFortHeldObjectComponent::HandleOwnerDestroyed(AActor* DestroyedActor)
     {
         AFortPlayerController* Controller = GetOwningController();
         BindOwningPawnWeaponUnequipped(false);
+        SetHoldingObject(Controller, false);
         SetOwningPawn(nullptr);
         HeldObjectState = EHeldObjectState::GetUnheld();
         RemoveGrantedWeapon(Controller);
@@ -651,6 +724,10 @@ void UFortHeldObjectComponent::HookNatives()
     if (uint8_t* const Call = Restored > 0 ? Finder::DropCarriedObjectDropHeldObjectCall() : nullptr)
     {
         Hooks::RedirectCall(L"AFortPlayerController::DropCarriedObject -> UFortHeldObjectComponent::DropHeldObject", Call, reinterpret_cast<void*>(&UFortHeldObjectComponent::DropHeldObjectCall));
+    }
+    else if (uint8_t* const Getter = Restored > 0 && UFortKismetLibrary::FindStaticFunction_GetHeldObjectComponentAttachedToPlayer() ? Finder::DropCarriedObjectGetHeldObjectCall() : nullptr)
+    {
+        Hooks::RedirectCall(L"AFortPlayerController::DropCarriedObject -> GetHeldObjectComponentAttachedToPlayer, DropHeldObject", Getter, reinterpret_cast<void*>(&UFortHeldObjectComponent::GetHeldObjectToDropCall));
     }
 #endif
 }

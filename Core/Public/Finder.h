@@ -1225,6 +1225,8 @@ namespace Finder
     // AFortPlayerController::DropCarriedObject's stripped last call, UFortHeldObjectComponent::DropHeldObject (21.40
     // 0x14AB35AFB), null where it isn't found.
     uint8_t* DropCarriedObjectDropHeldObjectCall();
+    // 16.00 on, where that call is gone: the call of the getter before it, whose answer nothing reads any more. Null elsewhere.
+    uint8_t* DropCarriedObjectGetHeldObjectCall();
     // The slot of AFortPlayerPawn::PerformSupplementalKillVolumeSweep (21.40's name) where AFortPlayerPawnAthena's is
     // stripped, or -1. OutPreviousPosition: the unreflected FVector it sweeps from.
     int32_t PerformSupplementalKillVolumeSweepIndex(ptrdiff_t& OutPreviousPosition);

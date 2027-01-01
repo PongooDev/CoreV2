@@ -29,6 +29,7 @@ public:
     DefineUFunction(K2_GetComponentLocation)
     DefineUFunction(K2_GetComponentRotation)
     DefineUFunction(SetMobility)
+    DefineUFunction(IsSimulatingPhysics)
     DefineUFunction(K2_SetRelativeTransform)
     DefineUFunction(K2_SetWorldTransform)
 
@@ -36,6 +37,9 @@ public:
     FVector GetComponentLocation() const;
     // Its rotation in world space (K2_GetComponentRotation); none where the build has no such function.
     FRotator GetComponentRotation() const;
+
+    // False where the build has no such function.
+    bool IsSimulatingPhysics(FName BoneName = FName()) const;
 
     // K2_SetRelativeTransform, without a sweep, as a teleport. False where the build lacks it.
     bool SetRelativeTransform(const FTransform& NewTransform);

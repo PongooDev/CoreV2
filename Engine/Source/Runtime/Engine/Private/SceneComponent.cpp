@@ -16,6 +16,18 @@ FRotator USceneComponent::GetComponentRotation() const
     return Function && Params.Call(const_cast<USceneComponent*>(this)) ? Params.Take<FRotator>(L"ReturnValue") : FRotator();
 }
 
+bool USceneComponent::IsSimulatingPhysics(FName BoneName) const
+{
+    UFunction* Function = FindStaticFunction_IsSimulatingPhysics();
+    Reflection::FParams Params(Function);
+    if (!Function)
+    {
+        return false;
+    }
+    Params.Set(L"BoneName", BoneName);
+    return Params.Call(const_cast<USceneComponent*>(this)) && Params.Take<bool>(L"ReturnValue");
+}
+
 bool USceneComponent::SetRelativeTransform(const FTransform& NewTransform)
 {
     UFunction* const Function = FindStaticFunction_K2_SetRelativeTransform();

@@ -16,6 +16,8 @@ public:
     DefineUFunction(GetMaterial)
     DefineUFunction(SetMaterial)
     DefineUFunction(SetPhysicsLinearVelocity)
+    DefineUFunction(SetSimulatePhysics)
+    DefineUFunction(SetNotifyRigidBodyCollision)
     DefineUFunction(SetPhysicsAngularVelocityInRadians)
     DefineUFunction(GetCollisionEnabled)
     DefineUFunction(GetCollisionResponseToChannel)
@@ -30,6 +32,8 @@ public:
     int32_t GetNumMaterials() const;
     UMaterialInterface* GetMaterial(int32_t ElementIndex) const;
     void SetMaterial(int32_t ElementIndex, UMaterialInterface* Material);
+    void SetSimulatePhysics(bool bSimulate);
+    void SetNotifyRigidBodyCollision(bool bNewNotifyRigidBodyCollision);
     void SetPhysicsLinearVelocity(const FVector& NewVel, bool bAddToCurrent = false, FName BoneName = FName());
     void SetPhysicsAngularVelocityInRadians(const FVector& NewAngVel, bool bAddToCurrent = false, FName BoneName = FName());
     // ECollisionEnabled::Type (0 NoCollision). Callers gate on FindStaticFunction_GetCollisionEnabled.

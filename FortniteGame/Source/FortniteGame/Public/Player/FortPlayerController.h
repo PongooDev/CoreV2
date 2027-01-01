@@ -182,6 +182,10 @@ public:
     // magazine kept full; Core's client keeps its own count of the magazine full only while the server's is (#155).
     DefineBitfieldUProperty(bInfiniteAmmo)
     static bool HasInfiniteAmmoFlag() { return Member_bInfiniteAmmo.IsAvailable(); }
+    // Replicated: OnRep_HoldingObject (21.40 0x14AB79830, 16.00 0x4E332BC) pushes the owning client's HeldObjectsInputComponent
+    // (drop, throw and place), and its DropCarriedObject sends ServerDropCarriedObject only while it is set.
+    DefineBitfieldUProperty(bHoldingObject)
+    static bool HasHoldingObject() { return Member_bHoldingObject.IsAvailable(); }
     DefineBitfieldUProperty(bCheatGhost)
     DefineBitfieldUProperty(bCheatFly)
     // ToggleNoCoolDown's flag, replicated; nothing in these shipping builds reads it (CheckCooldown's test of it is

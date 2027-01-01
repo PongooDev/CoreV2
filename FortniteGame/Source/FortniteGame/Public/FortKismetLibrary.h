@@ -72,6 +72,7 @@ class UFortKismetLibrary : public UObject
     DefineUFunction(GetAIDirector)
     DefineUFunction(GetAIGoalManager)
     DefineUFunction(GiveItemToInventoryOwner)
+    DefineUFunction(GetHeldObjectComponentAttachedToPlayer)
     DefineUFunction(AddRegenItemToInventoryOwner)
     DefineUFunction(K2_GiveItemToPlayer)
     DefineUFunction(K2_GiveItemToAllPlayers)

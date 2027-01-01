@@ -44,6 +44,24 @@ public:
     DefineUProperty(FVector, MovementVelocity)
 };
 
+// What makes an actor a physics object (held objects from 16.00, CL-15685441: the Spire's runestone).
+class UFortPhysicsObjectComponent : public UActorComponent
+{
+    DefineUnrealClass(UFortPhysicsObjectComponent, FortniteGame)
+
+public:
+    DefineOptionalUProperty(UPrimitiveComponent*, SimulatingComponent)
+};
+
+// 21.40's library. 16.00 has no such class yet, so its two functions take the actor's component instead of the actor
+// (IFortPhysicsObjectInterface's getter answers it there).
+class UFortPhysicsSimulationLibrary
+{
+public:
+    static void StartSimulatingPhysicsObject(UFortPhysicsObjectComponent* PhysicsObject);
+    static void StopSimulatingPhysicsObject(UFortPhysicsObjectComponent* PhysicsObject);
+};
+
 // A building actor a player carries, throws, drops or places (11.30 CL-10708866 on: BGA_HeldObject_Parent, the Sneaky
 // Snowman's B_HeldObject_Snowball). The Blueprint's BlueprintOnInteract calls PickupHeldObject; WID_HeldObject_Component's
 // abilities call ThrowHeldObject and OnThrowComplete (GA_HeldObject_Throw_Component), PlaceHeldObject
@@ -93,6 +111,8 @@ public:
     DefineUProperty(TWeakObjectPtr<AFortWeapon>, GrantedWeapon)
     DefineUProperty(UProjectileMovementComponent*, ProjectileMovementComponent)
     DefineOptionalUProperty(EAttachmentRule, PlayerAttachmentScaleRule)
+    // 16.00 (CL-15685441): BeginPlay finds it on the owner.
+    DefineOptionalUProperty(UFortPhysicsObjectComponent*, PhysicsObjectComponent)
     // 16.00 (CL-15685441): the projectile that carries an object that isn't one itself, the Irwin chicken (B_Prj_NugGuide).
     DefineOptionalUProperty(TSubclassOf<AFortProjectileBase>, GuideProjectileClass)
     DefineOptionalUProperty(FVector, GuideAttachLocationOffset)
@@ -104,6 +124,8 @@ public:
     void DropHeldObject();
     // For AFortPlayerController::DropCarriedObject's direct call.
     static void DropHeldObjectCall(UFortHeldObjectComponent* This);
+    // The same where only the getter's call before it is left (16.00 on).
+    static UFortHeldObjectComponent* GetHeldObjectToDropCall(const AFortPlayerPawn* Pawn);
     void PlaceHeldObject();
     void ThrownObjectStopped(const FHitResult& ImpactResult);
     void OnThrowComplete();
@@ -147,4 +169,6 @@ private:
     AFortPlayerPawn* GetOwningPawn() const;
     void SetOwningPawn(AFortPlayerPawn* Pawn);
     AFortPlayerController* GetOwningController() const;
+    // Core's name: the holder's bHoldingObject, from 16.00 on (the builds with a PhysicsObjectComponent).
+    static void SetHoldingObject(AFortPlayerController* Controller, bool bHolding);
 };

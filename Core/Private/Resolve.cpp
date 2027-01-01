@@ -19896,7 +19896,12 @@ bool Finder::ResolveBackpackLive(ptrdiff_t PrimaryPickupItemEntryOffset, ptrdiff
     {
         // 16.00's (0x4765708) tests IsChildOf's bool too, which the backpack limit also calls; CanStackWith is 0x475C028.
         const std::vector<uintptr_t> BackpackCalls = Finder::HasColdPieces() ? Targets(BackpackLimit) : std::vector<uintptr_t>{};
-        const bool bCast = std::find(BackpackCalls.begin(), BackpackCalls.end(), Target) != BackpackCalls.end();
+        // 16.20 (CL-15987165) has the cast out of line too (0x2CE7BA8: the class getter, then a jump to IsChildOf), which looked like a
+        // second CanStackWith (0x4999B88): no check was found, and a swap with a full backpack took the item over its size.
+        const uintptr_t TargetEnd = Finder::HasColdPieces() && Finder::FunctionStart(Target) == Target ? Finder::FunctionEnd(Target) : 0;
+        const uintptr_t TailJump = TargetEnd > Target + 5 && TargetEnd - Target < 0x40 && Byte(TargetEnd - 5) == 0xE9 ? Finder::RelativeTarget(TargetEnd - 5, 1, 5) : 0;
+        const bool bCast = std::find(BackpackCalls.begin(), BackpackCalls.end(), Target) != BackpackCalls.end()
+            || (TailJump && std::find(BackpackCalls.begin(), BackpackCalls.end(), TailJump) != BackpackCalls.end());
         if (Call + 7 <= StackLimitEnd && Byte(Call + 5) == 0x84 && Byte(Call + 6) == 0xC0 && !bCast)
         {
             bAmbiguous |= CanStackWith && CanStackWith != Target;

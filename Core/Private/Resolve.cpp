@@ -14485,13 +14485,24 @@ bool Finder::ResolveShouldBlockBuildingLive(ptrdiff_t AllowBuildingOffset)
     int32_t Mutator = -1;
     for (int32_t Index = 0; Index < 0x400 && Mutator < 0; ++Index)
     {
+        // Slots Core has swapped by now.
+        if (IsCoreFunction(reinterpret_cast<uintptr_t>(MutatorVTable[Index])) || IsCoreFunction(reinterpret_cast<uintptr_t>(BuildingVTable[Index])))
+        {
+            continue;
+        }
         const uintptr_t Base = VTableEntry(MutatorVTable, Index);
         const uintptr_t Own = VTableEntry(BuildingVTable, Index);
         if (!Base || !Own)
         {
             break;
         }
-        const uintptr_t Read = Own != Base && Finder::IsStubFunction(Base) ? FindInstruction(Own, Own + 0x20, { 0x0F, 0xB6, 0x81, -1, -1, -1, -1, 0x48, 0x8B, 0xDA, 0xFE, 0xC8, 0xA8, 0xFD }) : 0;
+        uintptr_t Read = Own != Base && Finder::IsStubFunction(Base) ? FindInstruction(Own, Own + 0x20, { 0x0F, 0xB6, 0x81, -1, -1, -1, -1, 0x48, 0x8B, 0xDA, 0xFE, 0xC8, 0xA8, 0xFD }) : 0;
+        // 16.00 (CL-15685441, slot 0x185, 0x439D000): mov r8b, byte ptr [rcx+AllowBuilding]; mov al, 1; sub r8b, al; test r8b, 0FDh.
+        // The traps' (0x439D234) subtracts 2, the edits' (0x439D028) keeps it in al.
+        if (!Read && Own != Base && Finder::IsStubFunction(Base) && Finder::HasColdPieces())
+        {
+            Read = FindInstruction(Own, Own + 0x20, { 0x44, 0x8A, 0x81, -1, -1, -1, -1, 0xB0, 0x01, 0x44, 0x2A, 0xC0, 0x41, 0xF6, 0xC0, 0xFD });
+        }
         if (Read && *reinterpret_cast<const int32_t*>(Read + 3) == AllowBuildingOffset)
         {
             Mutator = Index;
@@ -14502,6 +14513,10 @@ bool Finder::ResolveShouldBlockBuildingLive(ptrdiff_t AllowBuildingOffset)
     const int32_t Displacement = Mutator * 8;
     for (int32_t Index = 0; Mutator >= 0 && Index < 0x400; ++Index)
     {
+        if (IsCoreFunction(reinterpret_cast<uintptr_t>(GameStateVTable[Index])))
+        {
+            continue;
+        }
         const uintptr_t Own = VTableEntry(GameStateVTable, Index);
         if (!Own)
         {

@@ -31699,7 +31699,14 @@ bool Finder::ResolveWorldLootLive(ptrdiff_t DefaultLootQuotaCategoryOffset, ptrd
     const std::vector<uintptr_t> TileMapPickCalls = TileWorldLevel ? Finder::CallsTo(TileMapPick, true) : std::vector<uintptr_t>();
     if (TileMapPickCalls.size() == 1)
     {
-        const uintptr_t MapNameSet = FindInstruction(TileMapPickCalls[0], TileMapPickCalls[0] + 0xA0, { 0x48, 0x81, 0xC1, -1, -1, 0x00, 0x00, 0x4B, 0x03, 0x0C, -1, 0xE8 });
+        uintptr_t MapNameSet = FindInstruction(TileMapPickCalls[0], TileMapPickCalls[0] + 0xA0, { 0x48, 0x81, 0xC1, -1, -1, 0x00, 0x00, 0x4B, 0x03, 0x0C, -1, 0xE8 });
+        uintptr_t MapNameSetCall = MapNameSet ? MapNameSet + 11 : 0;
+        // 16.20 (CL-15987165 0x4DE28BA) loads the name last: add rcx, 320h; add rcx, [rsi+rdx]; lea rdx, [rsp+40h]; call 0xE9FB28.
+        if (!MapNameSet)
+        {
+            MapNameSet = FindInstruction(TileMapPickCalls[0], TileMapPickCalls[0] + 0xA0, { 0x48, 0x81, 0xC1, -1, -1, 0x00, 0x00, 0x48, 0x03, 0x0C, -1, 0x48, 0x8D, 0x54, 0x24, -1, 0xE8 });
+            MapNameSetCall = MapNameSet ? MapNameSet + 16 : 0;
+        }
         const uintptr_t GetWorldLevel = Finder::RelativeTarget(TileWorldLevel + 3, 1, 5);
         // The zone's (0x4726B8E, in 0x47263CC): test byte ptr [rdi+bConstructTileWorld], 2; mov rcx, rdi; jz; ...; call GetWorldLevel, its
         // result unused.
@@ -31717,13 +31724,13 @@ bool Finder::ResolveWorldLootLive(ptrdiff_t DefaultLootQuotaCategoryOffset, ptrd
             OutSites.ZoneWorldLevelCall = reinterpret_cast<uint8_t*>(ZoneWorldLevel);
             OutSites.TileWorldLevelCall = reinterpret_cast<uint8_t*>(TileWorldLevel + 3);
             OutSites.TileGroupCategoryOffset = static_cast<int8_t>(Byte(TileCategory + 7));
-            OutSites.TileMapNameSetCall = reinterpret_cast<uint8_t*>(MapNameSet + 11);
+            OutSites.TileMapNameSetCall = reinterpret_cast<uint8_t*>(MapNameSetCall);
             OutSites.TileMapNameOffset = *reinterpret_cast<const int32_t*>(MapNameSet + 3);
             OutSites.TileRecordCall = reinterpret_cast<uint8_t*>(TileRecordCall);
             Natives::AFortWorldManager_GetTileRecord = reinterpret_cast<decltype(Natives::AFortWorldManager_GetTileRecord)>(Finder::RelativeTarget(TileRecordCall, 1, 5));
             Natives::AFortWorldManager_LootRandomList = LootRandomList;
             Log::Info(L"Finder: world loot: the quota fill has no calls left; the world level's call 0x{:X} (zone) and 0x{:X} (tiles, category +0x{:X}), the map name's 0x{:X} (+0x{:X} in the record), tile record call 0x{:X}, "
-                L"loot random list +0x{:X}", ZoneWorldLevel - Finder::ImageBase(), TileWorldLevel + 3 - Finder::ImageBase(), OutSites.TileGroupCategoryOffset, MapNameSet + 11 - Finder::ImageBase(), OutSites.TileMapNameOffset,
+                L"loot random list +0x{:X}", ZoneWorldLevel - Finder::ImageBase(), TileWorldLevel + 3 - Finder::ImageBase(), OutSites.TileGroupCategoryOffset, MapNameSetCall - Finder::ImageBase(), OutSites.TileMapNameOffset,
                 TileRecordCall - Finder::ImageBase(), LootRandomList);
             return true;
         }

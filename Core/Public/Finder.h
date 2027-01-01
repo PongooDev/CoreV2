@@ -1028,6 +1028,9 @@ namespace Finder
     // 16.00+: Natives::ULandscapeHeightfieldCollisionComponent_FillHeightTile and the offset of its HeightfieldRef. False on a
     // build whose function checks that pointer itself, or has no such function.
     bool ResolveFillHeightTile();
+    // 16.00+: where FFortMatchmakingUtility goes on from the update manager's check, its call of ChangeState, with the natives of it.
+    // Null where it isn't found.
+    uint8_t* UpdateManagerCheckCompleteCall();
     bool ResolveMcpProfileQuery();
     bool ResolveDBNOReviveLive(ptrdiff_t IsDBNOOffset, ptrdiff_t QuickBarsOffset);
     // AFortPlayerPawn::StartDBNO's slot in AFortPlayerPawnAthena's vtable (the function that sets bIsDBNO), or -1.

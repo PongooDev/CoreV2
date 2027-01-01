@@ -18,6 +18,7 @@
 #include "GameFramework/PlayerController.h"
 #include "LandscapeHeightfieldCollisionComponent.h"
 #include "Misc/ConfigCacheIni.h"
+#include "Online/FortMatchmakingUtility.h"
 #include "OnlineVoiceImpl.h"
 #include "Pawns/FortPlayerPawn.h"
 #include "Player/FortCheatManager.h"
@@ -106,6 +107,8 @@ static void Start()
     AFortPlayerPawn::Hook();
     // 16.00's missing null check (the owner's OK for that build), as Epic has it later: no server state reaches it.
     ULandscapeHeightfieldCollisionComponent::Hook();
+    // 16.00 and 16.10: the update manager's late answer to a matchmaking that has ended. The client's alone.
+    FFortMatchmakingUtility::HookCallSites();
     Hooks::EnableAll();
 
     Configuration::Load();

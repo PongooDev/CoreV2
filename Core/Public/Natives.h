@@ -121,6 +121,7 @@ class UFortUITeamInfo;
 struct FFortTeamMemberInfo;
 class UAthenaHUDContext;
 class ULandscapeHeightfieldCollisionComponent;
+class FFortMatchmakingUtility;
 class ULocalPlayer;
 class FUObjectArray;
 class UClass;
@@ -675,6 +676,10 @@ namespace Natives
     // 16.00 0x594E688 and +0x4E8 (Finder::ResolveFillHeightTile). HeightfieldRef isn't reflected.
     inline bool (*ULandscapeHeightfieldCollisionComponent_FillHeightTile)(const ULandscapeHeightfieldCollisionComponent* This, const TArrayView<float>& Heights, int32_t Offset, int32_t Stride) = nullptr;
     inline ptrdiff_t ULandscapeHeightfieldCollisionComponent_HeightfieldRefOffset = -1;
+    // 16.00 0x48A91A4, +0x178 and 46, EMatchmakingUtilityState::QoSSettings_UpdateManager (Finder::UpdateManagerCheckCompleteCall).
+    inline void (*FFortMatchmakingUtility_ChangeState)(FFortMatchmakingUtility* This, uint8_t NewState) = nullptr;
+    inline ptrdiff_t FFortMatchmakingUtility_StateOffset = -1;
+    inline uint8_t FFortMatchmakingUtility_WaitsForUpdateManagerState = 0;
 
     // int64 ReplicateActor() (UE 4.22's: the bits written), or bool on the builds where the flag below is false: only
     // al is defined then.

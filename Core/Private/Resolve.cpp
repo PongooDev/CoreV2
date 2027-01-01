@@ -24219,6 +24219,42 @@ bool Finder::ResolveFillHeightTile()
     return true;
 }
 
+uint8_t* Finder::UpdateManagerCheckCompleteCall()
+{
+    // 16.00 (CL-15685441 0x48A6C10) and 16.10: xor r8, 1 (failed); mov rcx, r64 (the utility); lea edx, [r+disp8] (its state
+    // QoSSettings_UpdateManager_Success, 47 and 48, the next being _Failed); call ChangeState (0x48A91A4). The state before those two is the
+    // one that waits for the check. ChangeState reads its state's offset first: mov r8 or movzx r32, byte [r64+disp32].
+    const uintptr_t Match = Finder::HasColdPieces() ? UniqueFunction({ 0x80, -1, 0x01, 0x48, 0x8B, -1, 0x8D, -1, -1, 0xE8 }) : 0;
+    const uint8_t* const Code = reinterpret_cast<const uint8_t*>(Match);
+    if (!Match || (Code[1] & 0xF8) != 0xF0 || (Code[5] & 0xF8) != 0xC8 || (Code[7] & 0xF8) != 0x50)
+    {
+        Log::Info(L"Finder: FFortMatchmakingUtility's answer to the update manager's check not found in this build");
+        return nullptr;
+    }
+
+    uint8_t* const Call = const_cast<uint8_t*>(Code) + 9;
+    uint8_t* const ChangeState = Call + 5 + *reinterpret_cast<const int32_t*>(Call + 1);
+    int32_t StateOffset = -1;
+    for (int32_t Index = 0; Index < 0x80 && StateOffset < 0; ++Index)
+    {
+        const uint8_t* const Load = ChangeState + Index;
+        const int32_t Length = Load[0] == 0x8A ? 1 : Load[0] == 0x0F && Load[1] == 0xB6 ? 2 : 0;
+        const int32_t Offset = Length && (Load[Length] & 0xC0) == 0x80 && (Load[Length] & 7) != 4 ? *reinterpret_cast<const int32_t*>(Load + Length + 1) : -1;
+        StateOffset = Offset > 0 && Offset < 0x1000 ? Offset : -1;
+    }
+    if (StateOffset < 0)
+    {
+        Log::Warning(L"Finder: FFortMatchmakingUtility's state not found in ChangeState (0x{:X})", reinterpret_cast<uintptr_t>(ChangeState) - Finder::ImageBase());
+        return nullptr;
+    }
+    Natives::FFortMatchmakingUtility_ChangeState = reinterpret_cast<decltype(Natives::FFortMatchmakingUtility_ChangeState)>(ChangeState);
+    Natives::FFortMatchmakingUtility_StateOffset = StateOffset;
+    Natives::FFortMatchmakingUtility_WaitsForUpdateManagerState = static_cast<uint8_t>(Code[8] - 1);
+    Log::Info(L"Finder: FFortMatchmakingUtility's answer to the update manager's check at 0x{:X}, its state at +0x{:X}, waiting in {}", reinterpret_cast<uintptr_t>(Call) - Finder::ImageBase(), StateOffset,
+        Code[8] - 1);
+    return Call;
+}
+
 bool Finder::ResolveMcpProfileQuery()
 {
     // UMcpProfile::QueryProfile(const FMcpQueryComplete&) (1.8.1 0x3C48DD0, 1.8 0x3C34980, 1.7.2 0x3B4A5E0) picks the

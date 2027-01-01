@@ -164,6 +164,12 @@ void UEngine::Hook()
             // 16.00 (0x10135A8) tests at the loop's end: jb back to its body.
             Hooks::WriteBytes(L"UEngine::UpdateTimeAndHandleMaxTickRate IsRunningDedicatedServer", Sites::MaxTickRateWait.SpinLoop, NoSpinBack);
         }
+        else if (Sites::MaxTickRateWait.SpinLoop[0] == 0x0F)
+        {
+            // 16.20 (0xE75DCF) leaves the loop with jae rel32: nop; jmp rel32.
+            const uint8_t AlwaysLeave[] = { 0x90, 0xE9 };
+            Hooks::WriteBytes(L"UEngine::UpdateTimeAndHandleMaxTickRate IsRunningDedicatedServer", Sites::MaxTickRateWait.SpinLoop, AlwaysLeave);
+        }
         else
         {
             Hooks::WriteBytes(L"UEngine::UpdateTimeAndHandleMaxTickRate IsRunningDedicatedServer", Sites::MaxTickRateWait.SpinLoop, NoSpin);

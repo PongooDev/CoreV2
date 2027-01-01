@@ -2409,7 +2409,7 @@ namespace Sites
     // From 16.00, where ReceiveTick is inlined: the arguments and the call of GetWorldSettings before it.
     inline uint8_t* ActorTickWorldSettings = nullptr;
     // From 16.10, where GetWorldSettings is inlined too: the 23 bytes that leave the world's settings in rcx.
-    inline uint8_t* ActorTickInlinedWorldSettings = nullptr;
+    inline std::vector<uint8_t*> ActorTickInlinedWorldSettings;
     inline uint8_t* ShouldUseThreadingForPerformanceDedicatedCheck = nullptr;
     // 16.00 (CL-15685441): the function is inlined twice and "ONETHREAD" is part of a longer string; the branches past
     // FPlatformProcess::SupportsMultithreading that set OnlyOneThread (0xC68A59, 0x2D088DF).

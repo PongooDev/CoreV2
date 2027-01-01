@@ -616,6 +616,10 @@ namespace Finder
         void* UpdateFireNeighborData = nullptr;
         void* GetFirePropagationFuelCost = nullptr;
         void* IsCurieParticipant = nullptr;
+        // 16.20 (CL-15987165) on, null before: UCurieManager's container handle of an actor, made when it has none (16.10's curie
+        // component had it). On those builds IsCurieParticipant and GetFirePropagationFuelCost take the entity's type and tag as one
+        // struct, and the fire's data is looked up with (element container, tag, captures).
+        void* FindOrCreateContainerHandle = nullptr;
         // How UpdateFireNeighborData makes a neighbour's interact without magnitude: UCurieManager's slot, and the function
         // that sets the magnitude.
         int32_t CreateInteractParamsIndex = -1;
@@ -945,6 +949,8 @@ namespace Finder
         // StormPhase: the displacement of the controller's virtual that gives the pawn. DistanceTraveled: the player state's
         // running total.
         int32_t Member = -1;
+        // WeakSpot and ScoreBuildingEvent: the register (its number) the target object is in, or -1 for 16.00's.
+        int32_t TargetRegister = -1;
     };
     const std::vector<FInlinedStatEventSite>& InlinedStatEventSites();
     // AFortPlayerController::GetQuestManager's slot, as the stripped senders call it (dl 2: ESubGame::Invalid), or -1.
@@ -954,8 +960,8 @@ namespace Finder
     // Natives::AFortPoiManager_CanControllerVisitPOI. Null where the build still has the mark (logged once).
     uint8_t* StrippedPoiVisitCall(uint8_t VisitDiscoverPOIType);
     // 16.00 on: that mark is inlined into nothing too. The call that gets the component for it (the controller in rcx; the tags
-    // are an array at r13, from 16.10 at r12, and rsi the tag's index), with the same native. Null where the build has the call above.
-    uint8_t* InlinedPoiVisitCall(bool& bOutTagsInR12);
+    // are an array at r13, and rsi the tag's index; 16.10 r12 and rsi, 16.20 r13 and rdi: the registers' numbers), with the same native. Null where the build has the call above.
+    uint8_t* InlinedPoiVisitCall(int32_t& OutTagsRegister, int32_t& OutIndexRegister);
     // Natives::AFortPlayerController_FlushDamageDone, once (logged): the function holding the stripped calls that send Damage
     // with empty target tags of its own. False where the build has none of them (10.30 on).
     bool ResolveFlushDamageDoneLive(uint8_t DamageType);

@@ -311,13 +311,14 @@ void AActor::Hook()
             Hooks::WriteBytes(L"AActor::Tick IsRunningDedicatedServer (argument)", Sites::ActorTickWorldSettings, Actor);
         }
     }
-    else if (Sites::ActorTickInlinedWorldSettings)
+    for (uint8_t* const Site : Sites::ActorTickInlinedWorldSettings)
     {
-        // 16.10 (CL-15913292, 0xD0096A): the settings read in place become mov rcx, rbx (the actor); the call; mov rcx, rax; nop.
-        const uint8_t Actor[] = { 0x48, 0x8B, 0xCB };
+        // 16.10 (CL-15913292, 0xD0096A): the settings read in place become mov rcx, (the actor); the call; mov rcx, rax; nop. The
+        // actor's move is the one of the GetWorld call before it (rbx on 16.10, rdi on 16.20).
+        const uint8_t Actor[] = { 0x48, 0x8B, Site[-7] };
         const uint8_t Settings[] = { 0x48, 0x8B, 0xC8, 0x0F, 0x1F, 0x80, 0x00, 0x00, 0x00, 0x00 };
-        uint8_t* const Return = Sites::ActorTickInlinedWorldSettings + sizeof(Actor) + 10;
-        if (Hooks::InsertCall(L"AActor::Tick IsRunningDedicatedServer", Sites::ActorTickInlinedWorldSettings, Actor, sizeof(Actor), reinterpret_cast<void*>(&TickWorldSettingsHK), Return))
+        uint8_t* const Return = Site + sizeof(Actor) + 10;
+        if (Hooks::InsertCall(L"AActor::Tick IsRunningDedicatedServer", Site, Actor, sizeof(Actor), reinterpret_cast<void*>(&TickWorldSettingsHK), Return))
         {
             Hooks::WriteBytes(L"AActor::Tick IsRunningDedicatedServer (result)", Return, Settings);
         }

@@ -246,7 +246,12 @@ bool FTickFunction::ResolveNatives()
             {
                 continue;
             }
-            const TArray<uintptr_t> Targets = CallTargets(Function, End);
+            TArray<uintptr_t> Targets = CallTargets(Function, End);
+            // 16.20's (CL-15987165) UnRegisterTickFunction (0x287E404) calls IsTickFunctionRegistered (0xF02934) too.
+            if (Finder::HasColdPieces() && Targets.Num() == 3 && !FlagTestAt(Function))
+            {
+                Targets.RemoveAt(0);
+            }
             if (End - Function <= 0x40 && Targets.Num() == 2 && Targets[0] == Get && WritesFlag(Function, End, Tested.GetValue(), false))
             {
                 bConsistent &= (!Flag || Flag.GetValue() == Tested.GetValue()) && (!Remove || Remove == Targets[1]);

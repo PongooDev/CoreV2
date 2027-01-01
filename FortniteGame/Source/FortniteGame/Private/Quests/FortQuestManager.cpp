@@ -5667,6 +5667,7 @@ static void SendInlinedStatEvents(const Finder::FInlinedStatEventSite& Site, con
     const FGameplayTagContainer* const ContextTags = reinterpret_cast<const FGameplayTagContainer*>(AddressOf(Site.ContextTags, Registers));
     const FGameplayTagContainer* const TargetTags = InteractTargetTags ? InteractTargetTags : reinterpret_cast<const FGameplayTagContainer*>(AddressOf(Site.TargetTags, Registers));
     const auto Object = [](DWORD64 Register) { return reinterpret_cast<UObject*>(Register); };
+    const auto TargetOr = [&Site, &Registers](DWORD64 Register) { return reinterpret_cast<UObject*>(Site.TargetRegister >= 0 ? (&Registers.Rax)[Site.TargetRegister] : Register); };
     const auto QuestManagerOf = [](DWORD64 Controller) -> UFortQuestManager*
     {
         using FGetQuestManager = UFortQuestManager* (*)(void*, uint8_t);
@@ -5727,7 +5728,7 @@ static void SendInlinedStatEvents(const Finder::FInlinedStatEventSite& Site, con
         break;
     }
     case ESender::WeakSpot:
-        Send(EEvent::GetComplexCustom(), Object(Registers.Rbx));
+        Send(EEvent::GetComplexCustom(), TargetOr(Registers.Rbx));
         break;
     case ESender::BattleLabSpawn:
         Send(EEvent::GetComplexCustom(), nullptr);
@@ -5773,7 +5774,7 @@ static void SendInlinedStatEvents(const Finder::FInlinedStatEventSite& Site, con
         break;
     case ESender::ScoreBuildingEvent:
         QuestManager = QuestManagerOf(Registers.Rdi);
-        Send(static_cast<uint8_t>(Registers.R15), Object(Registers.R14));
+        Send(static_cast<uint8_t>(Registers.R15), TargetOr(Registers.R14));
         break;
     default:
         break;

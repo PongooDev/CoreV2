@@ -424,6 +424,13 @@ UObject* UFortCurieBlueprintFunctionLibrary::GetCurieComponentFromActor(AActor* 
     return Params.Take<UObject*>(L"ReturnValue");
 }
 
+bool UFortCurieBlueprintFunctionLibrary::HasCurieElementAttached(AActor* Actor, const FGameplayTag& ElementIdentifier)
+{
+    UFunction* const Function = FindStaticFunction_HasCurieElementAttached();
+    Reflection::FParams Params(Function, true);
+    return Function && Actor && Params.Set(L"Actor", Actor) && Params.Set(L"ElementIdentifier", ElementIdentifier) && Params.Call(StaticClass()->GetDefaultObject()) && Params.Take<bool>(L"ReturnValue");
+}
+
 bool UFortCurieBlueprintFunctionLibrary::ExecuteEndFireInteract(UObject* WorldContextObject, AActor* Target, int32_t InteractHandle)
 {
     UFunction* const Function = FindStaticFunction_ExecuteEndFireInteract();

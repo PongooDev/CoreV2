@@ -62,8 +62,23 @@ static UFortCurieManager* GetFortCurieManager(const UObject* WorldContextObject)
     return Cast<UFortCurieManager>(UFortCurieBlueprintFunctionLibrary::GetCurieManager(const_cast<UObject*>(WorldContextObject)));
 }
 
+// 16.20 on: what IsCurieParticipant (0x14C0AC8) and GetFirePropagationFuelCost (0x4839120) take for the entity. Core's name.
+struct FCurieParticipantInfo
+{
+    uint8_t EntityType = 0;
+    FGameplayTag EntityTag;
+};
+
 static bool IsCurieParticipant(const UObject* Object, uint8_t& OutEntityType, FGameplayTag& OutEntityTag)
 {
+    if (FirePropagation.FindOrCreateContainerHandle)
+    {
+        FCurieParticipantInfo Info;
+        const bool bParticipant = reinterpret_cast<bool (*)(const UObject*, FCurieParticipantInfo*)>(FirePropagation.IsCurieParticipant)(Object, &Info);
+        OutEntityType = Info.EntityType;
+        OutEntityTag = Info.EntityTag;
+        return bParticipant;
+    }
     return reinterpret_cast<bool (*)(const UObject*, uint8_t*, FGameplayTag*)>(FirePropagation.IsCurieParticipant)(Object, &OutEntityType, &OutEntityTag);
 }
 
@@ -72,6 +87,29 @@ static const int32_t* GetContainerHandle(const UObject* CurieComponent)
 {
     const UProperty* const Identifier = CurieComponent ? CurieComponent->GetClass()->FindPropertyByName(FName(L"Identifier", FNAME_Find)) : nullptr;
     return Identifier ? reinterpret_cast<const int32_t*>(reinterpret_cast<uintptr_t>(CurieComponent) + Identifier->GetOffset_ForInternal() - 8) : nullptr;
+}
+
+// The actor's container, made when it has none; 0 for an actor that takes part in nothing.
+static int32_t FindOrCreateContainerHandle(UFortCurieManager* CurieManager, AActor* Actor)
+{
+    if (FirePropagation.FindOrCreateContainerHandle)
+    {
+        int32_t ContainerHandle = 0;
+        reinterpret_cast<int32_t* (*)(UFortCurieManager*, int32_t*, AActor*)>(FirePropagation.FindOrCreateContainerHandle)(CurieManager, &ContainerHandle, Actor);
+        return ContainerHandle;
+    }
+    const int32_t* const ContainerHandle = GetContainerHandle(UFortCurieBlueprintFunctionLibrary::GetCurieComponentFromActor(Actor, true));
+    return ContainerHandle ? *ContainerHandle : 0;
+}
+
+static float GetFirePropagationFuelCost(const UFortCurieFirePropagationManager* Manager, uint8_t EntityType, const FGameplayTag& EntityTag)
+{
+    if (FirePropagation.FindOrCreateContainerHandle)
+    {
+        const FCurieParticipantInfo Info{ EntityType, EntityTag };
+        return reinterpret_cast<float (*)(const UFortCurieFirePropagationManager*, const FCurieParticipantInfo*)>(FirePropagation.GetFirePropagationFuelCost)(Manager, &Info);
+    }
+    return reinterpret_cast<float (*)(const UFortCurieFirePropagationManager*, uint8_t, const FGameplayTag*)>(FirePropagation.GetFirePropagationFuelCost)(Manager, EntityType, &EntityTag);
 }
 
 static bool HasElementAttached(UObject* CurieComponent, const FGameplayTag& ElementIdentifier)
@@ -154,9 +192,8 @@ void UFortCurieFirePropagationManager::BeginNeighborZeroMagnitudeFireInteract(AA
 {
 #if WITH_SERVER_CODE
     UFortCurieManager* const CurieManager = GetFortCurieManager(this);
-    const int32_t* const ContainerHandle = CurieManager && !NeighborData.ZeroMagnitudeInteractHandle && !NeighborData.bHasPendingZeroMagnitudeInteract
-        ? GetContainerHandle(UFortCurieBlueprintFunctionLibrary::GetCurieComponentFromActor(Neighbor, true)) : nullptr;
-    if (!ContainerHandle || !*ContainerHandle)
+    const int32_t ContainerHandle = CurieManager && !NeighborData.ZeroMagnitudeInteractHandle && !NeighborData.bHasPendingZeroMagnitudeInteract ? FindOrCreateContainerHandle(CurieManager, Neighbor) : 0;
+    if (!ContainerHandle)
     {
         return;
     }
@@ -170,7 +207,7 @@ void UFortCurieFirePropagationManager::BeginNeighborZeroMagnitudeFireInteract(AA
     const FInitializeParams InitializeParams{ FirePropagation.InitializeZeroMagnitudeInteractParams, &NoCaptures };
     const int32_t SourceContainerHandle = 0;
     TSharedPtr<uint8_t> InteractParams;
-    CallVirtual<void*>(CurieManager, FirePropagation.CreateInteractParamsIndex, &InteractParams, ContainerHandle, &FireTag, &PropagationData->InstigatorInfo, &SourceContainerHandle, &InitializeParams);
+    CallVirtual<void*>(CurieManager, FirePropagation.CreateInteractParamsIndex, &InteractParams, &ContainerHandle, &FireTag, &PropagationData->InstigatorInfo, &SourceContainerHandle, &InitializeParams);
     if (!InteractParams.IsValid())
     {
         return;
@@ -272,15 +309,23 @@ void UFortCurieFirePropagationManager::NotifyBuildingEndedLandscapeFireOverlap(A
     }
 
     // As NotifyBuildingEndedActorFireOverlap: what the fire was still lighting gets its fuel back.
-    UObject* const Component = UFortCurieBlueprintFunctionLibrary::GetCurieComponentFromActor(Building, false);
+    bool bBurnsOrHasNone = false;
+    if (FirePropagation.FindOrCreateContainerHandle)
+    {
+        bBurnsOrHasNone = UFortCurieBlueprintFunctionLibrary::HasCurieElementAttached(Building, FireTag);
+    }
+    else
+    {
+        UObject* const Component = UFortCurieBlueprintFunctionLibrary::GetCurieComponentFromActor(Building, false);
+        bBurnsOrHasNone = !Component || HasElementAttached(Component, FireTag);
+    }
     uint8_t EntityType = 0;
     FGameplayTag EntityTag;
-    if (!Component || HasElementAttached(Component, FireTag) || !IsCurieParticipant(Building, EntityType, EntityTag))
+    if (bBurnsOrHasNone || !IsCurieParticipant(Building, EntityType, EntityTag))
     {
         return;
     }
-    using FGetFirePropagationFuelCost = float (*)(const UFortCurieFirePropagationManager*, uint8_t, const FGameplayTag*);
-    const float FuelCost = reinterpret_cast<FGetFirePropagationFuelCost>(FirePropagation.GetFirePropagationFuelCost)(this, EntityType, &EntityTag);
+    const float FuelCost = GetFirePropagationFuelCost(this, EntityType, EntityTag);
     for (int32_t Index = 0; Index < GetActiveFires().Num(); ++Index)
     {
         FFortCurieFireEntry& Fire = GetActiveFires()[Index];
@@ -389,6 +434,13 @@ void UFortCurieFirePropagationManager::HookCalls()
         AttachedPropagationData = *Visitor->Captures->PropagationData;
         return bFound;
     };
+    // 16.20 on (0x2D664A0): the element container, the tag and the captures, without an answer.
+    using FGetContainerPropagationDataFunction = void (*)(UObject*, const FGameplayTag*, const FGetPropagationDataCaptures*);
+    const auto GetContainerPropagationDataCall = +[](UObject* ElementContainer, const FGameplayTag* FireTag, const FGetPropagationDataCaptures* Captures)
+    {
+        reinterpret_cast<FGetContainerPropagationDataFunction>(GetPropagationData)(ElementContainer, FireTag, Captures);
+        AttachedPropagationData = *Captures->PropagationData;
+    };
     const auto GetFireBoundsCall = +[](UFortCurieFirePropagationManager* Manager, FBox* OutBounds, AActor* Actor)
     {
         FBox* const Result = GetFireBoundsForActor(Manager, OutBounds, Actor);
@@ -450,7 +502,8 @@ void UFortCurieFirePropagationManager::HookCalls()
         }
         return Result;
     };
-    const bool bActors = Hooks::RedirectCall(L"UFortCurieFirePropagationManager::NotifyFireAttached's propagation data", FirePropagation.GetPropagationDataCall, reinterpret_cast<void*>(GetPropagationDataCall))
+    const bool bActors = Hooks::RedirectCall(L"UFortCurieFirePropagationManager::NotifyFireAttached's propagation data", FirePropagation.GetPropagationDataCall,
+        FirePropagation.FindOrCreateContainerHandle ? reinterpret_cast<void*>(GetContainerPropagationDataCall) : reinterpret_cast<void*>(GetPropagationDataCall))
         && Hooks::RedirectCall(L"UFortCurieFirePropagationManager::NotifyFireAttached's neighbours", FirePropagation.GetFireBoundsCall, reinterpret_cast<void*>(GetFireBoundsCall));
     // The ends first: an area must never burn with nothing to end its buildings' part.
     const bool bLandscape = Hooks::RedirectCall(L"UFortCurieFirePropagationManager's ended grass (first)", FirePropagation.RemoveElementEffectAreaCalls[0], reinterpret_cast<void*>(RemoveElementEffectAreaCall))

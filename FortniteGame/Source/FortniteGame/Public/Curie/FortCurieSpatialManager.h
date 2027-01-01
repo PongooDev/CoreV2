@@ -20,11 +20,14 @@ class UFortCurieBlueprintFunctionLibrary : public UObject
     DefineUnrealClass(UFortCurieBlueprintFunctionLibrary, FortniteGame)
     DefineUFunction(GetCurieManager)
     DefineUFunction(GetCurieComponentFromActor)
+    DefineUFunction(HasCurieElementAttached)
     DefineUFunction(ExecuteEndFireInteract)
 
 public:
     static UObject* GetCurieManager(UObject* WorldContextObject);
     static UObject* GetCurieComponentFromActor(AActor* Actor, bool bCreateIfNecessary);
+    // 16.20 on (CL-15987165); before it the component's HasElementAttached.
+    static bool HasCurieElementAttached(AActor* Actor, const FGameplayTag& ElementIdentifier);
     static bool ExecuteEndFireInteract(UObject* WorldContextObject, AActor* Target, int32_t InteractHandle);
 };
 

@@ -12227,8 +12227,15 @@ bool Finder::ResolveAIPawnDeathLive(void** PawnVTable, ptrdiff_t UsesDBNOOffset,
     // The encounter's handling of a pawn's death (4.0 0x8CF250, 4.1 0x8D46C0) is the one function with this log, and the
     // pawn's death notification (4.0 0xEEB6B0, 4.1 0xF01A90) its one caller. Two of AFortAIPawn's slots call that: its
     // Destroyed and its death handler (4.0 0xEEBAC0, slot 0x123), which tests bUsesDBNO (a knock-down goes elsewhere).
-    const uintptr_t EncounterPawnDied = FunctionOf(L"Failed to find spawn group info on enemy pawn death for pawn %s. Associated Mission Name: %s. Group GUID is %s. Num active groups %i.");
-    const std::vector<uintptr_t> EncounterPawnDiedCalls = EncounterPawnDied ? Finder::CallsTo(EncounterPawnDied, true) : std::vector<uintptr_t>();
+    uintptr_t EncounterPawnDied = FunctionOf(L"Failed to find spawn group info on enemy pawn death for pawn %s. Associated Mission Name: %s. Group GUID is %s. Num active groups %i.");
+    std::vector<uintptr_t> EncounterPawnDiedCalls = EncounterPawnDied ? Finder::CallsTo(EncounterPawnDied, true) : std::vector<uintptr_t>();
+    // 16.20 (CL-15987165) has the string's FString::Printf in a function of its own (0x42ACB64, 0x30 bytes), which the encounter's
+    // (0x42C2F1C) calls.
+    if (Finder::HasColdPieces() && EncounterPawnDiedCalls.size() == 1 && Finder::FunctionEnd(EncounterPawnDied) - EncounterPawnDied <= 0x40)
+    {
+        EncounterPawnDied = Finder::FunctionStart(EncounterPawnDiedCalls.front());
+        EncounterPawnDiedCalls = EncounterPawnDied ? Finder::CallsTo(EncounterPawnDied, true) : std::vector<uintptr_t>();
+    }
     const uintptr_t NotifyDeath = EncounterPawnDiedCalls.size() == 1 ? Finder::FunctionStart(EncounterPawnDiedCalls.front()) : 0;
 
     // test byte ptr [reg+UsesDBNOOffset], UsesDBNOMask (F6 /0, disp32, imm8, no SIB).

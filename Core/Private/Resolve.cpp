@@ -43710,6 +43710,25 @@ bool Finder::ResolveGetOrCreateAIRuntimeParametersLive(ptrdiff_t ExtractedParame
             0x48, 0x85, 0xC0, 0x4C, 0x0F, 0x45, 0xD0, 0x4C, 0x89, 0x54, 0x24, 0x20, 0xE8 };
         Search(PatternAnd, sizeof(PatternAnd) / sizeof(PatternAnd[0]), true);
     }
+    if (Matches == 0 && Finder::HasColdPieces())
+    {
+        // 16.20 (CL-15987165) inlines it into its callers (0x42ABEA8), which leaves the Internal one (0x4494C70). That one needs the
+        // caller's CRC.
+        static constexpr int32_t InternalPattern[] = { 0x48, 0x89, 0x5C, 0x24, 0x08, 0x44, 0x89, 0x44, 0x24, 0x18, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57,
+            0x48, 0x8D, 0x6C, 0x24, 0xE1, 0x48, 0x81, 0xEC, -1, -1, 0x00, 0x00 };
+        for (const auto& [Begin, End] : ExecutableSections())
+        {
+            constexpr size_t Length = sizeof(InternalPattern) / sizeof(InternalPattern[0]);
+            for (uintptr_t Site = FindBytes(Begin, End, InternalPattern, Length); Site; Site = FindBytes(Site + 1, End, InternalPattern, Length))
+            {
+                if (Finder::ReadsMemberAt(Site, static_cast<int32_t>(ExtractedParametersOffset), true))
+                {
+                    Found = Site;
+                    ++Matches;
+                }
+            }
+        }
+    }
     if (Matches != 1)
     {
         Log::Warning(L"Finder: UFortAthenaAIRuntimeParametersComponent::GetOrCreateAIRuntimeParameters not found ({} matches)", Matches);

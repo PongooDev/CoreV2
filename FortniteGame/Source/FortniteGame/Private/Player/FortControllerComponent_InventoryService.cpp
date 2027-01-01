@@ -575,7 +575,9 @@ UObject* UFortAthenaAIRuntimeParametersComponent::GetOrCreateAIRuntimeParameters
     if (Natives::UFortAthenaAIRuntimeParametersComponent_GetOrCreateAIRuntimeParameters)
     {
         // Level 0 and conflict behaviour 2, as DropLootOnDeath (15.21 0x1DC2580) and 21.40's payout pass.
-        return Natives::UFortAthenaAIRuntimeParametersComponent_GetOrCreateAIRuntimeParameters(this, &InParametersClass, 0, 2, nullptr);
+        // Without a CRC it uses a zeroed one of its own; 16.20's has that inlined away and writes through the pointer.
+        uint32_t CRC = 0;
+        return Natives::UFortAthenaAIRuntimeParametersComponent_GetOrCreateAIRuntimeParameters(this, &InParametersClass, 0, 2, &CRC);
     }
     const TArray<UObject*>& Extracted = ExtractedRuntimeParameters;
     for (UObject* const Parameters : Extracted)

@@ -77,6 +77,9 @@ public:
     // in a block the graph never built, or in a built block and with which links. bOutBuilt is true only for a built block.
     FString DescribeCellAt(const FVector& Location, bool& bOutBuilt) const;
 
+    // Whether anything can be walked on or built against in the cell at Location (15.21 0x1E5F9A0; the name is Core's).
+    bool IsCellUsed(const FVector& Location) const;
+
 private:
     bool AreCellsInitialized() const;
     // The terrain's cells: the game's own loader where Finder finds it (ResolveTerrainLoader), Core's decoding of

@@ -92,6 +92,8 @@ public:
     static bool HasIsInitiallyBuilding() { return Member_bIsInitiallyBuilding.IsAvailable(); }
     DefineUProperty(TArray<UMaterialInstanceDynamic*>, AnimatingMIDs)
     DefineUProperty(UStaticMeshComponent*, StaticMeshComponent)
+    // How much the piece draws a zone's ambient enemies (AFortAIDirector::BuildInfluenceMap).
+    DefineOptionalUProperty(float, InfluenceMapWeight)
     DefineBitfieldUProperty(bMirrored)
     DefineBitfieldUProperty(bRegisterWithStructuralGrid)
     DefineBitfieldUProperty(bIsForPreviewing)

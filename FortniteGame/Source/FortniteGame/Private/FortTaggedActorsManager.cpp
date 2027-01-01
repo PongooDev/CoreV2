@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "FortTaggedActorsManager.h"
+#include "AI/FortAIDirector.h"
 #include "AI/FortQueryGenerators.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Building/BuildingActor.h"
@@ -76,6 +77,10 @@ void UFortTaggedActorsManager::FindPlacementActors(const FFortPlacementActorFind
     {
         FindPlacementActorsOG(this, &Entry, &OutPlacementActors, bRemoveOccupied);
     }
+    else if (bRemoveOccupied && AFortPlacementActor::HasOccupyingActor())
+    {
+        OutPlacementActors.RemoveAll([](const AFortPlacementActor* PlacementActor) { return static_cast<const FWeakObjectPtr&>(PlacementActor->OccupyingActor).IsValid(); });
+    }
     UE_LOG(LogFortTaggedActors, Log, TEXT("UFortTaggedActorsManager::FindPlacementActors: %d placement actors match (%d required, %d preferred tags), %d of them free"), NumMatching, RequiredTags.Num(), PreferredTags.Num(),
         OutPlacementActors.Num());
 #endif
@@ -99,6 +104,13 @@ void UFortTaggedActorsManager::Hook()
     if (!UFortQueryGenerator_Enemies::HasSleepCapableAIUsePerceivedEnemiesOnly() || !AFortAIPawn::HasCanSleep())
     {
         UE_LOG(LogFortTaggedActors, Log, TEXT("UFortTaggedActorsManager: this build's enemies have no sleep settings, the influence map stays empty"));
+        return;
+    }
+
+    // 16.00 has nothing left of BuildInfluenceMap but its call.
+    if (Finder::HasColdPieces())
+    {
+        AFortAIDirector::HookBuildInfluenceMap();
         return;
     }
 

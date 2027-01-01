@@ -1485,6 +1485,9 @@ namespace Finder
         void* FindPlacementActors = nullptr;
     };
     bool ResolveInfluenceMapPlacementLive(FInfluenceMapPlacementSites& OutSites);
+    // 16.00 on (HasColdPieces), where BuildInfluenceMap itself is gone: its one call, as the match starts, with the functions of
+    // UFortInfluenceMap (out of K2_AddInfluenceSource) it filled the map with.
+    uint8_t* BuildInfluenceMapCall(ptrdiff_t EnableInfluenceMapOffset, UFunction* AddInfluenceSource);
     uint8_t* AbilityEndCleanupCall(ptrdiff_t AbilityGrantedWeaponItemOffset);
     // ConditionalFoundationOffset and its mask: ABuildingFoundation's bConditionalFoundation, for 16.00 on.
     bool ResolveConditionalFoundationQuotaLive(ptrdiff_t QuotaOffset, FConditionalFoundationQuotaSites& OutSites, ptrdiff_t ConditionalFoundationOffset = -1, uint8_t ConditionalFoundationMask = 0);

@@ -329,6 +329,8 @@ public:
     DECLARE_FUNCTION(execIsAnyActiveEncounterRelevantToDefender);
     // After AFortAIGoalManager::HookCallSites, which tells whether the goal manager's lookups are gone.
     static void HookNatives();
+    // 16.00 on, for UFortTaggedActorsManager::Hook.
+    static void HookBuildInfluenceMap();
     // 4.0: LootDropDenialQuery, null on builds without it.
     const FGameplayTagQuery* GetLootDropDenialQuery() const { return Member_LootDropDenialQuery.IsAvailable() ? &GetMember_LootDropDenialQuery() : nullptr; }
 
@@ -353,6 +355,10 @@ public:
     void ApplyAIDirectorFortniteDefaults();
 
 private:
+    // Fills the influence map as the match starts: a source for each of the zone's NumWorldSubdivides x NumWorldSubdivides areas
+    // (15.21 0x1D5BD10). 16.00 (0x402A51C) keeps none of it.
+    void BuildInfluenceMap();
+    static void BuildInfluenceMapCall(AFortAIDirector* This);
     FUtilityData& UtilityContributionDataAt(int32_t Index) const;
     // 12.61's part of the above, for the builds after it.
     void ApplySpawnGroupUpgradeDefaults1261();

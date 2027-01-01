@@ -427,6 +427,7 @@
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\AI\FortBTTask_SetFrustrationDiscouragement.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\AI\FortNavSystem.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\AI\FortAIFunctionLibrary.h" />
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\AI\FortInfluenceMap.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\AI\FortQueryContexts.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\AI\FortQueryTests.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\AI\FortQueryGenerators.h" />

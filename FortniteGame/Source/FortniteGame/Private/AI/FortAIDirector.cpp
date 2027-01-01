@@ -3,12 +3,23 @@
 #include "AI/FortAIEncounterInfo.h"
 #include "AI/FortAIEncounterSequence.h"
 #include "AI/FortAIGoalManager.h"
+#include "AI/FortInfluenceMap.h"
+#include "AI/FortNavSystem.h"
+#include "AI/Navigation/FortNavigationGraph.h"
 #include "Athena/FortGameModeAthena.h"
+#include "Building/BuildingSMActor.h"
+#include "Building/BuildingStructuralSupportSystem.h"
+#include "Components/PrimitiveComponent.h"
 #include "Containers/Map.h"
 #include "Engine/World.h"
 #include "EnvironmentQuery/EnvQuery.h"
 #include "Finder.h"
 #include "FortGameModeZone.h"
+#include "FortGameState.h"
+#include "FortGlobals.h"
+#include "FortTaggedActorsManager.h"
+#include "FortWorldManager.h"
+#include "Hooks.h"
 #include "Logging/LogMacros.h"
 #include "Math/NumericLimits.h"
 #include "Misc/CString.h"
@@ -19,7 +30,9 @@
 #include "ReflectionParams.h"
 #include "STW/GameDataSTW.h"
 #include "Templates/Casts.h"
+#include "UObject/StructOnScope.h"
 #include "UObject/UObjectGlobals.h"
+#include "UObject/UObjectIterator.h"
 
 #include <initializer_list>
 
@@ -768,6 +781,138 @@ void AFortAIDirector::HookNatives()
     if (Member_EncounterRelevantDistanceToDefender.IsAvailable())
     {
         SetNative(FindStaticFunction_IsAnyActiveEncounterRelevantToDefender(), &execIsAnyActiveEncounterRelevantToDefender);
+    }
+#endif
+}
+
+void AFortAIDirector::BuildInfluenceMap()
+{
+#if WITH_SERVER_CODE
+    struct FActorLocationPair
+    {
+        AActor* Actor;
+        FVector Location;
+    };
+
+    UWorld* const World = GetWorld();
+    UFortInfluenceMap* const InfluenceMap = World ? UFortInfluenceMap::GetCurrent(World) : nullptr;
+    UFortNavSystem* const NavSystem = World ? Cast<UFortNavSystem>(reinterpret_cast<UObject*>(World->GetNavigationSystem())) : nullptr;
+    const AFortNavigationGraph* const NavGraph = NavSystem ? static_cast<AFortNavigationGraph*>(NavSystem->NavGraphData) : nullptr;
+    const UBuildingStructuralSupportSystem* const SupportSystem = World ? UBuildingStructuralSupportSystem::GetCurrent(reinterpret_cast<UObject*>(World)) : nullptr;
+    const UFortTaggedActorsManager* const TaggedActorsManager = UFortTaggedActorsManager::GetCurrent(World);
+    AFortGameState* const GameState = World ? Cast<AFortGameState>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    AFortWorldManager* const WorldManager = GameState ? static_cast<AFortWorldManager*>(GameState->WorldManager) : nullptr;
+    FFortBuildingRandomList* const RandomList = WorldManager ? WorldManager->GetInfluenceRandomList() : nullptr;
+    FBox GridBounds;
+    if (!InfluenceMap || !NavGraph || !TaggedActorsManager || !RandomList || !SupportSystem || !SupportSystem->GetGridBounds(GridBounds))
+    {
+        // Battle Royale has no tagged actors manager for it.
+        if (TaggedActorsManager)
+        {
+            UE_LOG(LogFortAIDirector, Warning, TEXT("AFortAIDirector::BuildInfluenceMap: no influence map (map %d, graph %d, grid %d, random list %d)"), InfluenceMap != nullptr, NavGraph != nullptr, SupportSystem != nullptr, RandomList != nullptr);
+        }
+        return;
+    }
+
+    TArray<FActorLocationPair> Buildings;
+    for (TObjectIterator<ABuildingSMActor> It; It; ++It)
+    {
+        ABuildingSMActor* const Building = *It;
+        if (Building->InfluenceMapWeight <= 0.0f || Building->GetWorld() != World || Building->HasAnyFlags(RF_ClassDefaultObject | RF_ArchetypeObject))
+        {
+            continue;
+        }
+        UStaticMeshComponent* const Mesh = Building->StaticMeshComponent;
+        const FVector Location = Mesh ? Mesh->GetBounds().Origin : Building->GetTransform().GetLocation();
+        if (NavGraph->IsCellUsed(Location))
+        {
+            Buildings.Add({ reinterpret_cast<AActor*>(Building), Location });
+        }
+    }
+
+    const auto FindPlacementActors = [TaggedActorsManager](const FGameplayTagContainer& RequiredTags, const FGameplayTagContainer& PreferredTags)
+    {
+        FStructOnScope Storage(FFortPlacementActorFinderEntry::StaticStruct());
+        FFortPlacementActorFinderEntry& Entry = *reinterpret_cast<FFortPlacementActorFinderEntry*>(Storage.GetStructMemory());
+        Entry.RequiredTags = RequiredTags;
+        Entry.PreferredTags = PreferredTags;
+        TArray<AFortPlacementActor*> PlacementActors;
+        TaggedActorsManager->FindPlacementActors(Entry, PlacementActors, true);
+        TArray<FActorLocationPair> Found;
+        for (AFortPlacementActor* const PlacementActor : PlacementActors)
+        {
+            Found.Add({ reinterpret_cast<AActor*>(PlacementActor), PlacementActor->GetTransform().GetLocation() + FVector(0.0f, 0.0f, 10.0f) });
+        }
+        return Found;
+    };
+    TArray<FActorLocationPair> Preferred = FindPlacementActors(FGameplayTagContainer(), AmbientThreatPreferredPlacementActorTags);
+    TArray<FActorLocationPair> Required = FindPlacementActors(AmbientThreatRequiredPlacementActorTags, FGameplayTagContainer());
+
+    const int32_t Subdivides = NumWorldSubdivides;
+    const float SizeX = (GridBounds.Max.X - GridBounds.Min.X) / static_cast<float>(Subdivides);
+    const float SizeY = (GridBounds.Max.Y - GridBounds.Min.Y) / static_cast<float>(Subdivides);
+    int32_t NumBuildings = 0;
+    int32_t NumPreferred = 0;
+    int32_t NumRequired = 0;
+    for (int32_t Y = 0; Y < Subdivides; ++Y)
+    {
+        for (int32_t X = 0; X < Subdivides; ++X)
+        {
+            const float MinX = GridBounds.Min.X + static_cast<float>(X) * SizeX;
+            const float MinY = GridBounds.Min.Y + static_cast<float>(Y) * SizeY;
+            TArray<FActorLocationPair> Candidates;
+            // Moves the actors in the area over.
+            const auto TakeFrom = [&](TArray<FActorLocationPair>& Actors, int32_t& OutNumAreas)
+            {
+                for (int32_t Index = Actors.Num() - 1; Index >= 0; --Index)
+                {
+                    const FVector& Location = Actors[Index].Location;
+                    if (Location.X > MinX && Location.X < MinX + SizeX && Location.Y > MinY && Location.Y < MinY + SizeY)
+                    {
+                        Candidates.Add(Actors[Index]);
+                        Actors.RemoveAt(Index);
+                    }
+                }
+                OutNumAreas += Candidates.Num() > 0 ? 1 : 0;
+            };
+            TakeFrom(Buildings, NumBuildings);
+            if (Candidates.Num() == 0)
+            {
+                TakeFrom(Preferred, NumPreferred);
+            }
+            if (Candidates.Num() == 0)
+            {
+                TakeFrom(Required, NumRequired);
+            }
+            if (Candidates.Num() > 0)
+            {
+                const FActorLocationPair& Chosen = Candidates[static_cast<int32_t>((static_cast<float>(Candidates.Num()) - 0.0000099999997f) * RandomList->Next())];
+                InfluenceMap->AddInfluenceSource(Chosen.Location, Chosen.Actor->GetName(), 1.0f);
+            }
+        }
+    }
+    InfluenceMap->UpdateInfluence();
+    UE_LOG(LogFortAIDirector, Log, TEXT("AFortAIDirector::BuildInfluenceMap: %d of %d areas have a source (%d a building, %d a preferred and %d a required placement actor)"), NumBuildings + NumPreferred + NumRequired, Subdivides * Subdivides, NumBuildings,
+        NumPreferred, NumRequired);
+#endif
+}
+
+void AFortAIDirector::BuildInfluenceMapCall(AFortAIDirector* This)
+{
+    This->BuildInfluenceMap();
+}
+
+void AFortAIDirector::HookBuildInfluenceMap()
+{
+#if WITH_SERVER_CODE
+    UFunction* const AddInfluenceSource = UFortInfluenceMap::StaticClass() ? UFortInfluenceMap::FindStaticFunction_K2_AddInfluenceSource() : nullptr;
+    if (!AddInfluenceSource || !Member_NumWorldSubdivides.IsAvailable() || !Member_AmbientThreatPreferredPlacementActorTags.IsAvailable() || !Member_AmbientThreatRequiredPlacementActorTags.IsAvailable())
+    {
+        return;
+    }
+    if (uint8_t* const Call = Finder::BuildInfluenceMapCall(UFortGlobals::EnableInfluenceMapOffset(), AddInfluenceSource))
+    {
+        Hooks::RedirectCall(L"AFortAIDirector::MatchStarted BuildInfluenceMap", Call, reinterpret_cast<void*>(&BuildInfluenceMapCall));
     }
 #endif
 }

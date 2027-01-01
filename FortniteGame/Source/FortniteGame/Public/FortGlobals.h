@@ -22,6 +22,9 @@ class UFortGlobals : public UObject
 
 public:
     DefineOptionalUProperty(bool, bEnableCreativeMode)
+    // Whether the AI director builds the influence map as a match starts (on by default).
+    DefineOptionalUProperty(bool, bEnableInfluenceMap)
+    static ptrdiff_t EnableInfluenceMapOffset() { return Member_bEnableInfluenceMap.IsAvailable() ? Member_bEnableInfluenceMap.GetOffsetChecked() : -1; }
     // From 12.00.
     DefineOptionalUProperty(UFortGameFeaturePluginManager*, GameFeaturePluginManager)
     // UEngine::GameSingleton; null before the engine has made it.

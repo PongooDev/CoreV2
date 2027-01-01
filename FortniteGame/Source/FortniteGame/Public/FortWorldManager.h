@@ -156,6 +156,8 @@ public:
     int32_t GetConditionalFoundationTierIndex() const;
     // 16.00 on: the tier's foundations, which the quota pass no longer picks.
     void ChooseConditionalFoundations();
+    // The list the influence map draws from, right before the loot's (15.21 +0x820 and +0x838; the name is Core's).
+    FFortBuildingRandomList* GetInfluenceRandomList();
 
 private:
     static void HookWorldLoot();

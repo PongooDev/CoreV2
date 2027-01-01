@@ -999,6 +999,33 @@ void AFortNavigationGraph::LogWorldInitialized(const wchar_t* By, double Elapsed
         PathSearch ? TEXT("made") : TEXT("missing"), *(ElapsedMs >= 0.0 ? FString::Printf(TEXT(" (%.3fms)"), ElapsedMs) : FString()));
 }
 
+bool AFortNavigationGraph::IsCellUsed(const FVector& Location) const
+{
+    if (!AreCellsInitialized())
+    {
+        return false;
+    }
+    const FNavGraphCells& Grid = Cells;
+    const int32_t Coords[3] = {
+        FMath::RoundToInt(Location.X / CellSizeXY) - Grid.Origin[0],
+        FMath::RoundToInt(Location.Y / CellSizeXY) - Grid.Origin[1],
+        FMath::FloorToInt(Location.Z / CellSizeZ) - Grid.Origin[2],
+    };
+    if (Coords[0] < 0 || Coords[0] >= Grid.Size[0] || Coords[1] < 0 || Coords[1] >= Grid.Size[1] || Coords[2] < 0 || Coords[2] >= Grid.Size[2])
+    {
+        return false;
+    }
+    const int32_t Block = (Coords[0] >> Grid.BlockShift[0]) + Grid.Blocks[0] * ((Coords[1] >> Grid.BlockShift[1]) + Grid.Blocks[1] * (Coords[2] >> Grid.BlockShift[2]));
+    const int32_t FirstCell = Block >= 0 && Block < Grid.BlockCells.Num() ? Grid.BlockCells[Block] : -1;
+    const int32_t CellIndex = FirstCell + ((Coords[0] & Grid.BlockMask[0]) | ((Coords[1] & Grid.BlockMask[1]) << Grid.BlockShift[0]) | ((Coords[2] & Grid.BlockMask[2]) << (Grid.BlockShift[0] + Grid.BlockShift[1])));
+    if (FirstCell < 0 || CellIndex >= Grid.Cells.Num())
+    {
+        return false;
+    }
+    const FNavGraphCell& Cell = Grid.Cells[CellIndex];
+    return Cell.Walls || Cell.CenterLinks || (Cell.Floors & 0xF) || Cell.GroundLinks || Cell.GroundSteps || Cell.GroundJumps || (Cell.Reserved19 & 1) || Cell.RampLinkCount || Cell.FloorLinkCount;
+}
+
 FString AFortNavigationGraph::DescribeCellAt(const FVector& Location, bool& bOutBuilt) const
 {
     bOutBuilt = false;

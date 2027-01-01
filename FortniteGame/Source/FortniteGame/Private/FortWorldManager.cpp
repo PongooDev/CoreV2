@@ -740,6 +740,12 @@ FFortBuildingRandomList* AFortWorldManager::GetLootRandomList()
     return Offset > 0 ? reinterpret_cast<FFortBuildingRandomList*>(reinterpret_cast<uint8_t*>(this) + Offset) : nullptr;
 }
 
+FFortBuildingRandomList* AFortWorldManager::GetInfluenceRandomList()
+{
+    FFortBuildingRandomList* const LootRandomList = GetLootRandomList();
+    return LootRandomList ? LootRandomList - 1 : nullptr;
+}
+
 void AFortWorldManager::SpawnTileLoot(FFortTileLootData* TileLootData, const TArray<int32_t>& LevelIndices)
 {
 #if WITH_SERVER_CODE

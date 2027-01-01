@@ -27571,6 +27571,36 @@ bool Finder::ResolveInfluenceMapPlacementLive(FInfluenceMapPlacementSites& OutSi
     return true;
 }
 
+uint8_t* Finder::BuildInfluenceMapCall(ptrdiff_t EnableInfluenceMapOffset, UFunction* AddInfluenceSource)
+{
+    // 16.00 (CL-15685441) AFortAIDirector::MatchStarted 0x4036954: cmp byte ptr [rax+7Ah], 0 (UFortGlobals::bEnableInfluenceMap);
+    // je; lea rcx, [rbx-220h]; call 0x402A51C, which only asks for the world, the influence map (0x40C6F7C) and the rest.
+    if (!HasColdPieces() || !AddInfluenceSource || EnableInfluenceMapOffset <= 0 || EnableInfluenceMapOffset > 0x7F)
+    {
+        return nullptr;
+    }
+    const uintptr_t Site = FindInstructionInRange(TextBegin(), TextEnd(), { 0x80, 0x78, static_cast<int32_t>(EnableInfluenceMapOffset), 0x00, 0x74, -1, 0x48, 0x8D, 0x8B, -1, -1, 0xFF, 0xFF, 0xE8 });
+    const uintptr_t Call = Site ? Site + 13 : 0;
+    const std::vector<std::pair<uintptr_t, uintptr_t>> Left = Call ? DecodedDirectCalls(RelativeTarget(Call, 1, 5)) : std::vector<std::pair<uintptr_t, uintptr_t>>{};
+    // K2_AddInfluenceSource 0x40CA3D4: the world; GetCurrent; AddInfluenceSource 0x40B76AC; the spreading 0x40D428C.
+    for (const auto& [ExecCall, Body] : DecodedDirectCalls(reinterpret_cast<uintptr_t>(AddInfluenceSource->GetNativeFunc())))
+    {
+        const std::vector<std::pair<uintptr_t, uintptr_t>> Calls = DecodedDirectCalls(Body);
+        const bool bAsksForMap = Calls.size() == 4 && std::any_of(Left.begin(), Left.end(), [&Calls](const std::pair<uintptr_t, uintptr_t>& Other) { return Other.second == Calls[1].second; });
+        if (bAsksForMap)
+        {
+            Natives::UFortInfluenceMap_GetCurrent = reinterpret_cast<decltype(Natives::UFortInfluenceMap_GetCurrent)>(Calls[1].second);
+            Natives::UFortInfluenceMap_AddInfluenceSource = reinterpret_cast<decltype(Natives::UFortInfluenceMap_AddInfluenceSource)>(Calls[2].second);
+            Natives::UFortInfluenceMap_UpdateInfluence = reinterpret_cast<decltype(Natives::UFortInfluenceMap_UpdateInfluence)>(Calls[3].second);
+            Log::Info(L"Finder: AFortAIDirector::BuildInfluenceMap is empty, called at 0x{:X}; UFortInfluenceMap::GetCurrent 0x{:X}, AddInfluenceSource 0x{:X}, spreading 0x{:X}", Call - ImageBase(), Calls[1].second - ImageBase(),
+                Calls[2].second - ImageBase(), Calls[3].second - ImageBase());
+            return reinterpret_cast<uint8_t*>(Call);
+        }
+    }
+    Log::Error(L"Finder: AFortAIDirector::BuildInfluenceMap's call not found (site 0x{:X}): the influence map stays empty", Site ? Site - ImageBase() : 0);
+    return nullptr;
+}
+
 // AFortWorldManager::SpawnExplorationActors has no strings. It opens by copying ExplorationActorDistanceRangeMin and Max into
 // its FFortPlacementActorFinderInfo: movss xmm0, [rcx+Min] then movss xmm1, [rcx+Max] (1.2 has an xor between them; 1.2
 // 0x140594F90, 1.7.2 0x61910F, 1.8 0x64AC9F). The placement finder it calls with that info is stripped to the empty-TArray

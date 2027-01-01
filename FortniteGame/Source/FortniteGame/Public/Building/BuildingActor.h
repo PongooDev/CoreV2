@@ -153,4 +153,9 @@ private:
 class AFortPlacementActor : public ABuildingActor
 {
     DefineUnrealClass(AFortPlacementActor, FortniteGame)
+
+public:
+    // What was spawned on it.
+    DefineUProperty(FWeakObjectPtr, OccupyingActor)
+    static bool HasOccupyingActor() { return Member_OccupyingActor.IsAvailable(); }
 };

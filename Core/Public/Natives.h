@@ -1041,6 +1041,10 @@ namespace Natives
     inline void (*FEnvQueryItemIterator_Increment)(void* This) = nullptr;
     inline ptrdiff_t FEnvQueryInstance_bFoundSingleResult = -1;
     inline ptrdiff_t FEnvQueryInstance_CurrentTestStartingItem = -1;
+    // UFortInfluenceMap's (Finder::BuildInfluenceMapCall, 16.00 on).
+    inline UObject* (*UFortInfluenceMap_GetCurrent)(UWorld* World) = nullptr;
+    inline void (*UFortInfluenceMap_AddInfluenceSource)(void* This, const FVector& Position, const FString& SourceName, float Strength) = nullptr;
+    inline void (*UFortInfluenceMap_UpdateInfluence)(void* This) = nullptr;
     // FEnvQueryInstance::PrepareContext(TSubclassOf<UEnvQueryContext>, TArray<FVector>&) (16.00 0x60BD4E8).
     inline bool (*FEnvQueryInstance_PrepareContext)(void* This, UClass* Context, TArray<FVector>& OutLocations) = nullptr;
     inline int32_t UEnvQueryContext_ProvideContextIndex = -1;

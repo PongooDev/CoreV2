@@ -15,6 +15,7 @@
 #include "GameFramework/Character.h"
 #include "GameFramework/InputSettings.h"
 #include "GameFramework/PlayerController.h"
+#include "LandscapeHeightfieldCollisionComponent.h"
 #include "Misc/ConfigCacheIni.h"
 #include "OnlineVoiceImpl.h"
 #include "Pawns/FortPlayerPawn.h"
@@ -102,6 +103,8 @@ static void Start()
         Finder::RescanStringRefs();
     }
     AFortPlayerPawn::Hook();
+    // 16.00's missing null check (the owner's OK for that build), as Epic has it later: no server state reaches it.
+    ULandscapeHeightfieldCollisionComponent::Hook();
     Hooks::EnableAll();
 
     Configuration::Load();

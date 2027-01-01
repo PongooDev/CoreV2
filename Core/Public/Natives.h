@@ -112,12 +112,15 @@ class FTextLocalizationManager;
 class IConsoleManager;
 template <typename T>
 class TArray;
+template <typename InElementType>
+class TArrayView;
 class AFortAthenaVehicle;
 class FScriptArray;
 class UGameViewportClient;
 class UFortUITeamInfo;
 struct FFortTeamMemberInfo;
 class UAthenaHUDContext;
+class ULandscapeHeightfieldCollisionComponent;
 class ULocalPlayer;
 class FUObjectArray;
 class UClass;
@@ -669,6 +672,9 @@ namespace Natives
     inline ULocalPlayer* (*UGameViewportClient_SetupInitialLocalPlayer)(UGameViewportClient* This, FString& OutError) = nullptr;
     inline bool (*UFortUITeamInfo_GetTeamMemberInfo)(UFortUITeamInfo* This, UFortRegisteredPlayerInfo* PlayerInfo, FFortTeamMemberInfo& OutInfo) = nullptr;
     inline void (*UAthenaHUDContext_BindLocalPawn)(UAthenaHUDContext* This) = nullptr;
+    // 16.00 0x594E688 and +0x4E8 (Finder::ResolveFillHeightTile). HeightfieldRef isn't reflected.
+    inline bool (*ULandscapeHeightfieldCollisionComponent_FillHeightTile)(const ULandscapeHeightfieldCollisionComponent* This, const TArrayView<float>& Heights, int32_t Offset, int32_t Stride) = nullptr;
+    inline ptrdiff_t ULandscapeHeightfieldCollisionComponent_HeightfieldRefOffset = -1;
 
     // int64 ReplicateActor() (UE 4.22's: the bits written), or bool on the builds where the flag below is false: only
     // al is defined then.

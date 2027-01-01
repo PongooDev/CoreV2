@@ -23809,6 +23809,26 @@ bool Finder::ResolveAthenaHUDPawnBinding()
     return true;
 }
 
+bool Finder::ResolveFillHeightTile()
+{
+    // 16.00 (CL-15685441 0x594E688): mov r10, [rcx+4E8h] (HeightfieldRef); mov r14, rdx; movaps [rax-38h], xmm6; mov rbx, rcx;
+    // movaps [rax-48h], xmm7; movsxd rdi, r9d; mov rax, [r10+50h] (Heightfield); movsxd r15, r8d; test rax, rax; jz. Nothing
+    // between the two loads checks r10. 14.20, 15.21 and 15.50 don't have these bytes.
+    const uintptr_t Load = Finder::HasColdPieces() ? UniqueFunction({ 0x4C, 0x8B, 0x91, -1, -1, -1, -1, 0x4C, 0x8B, 0xF2, 0x0F, 0x29, 0x70, -1, 0x48, 0x8B, 0xD9, 0x0F, 0x29, 0x78, -1,
+        0x49, 0x63, 0xF9, 0x49, 0x8B, 0x42, -1, 0x4D, 0x63, 0xF8, 0x48, 0x85, 0xC0, 0x0F, 0x84 }) : 0;
+    const uintptr_t Function = Load ? Finder::FunctionStart(Load) : 0;
+    if (!Function)
+    {
+        Log::Info(L"Finder: no ULandscapeHeightfieldCollisionComponent::FillHeightTile that reads an unchecked HeightfieldRef in this build");
+        return false;
+    }
+
+    Natives::ULandscapeHeightfieldCollisionComponent_FillHeightTile = reinterpret_cast<decltype(Natives::ULandscapeHeightfieldCollisionComponent_FillHeightTile)>(Function);
+    Natives::ULandscapeHeightfieldCollisionComponent_HeightfieldRefOffset = *reinterpret_cast<const int32_t*>(Load + 3);
+    Log::Info(L"Finder: ULandscapeHeightfieldCollisionComponent::FillHeightTile at 0x{:X}, HeightfieldRef at +0x{:X}", Function - Finder::ImageBase(), Natives::ULandscapeHeightfieldCollisionComponent_HeightfieldRefOffset);
+    return true;
+}
+
 bool Finder::ResolveMcpProfileQuery()
 {
     // UMcpProfile::QueryProfile(const FMcpQueryComplete&) (1.8.1 0x3C48DD0, 1.8 0x3C34980, 1.7.2 0x3B4A5E0) picks the

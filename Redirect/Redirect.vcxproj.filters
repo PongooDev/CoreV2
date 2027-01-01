@@ -295,6 +295,15 @@
     <Filter Include="Engine\Source\Runtime\JsonUtilities\Public">
       <UniqueIdentifier>{decaf73e-861e-4701-b943-3b160d06878f}</UniqueIdentifier>
     </Filter>
+    <Filter Include="Engine\Source\Runtime\Landscape">
+      <UniqueIdentifier>{c403dfaf-ce17-4f32-8ea0-799a947f01ca}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Engine\Source\Runtime\Landscape\Classes">
+      <UniqueIdentifier>{8534fd0f-85dc-46eb-8f19-cc126aa71239}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Engine\Source\Runtime\Landscape\Private">
+      <UniqueIdentifier>{0af4f4df-9a43-43f8-a2c6-367e94e70821}</UniqueIdentifier>
+    </Filter>
     <Filter Include="Engine\Source\Runtime\Launch">
       <UniqueIdentifier>{f560c6e5-168b-4239-b26c-5a023d086a4d}</UniqueIdentifier>
     </Filter>
@@ -1399,6 +1408,9 @@
     </ClInclude>
     <ClInclude Include="..\Engine\Source\Runtime\JsonUtilities\Public\JsonObjectWrapper.h">
       <Filter>Engine\Source\Runtime\JsonUtilities\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Engine\Source\Runtime\Landscape\Classes\LandscapeHeightfieldCollisionComponent.h">
+      <Filter>Engine\Source\Runtime\Landscape\Classes</Filter>
     </ClInclude>
     <ClInclude Include="..\Engine\Source\Runtime\Launch\Public\LaunchEngineLoop.h">
       <Filter>Engine\Source\Runtime\Launch\Public</Filter>
@@ -2604,6 +2616,9 @@
     </ClCompile>
     <ClCompile Include="..\Engine\Source\Runtime\Core\Private\Misc\Compression.cpp">
       <Filter>Engine\Source\Runtime\Core\Private\Misc</Filter>
+    </ClCompile>
+    <ClCompile Include="..\Engine\Source\Runtime\Landscape\Private\LandscapeCollision.cpp">
+      <Filter>Engine\Source\Runtime\Landscape\Private</Filter>
     </ClCompile>
     <ClCompile Include="..\Engine\Source\Runtime\PakFile\Private\IPlatformFilePak.cpp">
       <Filter>Engine\Source\Runtime\PakFile\Private</Filter>

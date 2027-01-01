@@ -1006,6 +1006,9 @@ namespace Finder
     bool ResolveCachePointsOnNavMeshTimerLive();
     bool ResolveAthenaMenuHero();
     bool ResolveAthenaHUDPawnBinding();
+    // 16.00+: Natives::ULandscapeHeightfieldCollisionComponent_FillHeightTile and the offset of its HeightfieldRef. False on a
+    // build whose function checks that pointer itself, or has no such function.
+    bool ResolveFillHeightTile();
     bool ResolveMcpProfileQuery();
     bool ResolveDBNOReviveLive(ptrdiff_t IsDBNOOffset, ptrdiff_t QuickBarsOffset);
     // AFortPlayerPawn::StartDBNO's slot in AFortPlayerPawnAthena's vtable (the function that sets bIsDBNO), or -1.

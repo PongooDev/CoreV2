@@ -189,6 +189,12 @@ static int32_t GiveItemEntry(AFortPlayerController* PlayerController, const FFor
             {
                 WorldItem->SetPhantomReserveAmmo(ItemEntry.PhantomReserveAmmo);
             }
+            // In a backpack it is no dropped item any more (AFortPlayerController::SpawnDropPickup marks it). Best guess: no build
+            // has the code that took a pickup's item in.
+            if (ItemEntry.GetIntValue(EFortItemEntryState::GetFromDroppedPickup()) != 0)
+            {
+                NewEntry.RemoveStateValue(EFortItemEntryState::GetFromDroppedPickup());
+            }
             NewEntry.SetNewItemCount(StackCount, bShouldShowItemToast);
             if (SwappedSlot < 0 || !PutInSwappedSlot(PlayerController, WorldItem, SwappedSlot))
             {

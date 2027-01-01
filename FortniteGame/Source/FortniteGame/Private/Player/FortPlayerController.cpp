@@ -83,6 +83,7 @@
 #include "Vehicles/FortCharacterVehicle.h"
 #include "Vehicles/FortVehicleSeatWeaponComponent.h"
 #include "Weapons/FortWeapon.h"
+#include "UObject/StructOnScope.h"
 
 #include <cfloat>
 #include <vector>
@@ -2775,6 +2776,16 @@ AFortPickup* AFortPlayerController::SpawnDropPickup(const FFortItemEntry& ItemEn
         return nullptr;
     }
 #if WITH_SERVER_CODE
+    // The pickup's prompt shows a weapon's loaded rounds only when its entry says it was dropped: AthenaItemDetailsHeader asks
+    // the item's IsDroppedItem (16.10 CL-15913292 0x260AF64: FromDroppedPickup above 0) and shows GetLoadedAmmo, else the
+    // definition's GetInitialAmmo, a full magazine (#1302). The build's SpawnDropPickup (16.10 0x4AC0634) doesn't set it; the
+    // one place left that does is UFortItemEntryComponent::TakeItemFromInventoryOwner (16.10 0x4670E44), as it takes the item
+    // out of the inventory. Best guess: Epic's stripped drop did the same.
+    FStructOnScope DropStorage(FFortItemEntry::StaticStruct());
+    FFortItemEntry* const DropEntry = reinterpret_cast<FFortItemEntry*>(DropStorage.GetStructMemory());
+    FFortItemEntry::StaticStruct()->CopyScriptStruct(DropEntry, &ItemEntry);
+    DropEntry->SetStateValue(EFortItemEntryState::GetFromDroppedPickup(), 1);
+
     // 11.00: a Creative device's tracked item drops as its drop preset's class, marked as a dropped one, so the device isn't
     // told of a new item (AFortPickupCreative, 11.01 0x1374370: NotifyPickupDropped instead of NotifyPickupSpawned). The
     // build's function (0x1B3C380) gives no class, and its AFortPickupAthena doesn't report to the registry.
@@ -2782,27 +2793,20 @@ AFortPickup* AFortPlayerController::SpawnDropPickup(const FFortItemEntry& ItemEn
     const UFortPickupInstigatorRegistryComponent* const Registry = TrackedIndex != INDEX_NONE ? UFortPickupInstigatorRegistryComponent::Get(static_cast<APlayerState*>(PlayerState)) : nullptr;
     if (UClass* const DroppedPickupClass = Registry ? Registry->GetDroppedPickupClass(TrackedIndex) : nullptr)
     {
-        UScriptStruct* const EntryStruct = FFortItemEntry::StaticStruct();
-        TArray<uint8_t> EntryStorage;
-        EntryStorage.AddZeroed(EntryStruct->GetStructureSize());
-        FFortItemEntry* const DropEntry = reinterpret_cast<FFortItemEntry*>(EntryStorage.GetData());
-        EntryStruct->InitializeStruct(DropEntry);
-        EntryStruct->CopyScriptStruct(DropEntry, &ItemEntry);
-        DropEntry->SetStateValue(EFortItemEntryState::GetFromDroppedPickup(), 1);
-        AFortPickup* const Pickup = AFortPickup::CreatePickup(GetWorld(), *DropEntry, SpawnLocation, SpawnRotation, nullptr, DroppedPickupClass);
-        EntryStruct->DestroyStruct(DropEntry);
-        return Pickup;
+        return AFortPickup::CreatePickup(GetWorld(), *DropEntry, SpawnLocation, SpawnRotation, nullptr, DroppedPickupClass);
     }
-#endif
     if (Natives::bCreatePickupDataHoldsItemEntry)
     {
         // 12.00 on, with FFortCreatePickupData holding the location and rotation by value, the build's function takes both
         // by reference and copies them unread (12.00 0x213D890: mov eax, [r9+8]); 11.50's (0x1F25AC0) only stored the pointers.
         const FVector Location = SpawnLocation ? *SpawnLocation : FVector(0.0f, 0.0f, 0.0f);
         const FRotator Rotation = SpawnRotation ? *SpawnRotation : FRotator(0.0f, 0.0f, 0.0f);
-        return CallVirtual<AFortPickup*>(this, Natives::AFortPlayerController_SpawnDropPickupIndex, &ItemEntry, &Location, &Rotation);
+        return CallVirtual<AFortPickup*>(this, Natives::AFortPlayerController_SpawnDropPickupIndex, DropEntry, &Location, &Rotation);
     }
-    return CallVirtual<AFortPickup*>(this, Natives::AFortPlayerController_SpawnDropPickupIndex, &ItemEntry, SpawnLocation, SpawnRotation);
+    return CallVirtual<AFortPickup*>(this, Natives::AFortPlayerController_SpawnDropPickupIndex, DropEntry, SpawnLocation, SpawnRotation);
+#else
+    return nullptr;
+#endif
 }
 
 #if WITH_SERVER_CODE

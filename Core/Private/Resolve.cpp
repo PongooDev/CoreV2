@@ -20491,6 +20491,31 @@ bool Finder::ResolveNeverPersistItemDefinitionLive()
             AddedIndex = Index;
         }
     }
+    // 16.20 (CL-15987165 0xF3BE54 and 0x49A5F70) has the owner's class lookup inlined (0x160 bytes each) and a broadcast of its own for
+    // the second delegate: the two make the same calls in the same order, the first one on OnItemCountChanged (add rcx, 48h).
+    for (int32_t Index = 1; Finder::HasColdPieces() && WorldItemDefinitionVTable && Index < 0x100 && AddedIndex < 0; ++Index)
+    {
+        const auto Targets = [](uintptr_t Entry)
+        {
+            std::vector<uintptr_t> Result;
+            const uintptr_t EntryEnd = Entry && IsInText(Entry) && Finder::FunctionStart(Entry) == Entry ? Finder::FunctionEnd(Entry) : 0;
+            if (EntryEnd > Entry && EntryEnd - Entry < 0x180 && FindInstructionInRange(Entry, Entry + 0x40, { 0x48, 0x83, 0xC1, 0x48 }))
+            {
+                for (const auto& [Site, Target] : Finder::DecodedDirectCalls(Entry))
+                {
+                    Result.push_back(Target);
+                }
+            }
+            return Result;
+        };
+        const uintptr_t Added = VTableEntry(WorldItemDefinitionVTable, Index);
+        const uintptr_t Removed = VTableEntry(WorldItemDefinitionVTable, Index + 1);
+        const std::vector<uintptr_t> AddedTargets = Targets(Added);
+        if (AddedTargets.size() >= 2 && AddedTargets == Targets(Removed) && !NegatesRegister(Added) && NegatesRegister(Removed))
+        {
+            AddedIndex = Index;
+        }
+    }
     if (AddedIndex < 0)
     {
         Log::Error(L"Finder: UFortNeverPersistItemDefinition item count slots not found");

@@ -24341,6 +24341,17 @@ ptrdiff_t Finder::AthenaControllerHeroOffset()
             Offset = Index;
         }
     }
+    // 16.20 (CL-15987165, 0x45881B8): the same from rsi, with the serial number in r9d: mov r9d, [rsi+1D08h]; test r9d, r9d; jz; mov
+    // eax, [rsi+1D04h]; test eax, eax.
+    if (Offset < 0 && End && Finder::HasColdPieces())
+    {
+        const uintptr_t Serial = FindInstruction(Function, End, { -1, 0x8B, -1, -1, -1, -1, -1, 0x45, 0x85, 0xC9, 0x0F, 0x84, -1, -1, -1, -1, 0x8B, -1, -1, -1, -1, -1, 0x85, 0xC0 });
+        const int32_t Index = Serial ? *reinterpret_cast<const int32_t*>(Serial + 18) : 0;
+        if (Index > 0 && *reinterpret_cast<const int32_t*>(Serial + 3) == Index + 4)
+        {
+            Offset = Index;
+        }
+    }
     if (Offset < 0)
     {
         Log::Error(L"Finder: AFortPlayerControllerAthena::GetOrInitializeHero's hero pointer not found (function 0x{:X})", Function ? Function - Finder::ImageBase() : 0);

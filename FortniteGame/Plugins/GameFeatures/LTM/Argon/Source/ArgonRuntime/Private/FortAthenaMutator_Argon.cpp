@@ -965,6 +965,20 @@ static bool UsesMemberAt(uintptr_t Function, ptrdiff_t Offset)
     return false;
 }
 
+// Whether the slot's own function has the race's end check. 16.00 (CL-15685441) keeps it in a function of its own (0x3989BB4), which the
+// slot (0xF2, 0x3984724) only calls: sub rsp, 28h; call; mov al, 2; add rsp, 28h; ret.
+static bool ChecksFinishers(uintptr_t Function, ptrdiff_t Offset)
+{
+    if (UsesMemberAt(Function, Offset))
+    {
+        return true;
+    }
+    const uint8_t* const Code = reinterpret_cast<const uint8_t*>(Function);
+    static constexpr uint8_t Tail[] = { 0xB0, 0x02, 0x48, 0x83, 0xC4, 0x28, 0xC3 };
+    return Finder::HasColdPieces() && Code[0] == 0x48 && Code[1] == 0x83 && Code[2] == 0xEC && Code[3] == 0x28 && Code[4] == 0xE8
+        && FMemory::Memcmp(Code + 9, Tail, sizeof(Tail)) == 0 && UsesMemberAt(Finder::RelativeTarget(Function + 4, 1, 5), Offset);
+}
+
 // AFortGameModeAthena_OnPawnDeathBeforeRespawning's slot (see AFortAthenaMutator_Nitrogen's finder of the same name).
 static int32_t FindPawnDeathBeforeRespawningSlot(int32_t NumSlots)
 {
@@ -1041,7 +1055,7 @@ void AFortAthenaMutator_Argon::HookVTables()
     for (int32_t Index = 0; Index < PhaseIndex; ++Index)
     {
         const uintptr_t Own = Finder::Unthunk(reinterpret_cast<uintptr_t>(VTable[Index]));
-        if (VTable[Index] != BaseVTable[Index] && Finder::FunctionStart(Own) == Own && UsesMemberAt(Own, Member_EndRaceAfterNumFinishers.GetOffsetChecked()))
+        if (VTable[Index] != BaseVTable[Index] && Finder::FunctionStart(Own) == Own && ChecksFinishers(Own, Member_EndRaceAfterNumFinishers.GetOffsetChecked()))
         {
             EndGameIndex = Index;
             ++NumEndGameSlots;

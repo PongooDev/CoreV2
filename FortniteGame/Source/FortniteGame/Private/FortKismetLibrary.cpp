@@ -2053,10 +2053,30 @@ static void ChangeTeamCall(AActor* PlayerToSwitch, AActor* Instigator, uint8_t N
     ChangeTeamOG(PlayerToSwitch, Instigator, NewTeam, ChangeTeamTags);
 }
 
+DEFINE_FUNCTION(UFortKismetLibrary::execChangeTeam)
+{
+    P_GET_OBJECT(AActor, Z_Param_PlayerToSwitch);
+    P_GET_OBJECT(AActor, Z_Param_Instigator);
+    P_GET_PROPERTY(UByteProperty, Z_Param_NewTeam);
+    P_GET_STRUCT(FGameplayTagContainer, Z_Param_ChangeTeamTags);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    ChangeTeam(Z_Param_PlayerToSwitch, Z_Param_Instigator, Z_Param_NewTeam, Z_Param_ChangeTeamTags);
+    P_NATIVE_END;
+}
+
 void UFortKismetLibrary::HookChangeTeam()
 {
 #if WITH_SERVER_CODE
     UFunction* const Function = FindStaticFunction_ChangeTeam();
+    if (Function && Function->NumParms == 4 && Finder::ChangeTeamExecIsEmpty(Function) && (Natives::FFrame_Step || Finder::ResolveScriptFrame())
+        && Finder::ResolveAttemptChangeTeamLive(FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortPlayerControllerAthena:ServerSetTeam")))
+    {
+        // The mutators' own calls are inlined away with it; Blueprints come through here.
+        Function->SetNativeFunc(&execChangeTeam);
+        UE_LOG(LogFort, Log, TEXT("Finder: UFortKismetLibrary::ChangeTeam is stripped and inlined, restored (native)"));
+        return;
+    }
     const std::vector<uintptr_t> Calls = Function ? Finder::ChangeTeamCalls(Function) : std::vector<uintptr_t>();
     if (Calls.empty() || !Finder::ResolveAttemptChangeTeamLive(FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortPlayerControllerAthena:ServerSetTeam")))
     {

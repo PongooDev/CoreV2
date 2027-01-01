@@ -41174,6 +41174,16 @@ std::vector<uintptr_t> Finder::ChangeTeamCalls(UFunction* ChangeTeam)
     return ExecCall ? Finder::CallsTo(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(ExecCall), 1, 5), false) : std::vector<uintptr_t>();
 }
 
+bool Finder::ChangeTeamExecIsEmpty(UFunction* ChangeTeam)
+{
+    // 16.10 (CL-15913292 0x4E862F0) and 16.20 (CL-15987165 0x4F7D2F8): right after P_FINISH ChangeTeamTags is copied and both
+    // copies are freed: add [rbx+20h], rax; call (the copy); mov rbx, rax; mov rcx, [rax+10h]; test rcx, rcx; jz; call FMemory::Free; mov rcx, [rbx]; ...
+    const uintptr_t Exec = ChangeTeam && HasColdPieces() ? reinterpret_cast<uintptr_t>(ChangeTeam->GetNativeFunc()) : 0;
+    const uintptr_t End = IsInText(Exec) && Finder::FunctionStart(Exec) == Exec ? Finder::FunctionEnd(Exec) : 0;
+    return End && FindInstruction(Exec, End, { 0x48, 0x01, 0x43, 0x20, 0xE8, -1, -1, -1, -1, 0x48, 0x8B, 0xD8, 0x48, 0x8B, 0x48, 0x10, 0x48, 0x85, 0xC9, 0x74, 0x05, 0xE8, -1, -1, -1, -1,
+        0x48, 0x8B, 0x0B, 0x48, 0x85, 0xC9, 0x74, 0x05, 0xE8 });
+}
+
 bool Finder::ResolveTeamRemoveLive()
 {
     static bool bSearched = false;

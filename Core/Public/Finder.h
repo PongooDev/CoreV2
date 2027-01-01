@@ -1360,6 +1360,8 @@ namespace Finder
     // The calls to the stripped UFortKismetLibrary::ChangeTeam (its exec's and the mutators'), whose body only frees the tag
     // container it takes by value. Empty on a build that keeps it or has none.
     std::vector<uintptr_t> ChangeTeamCalls(UFunction* ChangeTeam);
+    // 16.00 on, where that body is inlined away: whether the exec only steps its parameters and frees the tags.
+    bool ChangeTeamExecIsEmpty(UFunction* ChangeTeam);
     // AFortTeamInfo::RemoveFromTeam (Natives::AFortTeamInfo_RemoveFromTeam), from its log line, for Battle Royale's player
     // bots: one leaving the match leaves its team as a player changing teams does.
     bool ResolveTeamRemoveLive();

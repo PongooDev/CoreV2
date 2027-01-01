@@ -263,6 +263,7 @@ public:
         float GravityScale, float ChargePercent);
 
     DECLARE_FUNCTION(execGetAIDirector);
+    DECLARE_FUNCTION(execChangeTeam);
     DECLARE_FUNCTION(execGetAIGoalManager);
     DECLARE_FUNCTION(execGiveItemToInventoryOwner);
     DECLARE_FUNCTION(execAddRegenItemToInventoryOwner);

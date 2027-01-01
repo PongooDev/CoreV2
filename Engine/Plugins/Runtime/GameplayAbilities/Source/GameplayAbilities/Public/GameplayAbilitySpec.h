@@ -45,6 +45,9 @@ struct FGameplayAbilitySpec
     DefineUProperty(UObject*, SourceObject)
     DefineUProperty(uint8_t, ActiveCount)
     DefineBitfieldUProperty(InputPressed)
+    // The spec goes as its activation ends (GiveAbilityAndActivateOnce sets it).
+    DefineBitfieldUProperty(RemoveAfterActivation)
+    static bool HasRemoveAfterActivation() { return Member_RemoveAfterActivation.IsAvailable(); }
     DefineUProperty(TArray<UGameplayAbility*>, ReplicatedInstances)
     DefineUProperty(TArray<UGameplayAbility*>, NonReplicatedInstances)
 };

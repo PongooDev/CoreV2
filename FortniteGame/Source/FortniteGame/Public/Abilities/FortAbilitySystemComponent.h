@@ -46,6 +46,13 @@ public:
     // Nothing on builds without it.
     static void HookCallSites();
 
+    // The trigger notifies (UFortAnimNotify_TriggerGameplayAbility) of the montage a ServerInitiated ability of a player's pawn has
+    // just started, by timer. The notify's own way, AFortPawn::TriggerAbilityFromAnimation, only acts for a locally controlled pawn
+    // (16.00 CL-15685441 0xD13304), and the client sends its target data on for a LocalPredicted ability alone (0x401B54C, asking
+    // 0x4002D38), so the server's UFortAbilityTask_PlayMontageWaitTarget never heard of it. Best guess: Epic's server lets the
+    // notify through there. Core's name.
+    void SetGameplayTimersFromMontage(UGameplayAbility* AnimatingAbility);
+
 private:
     // The montage section's UFortAnimNotify_TriggerGameplayAbility notifies (where an attack's hit lands) fire by timer:
     // the pawn's TriggerAbilityFromAnimation, as the notify's own Notify does, at the notify's time in the section.

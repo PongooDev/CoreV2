@@ -164,6 +164,62 @@ void UFortAbilitySystemComponent::SetGameplayTimersFromAnimInfo(UGameplayAbility
 #endif
 }
 
+void UFortAbilitySystemComponent::SetGameplayTimersFromMontage(UGameplayAbility* AnimatingAbility)
+{
+#if WITH_SERVER_CODE
+    constexpr int32_t ServerInitiated = 2;
+    UAnimMontage* const Montage = AnimatingAbility ? static_cast<UAnimMontage*>(AnimatingAbility->CurrentMontage) : nullptr;
+    UWorld* const World = GetWorld();
+    if (!Montage || !World || AnimatingAbility->GetNetExecutionPolicyValue() != ServerInitiated || !Finder::ResolveAbilityAnimationTriggerLive())
+    {
+        return;
+    }
+    static UProperty* const RateScaleProperty = UAnimMontage::StaticClass()->FindPropertyByName(FName(L"RateScale", FNAME_Find));
+    const float RateScale = RateScaleProperty ? *reinterpret_cast<const float*>(reinterpret_cast<const uint8_t*>(Montage) + RateScaleProperty->GetOffset_ForInternal()) : 1.0f;
+    float SectionStart = 0.0f;
+    float SectionEnd = 0.0f;
+    Montage->GetSectionStartAndEndTime(0, SectionStart, SectionEnd);
+    TStructArray<FAnimNotifyEvent>& Notifies = Montage->GetMember_Notifies();
+    for (int32_t Index = 0; Index < Notifies.Num(); ++Index)
+    {
+        const FAnimNotifyEvent& Event = Notifies[Index];
+        UFortAnimNotify_TriggerGameplayAbility* const Notify = Cast<UFortAnimNotify_TriggerGameplayAbility>(reinterpret_cast<UObject*>(static_cast<UAnimNotify*>(Event.Notify)));
+        const float TriggerTime = Notify ? Event.GetTriggerTime() : -1.0f;
+        if (!Notify || TriggerTime < SectionStart || TriggerTime > SectionEnd)
+        {
+            continue;
+        }
+        const TWeakObjectPtr<UFortAbilitySystemComponent> WeakAbilitySystem(this);
+        const TWeakObjectPtr<UGameplayAbility> WeakAbility(AnimatingAbility);
+        const TWeakObjectPtr<UAnimMontage> WeakMontage(Montage);
+        const FGameplayTag ApplicationTag = Notify->ApplicationTag;
+        const float Delay = (TriggerTime - SectionStart) / (RateScale > 0.1f ? RateScale : 1.0f);
+        const FTimerDelegate Fire = FTimerDelegate::CreateLambda([WeakAbilitySystem, WeakAbility, WeakMontage, ApplicationTag, Delay]()
+        {
+            UFortAbilitySystemComponent* const AbilitySystem = WeakAbilitySystem.Get();
+            UGameplayAbility* const Ability = WeakAbility.Get();
+            UAnimMontage* const PlayedMontage = WeakMontage.Get();
+            // Not for an ability that ended meanwhile (the pawn was knocked down).
+            if (!AbilitySystem || !Ability || !PlayedMontage || !Ability->IsActive() || Ability->CurrentMontage != PlayedMontage)
+            {
+                return;
+            }
+            UE_LOG(LogFortAbility, Log, TEXT("Abilities: %s is triggered on the server, %.2f s into %s"), *Ability->GetName(), Delay, *PlayedMontage->GetName());
+            CallVirtual<void>(Ability, Natives::UFortGameplayAbility_AnimationTriggerIndex, static_cast<UAbilitySystemComponent*>(AbilitySystem), ApplicationTag);
+        });
+        FTimerHandle Handle;
+        if (Delay > 0.0f)
+        {
+            World->GetTimerManager().SetTimer(Handle, Fire, Delay, false);
+        }
+        else
+        {
+            World->GetTimerManager().SetTimerForNextTick(Fire);
+        }
+    }
+#endif
+}
+
 float UFortAbilitySystemComponent::PlaySharedAnimHK(UFortAbilitySystemComponent* This, UGameplayAbility* AnimatingAbility, const FGameplayAbilityActivationInfo& ActivationInfo, const FGameplayAbilityRepSharedAnim& SharedAnim)
 {
     return This->PlaySharedAnim(AnimatingAbility, ActivationInfo, SharedAnim);

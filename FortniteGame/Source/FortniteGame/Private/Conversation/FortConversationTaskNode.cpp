@@ -169,6 +169,8 @@ void UFortConversationTaskNode::HookVTables()
     // From 16.00, where the two share one vtable: the first swap is for both, and the log calls the second the build's own.
     if (UFortConversationTaskNode_ApplyAbility::HasGrantedAbility())
     {
+        // Here, as the server starts: a scan of the whole code.
+        Finder::ResolveAbilityAnimationTriggerLive();
         RestoreExecuteTaskNode<UFortConversationTaskNode_RiftToGo>(L"UFortConversationTaskNode_RiftToGo::ExecuteTaskNode_Implementation", ExecuteIndex);
         RestoreExecuteTaskNode<UFortConversationTaskNode_PropDisguise>(L"UFortConversationTaskNode_PropDisguise::ExecuteTaskNode_Implementation", ExecuteIndex);
     }

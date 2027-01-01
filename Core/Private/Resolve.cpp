@@ -16218,6 +16218,29 @@ bool Finder::ResolveSharedAnimLive(ptrdiff_t RepSharedAnimInfoOffset)
     return true;
 }
 
+bool Finder::ResolveAbilityAnimationTriggerLive()
+{
+    // AFortPawn::TriggerAbilityFromAnimation asks the pawn's IsLocallyControlled first (16.00 CL-15685441 0xD13304: call [rax+6C0h])
+    // and then has the ability that plays the montage trigger (call [rax+4F0h] on it, with the pawn's ability system and the tag).
+    if (Natives::UFortGameplayAbility_AnimationTriggerIndex >= 0)
+    {
+        return true;
+    }
+    const uintptr_t Trigger = FunctionOf(L"TriggerAbilityFromAnimation: Failed on %s, can't find ability for montage %s!");
+    const std::vector<int32_t> Calls = Trigger ? DecodedVirtualCallDisplacements(Trigger) : std::vector<int32_t>();
+    const int32_t Index = Calls.size() > 1 && Calls[1] > 0 && Calls[1] % 8 == 0 ? Calls[1] / 8 : -1;
+    void** const AbilityVTable = CdoVTable(L"/Script/FortniteGame.FortGameplayAbility");
+    const uintptr_t Function = AbilityVTable && Index >= 0 ? VTableEntry(AbilityVTable, Index) : 0;
+    if (!IsInText(Function) || IsStubFunction(Function))
+    {
+        Log::Error(L"Finder: the ability's trigger in AFortPawn::TriggerAbilityFromAnimation (0x{:X}) not found ({} virtual calls), so a character's rift never opens", Trigger ? Trigger - ImageBase() : 0, Calls.size());
+        return false;
+    }
+    Natives::UFortGameplayAbility_AnimationTriggerIndex = Index;
+    Log::Info(L"Finder: AFortPawn::TriggerAbilityFromAnimation (0x{:X}) has the ability trigger through slot 0x{:X} (0x{:X})", Trigger - ImageBase(), Index, Function - ImageBase());
+    return true;
+}
+
 // The size of the values in a TMap<FObjectKey, ...>, from the loop of the map's Find: it compares the key at the start of
 // an element and goes on with the element's HashNextId, which comes right after the value. 0 when Function isn't such a
 // Find, or its elements aren't as long as the key, that value and the two hash members.

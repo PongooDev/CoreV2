@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Conversation/FortConversationTaskNode.h"
+#include "Abilities/FortAbilitySystemComponent.h"
 #include "Abilities/FortGameplayAbility.h"
 #include "Abilities/GameplayAbilityTypes.h"
 #include "AbilitySystemBlueprintLibrary.h"
@@ -418,8 +419,36 @@ static bool GiveServiceAbility(const AFortPawn* Pawn, UClass* AbilityClass, int3
     Spec.Level = Level;
     Spec.InputID = INDEX_NONE;
     Spec.SourceObject = Source;
-    const FGameplayAbilitySpecHandle Handle = !NewHandle.IsValid() ? NewHandle : bActivate ? AbilitySystem->GiveAbilityAndActivateOnce(Spec) : AbilitySystem->GiveAbility(Spec);
+    // A passive ability (UFortGameplayAbility_ShowFutureStormCircle) starts as it is given (UFortGameplayAbility::OnGiveAbility, 16.20
+    // CL-15987165 0x12A76C4). GiveAbilityAndActivateOnce then starts it a second time, is refused and takes it away again.
+    constexpr int32_t ServerInitiated = 2;
+    UFortGameplayAbility* const FortAbility = Cast<UFortGameplayAbility>(AbilityDefault);
+    const bool bStartsAsGiven = bActivate && FortAbility && UFortGameplayAbility::HasActivationType() && FGameplayAbilitySpec::HasRemoveAfterActivation()
+        && FortAbility->ActivationType == EFortGameplayAbilityActivation::GetPassive() && FortAbility->GetNetExecutionPolicyValue() >= ServerInitiated;
+    if (bStartsAsGiven)
+    {
+        Spec.RemoveAfterActivation = true;
+    }
+    const FGameplayAbilitySpecHandle Handle = !NewHandle.IsValid() ? NewHandle : bActivate && !bStartsAsGiven ? AbilitySystem->GiveAbilityAndActivateOnce(Spec) : AbilitySystem->GiveAbility(Spec);
     SpecStruct->DestroyStruct(SpecStorage.GetData());
+    FGameplayAbilitySpec* const Given = Handle.IsValid() ? AbilitySystem->FindAbilitySpecFromHandle(Handle) : nullptr;
+    if (bStartsAsGiven)
+    {
+        return Given && Given->ActiveCount > 0;
+    }
+    UFortAbilitySystemComponent* const FortAbilitySystem = bActivate && Given ? Cast<UFortAbilitySystemComponent>(reinterpret_cast<UObject*>(AbilitySystem)) : nullptr;
+    if (FortAbilitySystem)
+    {
+        TArray<UGameplayAbility*> Instances = Given->ReplicatedInstances;
+        Instances.Append(Given->NonReplicatedInstances);
+        for (UGameplayAbility* const Instance : Instances)
+        {
+            if (Instance && Instance->IsActive())
+            {
+                FortAbilitySystem->SetGameplayTimersFromMontage(Instance);
+            }
+        }
+    }
     return Handle.IsValid();
 }
 

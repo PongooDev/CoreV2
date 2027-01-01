@@ -1765,6 +1765,10 @@ namespace Natives
     // 16.00 (CL-15685441) inlines it into the two tasks' Activate: the task's own call (rcx) right after each store.
     inline std::vector<uint8_t*> UFortAbilitySystemComponent_PlaySharedAnimInlinedCalls;
     inline int32_t AFortPawn_TriggerAbilityFromAnimationIndex = -1;
+    // UFortGameplayAbility's virtual a montage's trigger notify ends in, (UAbilitySystemComponent*, FGameplayTag ApplicationTag): it
+    // confirms the target data UFortAbilityTask_PlayMontageWaitTarget waits for (16.00 CL-15685441 0x3FE8C94, slot 0x9E):
+    // Finder::ResolveAbilityAnimationTriggerLive.
+    inline int32_t UFortGameplayAbility_AnimationTriggerIndex = -1;
     // From 6.x: UAthenaAIPerceptionManager::OnAISettingsUpdated (21.40's name; 6.20 CL-4497486 0xA9DEA0), the footstep
     // hearing settings from a UAthenaAISettings, which UAthenaAISystem::StartPlay (0xAABEA0) hands it:
     // Finder::ResolveAthenaAIPerceptionLive.

@@ -28954,6 +28954,28 @@ bool Finder::FindStrippedWeaponAlterationsCalls(ptrdiff_t InitializedWeaponItemO
     constexpr size_t OnEquipLength = sizeof(OnEquip) / sizeof(OnEquip[0]);
     constexpr size_t InitializeLength = sizeof(Initialize) / sizeof(Initialize[0]);
     const uintptr_t OnEquipSite = FindOnly(OnEquip, OnEquipLength);
+    if (!OnEquipSite && HasColdPieces())
+    {
+        // 16.00 (CL-15685441 0x4BDD64C): the other way into the branch is gone: test al, 1; jne; or eax, 2; mov [rdi+flags], eax;
+        // mov rcx, rdi; call. InitWeapon (0x10FEE98, slot 0xF1) has the cosmetics' virtual in a cold piece: test dword [rbx+flags],
+        // bCompletedAppliedAlterationsLoad; jne the piece, which jumps back; and dword [rsp+x], 0; lea rax, [the timer's function];
+        // mov rcx, rbx; mov [rsp+x], rax; call.
+        const int32_t ColdOnEquip[] = { 0xA8, 0x01, 0x75, 0x09, 0x83, 0xC8, 0x02, 0x89, 0x87, Low, High, 0x00, 0x00, 0x48, 0x8B, 0xCF, 0xE8 };
+        const int32_t ColdInitialize[] = { 0xF7, 0x83, Low, High, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x0F, 0x85, -1, -1, -1, -1, 0x83, 0x64, 0x24, -1, 0x00, 0x48, 0x8D, 0x05, -1, -1, -1, -1,
+            0x48, 0x8B, 0xCB, 0x48, 0x89, 0x44, 0x24, -1, 0xE8 };
+        constexpr size_t ColdOnEquipLength = sizeof(ColdOnEquip) / sizeof(ColdOnEquip[0]);
+        constexpr size_t ColdInitializeLength = sizeof(ColdInitialize) / sizeof(ColdInitialize[0]);
+        const uintptr_t ColdOnEquipSite = FindOnly(ColdOnEquip, ColdOnEquipLength);
+        const uintptr_t ColdInitializeSite = FindOnly(ColdInitialize, ColdInitializeLength);
+        if (!ColdOnEquipSite || !ColdInitializeSite)
+        {
+            Log::Error(L"Finder: AFortWeapon's OnEquip ({}) or InitWeapon ({}) not found, a weapon's perks do nothing", ColdOnEquipSite ? L"found" : L"not found", ColdInitializeSite ? L"found" : L"not found");
+            return false;
+        }
+        OutOnEquipCall = ColdOnEquipSite + ColdOnEquipLength - 1;
+        OutInitWeaponCall = ColdInitializeSite + ColdInitializeLength - 1;
+        return true;
+    }
     if (!OnEquipSite)
     {
         return false;

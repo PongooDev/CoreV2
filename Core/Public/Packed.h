@@ -92,13 +92,4 @@ namespace Packed
     /// on the first ticks turned GMalloc into a stray pointer. Returns how many keys it set.
     /// </summary>
     int32_t ArmGuardKeys();
-
-    /// <summary>
-    /// 16.20 on, on the server: the packer has a periodic code checker — an FTicker delegate whose Tick dispatches to
-    /// routines in the packer's section that scan the game's .text for modifications. When one is found the routine jumps
-    /// to an unmapped address and the process ends, about 9 seconds after the engine starts. Called after ArmGuardKeys and
-    /// before Hooks::ReleaseCode: the checker is disabled before Core's patches land in the code.
-    /// Returns how many checker dispatch functions were disabled (one on 16.20; 0 on builds that have none).
-    /// </summary>
-    int32_t NeutralizePeriodicCheckers();
 }

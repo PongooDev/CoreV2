@@ -467,9 +467,14 @@ DEFINE_FUNCTION(AFortGameStateZone::execServerEndGameplayVote)
 }
 
 // Whether the function's exec calls the shared empty function. Not Finder::ExecRunsStub, which only looks at the last call:
-// these execs destroy their FUniqueNetIdRepl after it.
+// these execs destroy their FUniqueNetIdRepl after it. 16.00's (CL-15685441 0x4D6ABBC, 0x4D6AD64, 0x4D6B138) have the empty
+// function inlined, so no call is left.
 static bool IsVoteFunctionStripped(UFunction* Function)
 {
+    if (Finder::ExecHasNoBody(Function))
+    {
+        return true;
+    }
     const uintptr_t Exec = Function ? reinterpret_cast<uintptr_t>(Function->GetNativeFunc()) : 0;
     const uintptr_t ExecEnd = Exec ? Finder::FunctionEnd(Exec) : 0;
     if (!ExecEnd)

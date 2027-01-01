@@ -29699,6 +29699,20 @@ bool Finder::HasStrippedBody(UFunction* Function, bool (*Stripped)(uintptr_t))
     return Finder::StrippedBodyCall(Function, Stripped) || Finder::ExecHasNoBody(Function);
 }
 
+// The release of a parameter's TSharedPtr (rbx), from its test rbx, rbx to where its jz goes; 0 when it isn't one.
+static uint32_t SharedReferenceReleaseLength(uintptr_t Address)
+{
+    // 16.00 CL-15685441. An FText's (AFortAIPawn::SetDisplayName 0x4C71CAB), thread safe: lock xadd [rbx+8], eax, with the weak count's
+    // release called; an FUniqueNetIdRepl's (the votes' 0x4D6AD26, 0x4D6AE5E, 0x4D6B278): sub dword ptr [rbx+8], 1, then [rbx+0Ch].
+    const int32_t ThreadSafe[] = { 0x48, 0x85, 0xDB, 0x74, 0x1D, 0x83, 0xC8, 0xFF, 0xF0, 0x0F, 0xC1, 0x43, 0x08, 0x83, 0xF8, 0x01, 0x75, 0x10, 0x48, 0x8B, 0x03, 0x48, 0x8B, 0xCB, 0xFF, 0x10, 0x48, 0x8B, 0xCB, 0xE8, -1, -1, -1, -1 };
+    const int32_t NotThreadSafe[] = { 0x48, 0x85, 0xDB, 0x74, 0x22, 0x83, 0x6B, 0x08, 0x01, 0x75, 0x1C, 0x48, 0x8B, 0x03, 0x48, 0x8B, 0xCB, 0xFF, 0x10, 0x83, 0x6B, 0x0C, 0x01, 0x75, 0x0E, 0x48, 0x8B, 0x03, 0xBA, 0x01, 0x00, 0x00, 0x00,
+        0x48, 0x8B, 0xCB, 0xFF, 0x50, 0x08 };
+    constexpr uint32_t ThreadSafeLength = sizeof(ThreadSafe) / sizeof(ThreadSafe[0]);
+    constexpr uint32_t NotThreadSafeLength = sizeof(NotThreadSafe) / sizeof(NotThreadSafe[0]);
+    return Finder::FindBytes(Address, Address + ThreadSafeLength, ThreadSafe, ThreadSafeLength) ? ThreadSafeLength
+        : Finder::FindBytes(Address, Address + NotThreadSafeLength, NotThreadSafe, NotThreadSafeLength) ? NotThreadSafeLength : 0;
+}
+
 bool Finder::ExecHasNoBody(UFunction* Function)
 {
     const uintptr_t Exec = Function && Finder::HasColdPieces() ? reinterpret_cast<uintptr_t>(Function->GetNativeFunc()) : 0;
@@ -29759,6 +29773,11 @@ bool Finder::ExecHasNoBody(UFunction* Function)
     bool bChecksCookie = false;
     for (uintptr_t Address = Body; Address && Address < End;)
     {
+        if (const uint32_t Release = SharedReferenceReleaseLength(Address))
+        {
+            Address += Release;
+            continue;
+        }
         hde64s Instruction{};
         const uint32_t Length = hde64_disasm(reinterpret_cast<const void*>(Address), &Instruction);
         if (!Length || (Instruction.flags & F_ERROR))

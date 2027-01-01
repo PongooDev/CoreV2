@@ -26640,19 +26640,27 @@ uint8_t* Finder::PawnPendingDestroyRemovalLog(uint8_t*& OutReturn, uint8_t& OutC
     //   0x431C2DD cmp LogFort's verbosity, Log; jb 0x431C378 (the code after the branch); mov rax, [rbx+18h] (the controller's NamePrivate)
     OutReturn = nullptr;
     const uintptr_t StringRef = Finder::HasColdPieces() ? OnlyRef(L"Removing %s from alive players, pawn was destroyed without dying") : 0;
-    const uintptr_t Test = StringRef ? FindBackward(StringRef, 0x60, { 0x80, 0x3D, -1, -1, -1, -1, 0x03, 0x0F, 0x82, -1, -1, -1, -1, -1, 0x8B, -1, 0x18 }) : 0;
+    uintptr_t Test = StringRef ? FindBackward(StringRef, 0x60, { 0x80, 0x3D, -1, -1, -1, -1, 0x03, 0x0F, 0x82, -1, -1, -1, -1, -1, 0x8B, -1, 0x18 }) : 0;
+    uintptr_t Load = Test + 13;
+    uintptr_t Return = Test ? Finder::RelativeTarget(Test + 7, 2, 6) : 0;
+    if (StringRef && !Test)
+    {
+        // 16.20 (CL-15987165 0x4597818) has the short jb; the 13 bytes reach to the end of the mov.
+        Test = FindBackward(StringRef, 0x60, { 0x80, 0x3D, -1, -1, -1, -1, 0x03, 0x72, -1, -1, 0x8B, -1, 0x18 });
+        Load = Test + 9;
+        Return = Test ? Test + 9 + static_cast<int8_t>(Byte(Test + 8)) : 0;
+    }
     // mov rax, [r64+18h]: REX.W (REX.B for r8 to r15), ModRM 01 000 reg.
-    if (!Test || (Byte(Test + 13) & 0xFE) != 0x48 || (Byte(Test + 15) & 0xF8) != 0x40 || (Byte(Test + 15) & 0x07) == 0x04)
+    if (!Test || (Byte(Load) & 0xFE) != 0x48 || (Byte(Load + 2) & 0xF8) != 0x40 || (Byte(Load + 2) & 0x07) == 0x04)
     {
         return nullptr;
     }
-    const uintptr_t Return = Finder::RelativeTarget(Test + 7, 2, 6);
     if (Return <= StringRef || Return > StringRef + 0x80)
     {
         return nullptr;
     }
     OutReturn = reinterpret_cast<uint8_t*>(Return);
-    OutControllerRegister = static_cast<uint8_t>((Byte(Test + 13) & 1) * 8 + (Byte(Test + 15) & 0x07));
+    OutControllerRegister = static_cast<uint8_t>((Byte(Load) & 1) * 8 + (Byte(Load + 2) & 0x07));
     return reinterpret_cast<uint8_t*>(Test);
 }
 

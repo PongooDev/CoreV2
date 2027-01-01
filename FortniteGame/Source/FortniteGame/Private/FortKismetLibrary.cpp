@@ -1288,6 +1288,12 @@ DEFINE_FUNCTION(UFortKismetLibrary::execGiveItemToInventoryOwner)
         P_GET_PROPERTY(UIntProperty, Z_Param_PickupInstigatorHandleParam);
         Z_Param_PickupInstigatorHandle = Z_Param_PickupInstigatorHandleParam;
     }
+    // 16.20 (CL-15987165) adds bUseItemPickupAnalyticEvent after it, for Epic's analytics.
+    static const bool bHasUseItemPickupAnalyticEvent = StaticFunction_GiveItemToInventoryOwner()->FindPropertyByName(FName(L"bUseItemPickupAnalyticEvent", FNAME_Find)) != nullptr;
+    if (bHasUseItemPickupAnalyticEvent)
+    {
+        P_GET_UBOOL(Z_Param_bUseItemPickupAnalyticEvent);
+    }
     P_FINISH;
     P_NATIVE_BEGIN;
     const bool bSwapped = SwapForGivingActor(P_STACK.Object, Z_Param_InventoryOwner.GetObject(), Z_Param_ItemDefinition, Z_Param_NumberToGive, Z_Param_ItemLevel);

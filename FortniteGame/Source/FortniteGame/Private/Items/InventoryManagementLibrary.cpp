@@ -297,6 +297,12 @@ bool UFortItemEntryComponent::AddItemToInventoryOwner(TScriptInterface<IFortInve
 DEFINE_FUNCTION(UFortItemEntryComponent::execAddItemToInventoryOwner)
 {
     P_GET_TINTERFACE(IFortInventoryOwnerInterface, Z_Param_InventoryOwner);
+    // 16.20 (CL-15987165) adds bUseItemPickupAnalyticEvent, for Epic's analytics.
+    static const bool bHasUseItemPickupAnalyticEvent = FindStaticFunction_AddItemToInventoryOwner()->FindPropertyByName(FName(L"bUseItemPickupAnalyticEvent", FNAME_Find)) != nullptr;
+    if (bHasUseItemPickupAnalyticEvent)
+    {
+        P_GET_UBOOL(Z_Param_bUseItemPickupAnalyticEvent);
+    }
     P_FINISH;
     P_NATIVE_BEGIN;
     *static_cast<bool*>(RESULT_PARAM) = static_cast<UFortItemEntryComponent*>(Context)->AddItemToInventoryOwner(Z_Param_InventoryOwner);

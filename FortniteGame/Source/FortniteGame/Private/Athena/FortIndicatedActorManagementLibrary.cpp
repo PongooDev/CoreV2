@@ -201,6 +201,12 @@ DEFINE_FUNCTION(UFortIndicatedActorManagementLibrary::execAddActorsInRadiusToInd
     {
         P_GET_UBOOL(Z_Param_bReplaceExistingEntry);
     }
+    // 16.20 (CL-15987165) adds bool bRefreshExistingEntry; replacing an entry refreshes it too, so it is only stepped.
+    static const bool bTakesRefreshExistingEntry = FindStaticFunction_AddActorsInRadiusToIndicatedList()->FindPropertyByName(FName(L"bRefreshExistingEntry", FNAME_Find)) != nullptr;
+    if (bTakesRefreshExistingEntry)
+    {
+        P_GET_UBOOL(Z_Param_bRefreshExistingEntry);
+    }
     // 16.10 (CL-15913292) adds AActor* InstigatingActorOverride: the actor the radius is around in place of the pawn.
     AActor* InstigatingActorOverride = nullptr;
     static const bool bTakesInstigatingActorOverride = FindStaticFunction_AddActorsInRadiusToIndicatedList()->FindPropertyByName(FName(L"InstigatingActorOverride", FNAME_Find)) != nullptr;
@@ -241,6 +247,11 @@ DEFINE_FUNCTION(UFortIndicatedActorManagementLibrary::execAddActorsToIndicatedLi
     if (bTakesReplaceExistingEntry)
     {
         P_GET_UBOOL(Z_Param_bReplaceExistingEntry);
+    }
+    static const bool bTakesRefreshExistingEntry = FindStaticFunction_AddActorsToIndicatedList()->FindPropertyByName(FName(L"bRefreshExistingEntry", FNAME_Find)) != nullptr;
+    if (bTakesRefreshExistingEntry)
+    {
+        P_GET_UBOOL(Z_Param_bRefreshExistingEntry);
     }
     P_FINISH;
     P_NATIVE_BEGIN;
@@ -296,6 +307,11 @@ DEFINE_FUNCTION(UFortIndicatedActorManagementLibrary::execAddActorsInRadiusToSte
     {
         P_GET_UBOOL(Z_Param_bReplaceExistingEntry);
     }
+    static const bool bTakesRefreshExistingEntry = FindStaticFunction_AddActorsInRadiusToStenciledList()->FindPropertyByName(FName(L"bRefreshExistingEntry", FNAME_Find)) != nullptr;
+    if (bTakesRefreshExistingEntry)
+    {
+        P_GET_UBOOL(Z_Param_bRefreshExistingEntry);
+    }
     // 16.10 (CL-15913292) adds AActor* InstigatingActorOverride: the actor the radius is around in place of the pawn.
     AActor* InstigatingActorOverride = nullptr;
     static const bool bTakesInstigatingActorOverride = FindStaticFunction_AddActorsInRadiusToStenciledList()->FindPropertyByName(FName(L"InstigatingActorOverride", FNAME_Find)) != nullptr;
@@ -323,6 +339,11 @@ DEFINE_FUNCTION(UFortIndicatedActorManagementLibrary::execAddActorsToStenciledLi
     if (bTakesReplaceExistingEntry)
     {
         P_GET_UBOOL(Z_Param_bReplaceExistingEntry);
+    }
+    static const bool bTakesRefreshExistingEntry = FindStaticFunction_AddActorsToStenciledList()->FindPropertyByName(FName(L"bRefreshExistingEntry", FNAME_Find)) != nullptr;
+    if (bTakesRefreshExistingEntry)
+    {
+        P_GET_UBOOL(Z_Param_bRefreshExistingEntry);
     }
     P_FINISH;
     P_NATIVE_BEGIN;

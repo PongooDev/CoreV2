@@ -572,6 +572,12 @@ DEFINE_FUNCTION(UFortControllerComponent_IndicatedActorManagement::execAddActors
     {
         P_GET_UBOOL(Z_Param_bReplaceExistingEntry);
     }
+    // 16.20 (CL-15987165) adds bool bRefreshExistingEntry; replacing an entry refreshes it too, so it is only stepped.
+    static const bool bTakesRefreshExistingEntry = FindStaticFunction_AddActorsToIndicatedList()->FindPropertyByName(FName(L"bRefreshExistingEntry", FNAME_Find)) != nullptr;
+    if (bTakesRefreshExistingEntry)
+    {
+        P_GET_UBOOL(Z_Param_bRefreshExistingEntry);
+    }
     P_FINISH;
     P_NATIVE_BEGIN;
     static_cast<UFortControllerComponent_IndicatedActorManagement*>(Context)->AddActorsToIndicatedList(Z_Param_IndicatedActors, *reinterpret_cast<const FIndicatedActorData*>(Z_Param_IndicatedActorData.GetStructMemory()),
@@ -625,6 +631,11 @@ DEFINE_FUNCTION(UFortControllerComponent_IndicatedActorManagement::execAddActors
     if (bTakesReplaceExistingEntry)
     {
         P_GET_UBOOL(Z_Param_bReplaceExistingEntry);
+    }
+    static const bool bTakesRefreshExistingEntry = FindStaticFunction_AddActorsToStenciledList()->FindPropertyByName(FName(L"bRefreshExistingEntry", FNAME_Find)) != nullptr;
+    if (bTakesRefreshExistingEntry)
+    {
+        P_GET_UBOOL(Z_Param_bRefreshExistingEntry);
     }
     P_FINISH;
     P_NATIVE_BEGIN;

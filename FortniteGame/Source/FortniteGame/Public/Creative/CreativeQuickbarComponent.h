@@ -41,7 +41,7 @@ public:
     void UpdateSlotItems(bool bGive);
 
     // A component of Class for Controller, replicated to its client and registered. Null where it couldn't be made.
-    static UActorComponent* CreateFor(AActor* Controller, UClass* Class);
+    static UActorComponent* CreateFor(AActor* Controller, UClass* Class, bool bReplicate = true);
 
 private:
     // Why the slot can't take Actors, or null once it has them.

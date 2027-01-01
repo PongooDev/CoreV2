@@ -243,6 +243,10 @@ public:
     // The island's encounter group with the AI director: its creature spawners' encounters are held to MaxActiveAI together.
     DefineOptionalUProperty(int32_t, MaxActiveAI)
     DefineOptionalUProperty(int32_t, AIGroupEncounterID)
+    // 16.10 on, for the Save Point device: its players' saves and the replicated option whether they may clear them.
+    DefineOptionalUProperty(UActorComponent*, PlayerSaveComponent)
+    DefineOptionalUProperty(UActorComponent*, FortVolumePersistenceOptions)
+    static bool HasPlayerSaveComponent() { return Member_PlayerSaveComponent.IsAvailable() && Member_FortVolumePersistenceOptions.IsAvailable(); }
     bool IsIslandVolume() const;
     void BeginPlay();
     static void HookVTables();

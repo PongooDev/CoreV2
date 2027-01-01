@@ -689,6 +689,8 @@
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Creative\FortControllerComponent_Portal.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Creative\FortMatchmakingActor.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Creative\FortCreativeCostComponent.h" />
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Creative\FortCreativePersistenceComponent.h" />
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Creative\FortPlayerSaveComponent.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Creative\FortCreativeKeyLockComponent.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Creative\FortPortalComponent.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Creative\FortGameplayTriggerMessageComponent.h" />
@@ -1234,6 +1236,8 @@
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Creative\FortControllerComponent_Portal.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Creative\FortMatchmakingActor.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Creative\FortCreativeCostComponent.cpp" />
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Creative\FortCreativePersistenceComponent.cpp" />
+    <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Creative\FortPlayerSaveComponent.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Creative\FortCreativeKeyLockComponent.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Creative\FortPortalComponent.cpp" />
     <ClCompile Include="..\FortniteGame\Source\FortniteGame\Private\Creative\FortGameplayTriggerMessageComponent.cpp" />

@@ -117,6 +117,7 @@
 #include "Building/BuildingWall.h"
 #include "Creative/FortActorOptionsComponent.h"
 #include "Creative/FortCreativeCostComponent.h"
+#include "Creative/FortCreativePersistenceComponent.h"
 #include "Creative/FortCreativeKeyLockComponent.h"
 #include "Creative/FortControllerComponent_Portal.h"
 #include "Creative/FortMatchmakingActor.h"
@@ -1098,6 +1099,9 @@ static void InstallHooks()
             UFortCreativeKeyLockComponent::HookNatives();
             // 16.00: what its devices charge for an item (TakeWorldResourcesFromPlayer, which takes nothing).
             UFortCreativeCostComponent::HookNatives();
+            // 16.10+: the Save Point device's loads and the island's answer whether players may clear their saves (stripped).
+            UFortCreativePersistenceComponent::HookNatives();
+            UFortVolumePersistenceOptions::HookNatives();
             // 10.20+ Creative: the Capture Area's item capture (CaptureItemsFromPickup / FromPlayer, RemoveItemsFromPlayer, stripped) and its
             // watch on the inventories of the players inside (BindToControllerInventoryChangedEvent, stripped).
             ABuildingProp_CaptureArea::HookCallSites();

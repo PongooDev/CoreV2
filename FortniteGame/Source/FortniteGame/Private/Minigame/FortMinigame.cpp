@@ -35,6 +35,7 @@
 #include "Creative/FortCreativeMoveTool.h"
 #include "Creative/FortLevelSaveComponent.h"
 #include "Creative/FortMinigameSettingsBuilding.h"
+#include "Creative/FortPlayerSaveComponent.h"
 #include "Creative/FortVolume.h"
 #include "UObject/UnrealType.h"
 #include "Pawns/FortPawn.h"
@@ -279,6 +280,14 @@ TArray<AFortPlayerState*> AFortMinigame::GetParticipatingPlayers()
 
 bool AFortMinigame::DetermineSpawnLocation(AController* PlayerController, FVector& OutLocation, FRotator& OutRotation, bool& bShouldSkydive)
 {
+    // 16.10 on: where their save has them.
+    const AFortPlayerState* const SavedPlayer = PlayerController
+        ? Cast<AFortPlayerState>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerController->PlayerState))) : nullptr;
+    if (HasPlayerPersistentStartPoint(SavedPlayer) && GetAndConsumePlayerPersistentStartPoint(reinterpret_cast<const APlayerState*>(SavedPlayer)->UniqueId, OutLocation, OutRotation))
+    {
+        bShouldSkydive = false;
+        return true;
+    }
     Reflection::FParams Params(FindStaticFunction_DetermineSpawnLocation(), true);
     // 7.20 (CL-4727874) takes the player's state and whether to claim the start it picks (PlayerState, bShouldClaim) in
     // place of their controller. The game's other caller (0x1190EF0) claims it; so does the start of the game here.
@@ -1161,6 +1170,40 @@ AFortPlayerState* AFortMinigame::PlayerStateOf(const FMinigamePlayer& Entry) con
     return nullptr;
 }
 
+bool AFortMinigame::IsPlayerTeleportingOrRespawningForGameplay(const AFortPlayerState* PlayerState)
+{
+    const FMinigamePlayer* const Player = FindMinigamePlayer(this, PlayerState);
+    return Player && Player->bIsTeleportingOrRespawningForGameplay;
+}
+
+// 🟡 16.10's only broadcast of OnMinigamePlayerSpawned left is a minigame teleport's end (0x4ECA7EC). A respawn after a death and
+// a join in progress have none, and the Save Point device loads from it: each spawn with its Auto Load on Every Spawn, otherwise the
+// first of who joined in progress.
+// Epic's place for it is gone. On the next tick, when the restart has moved the pawn.
+void AFortMinigame::NotifyPlayerRespawned(AFortPlayerControllerAthena* PlayerController)
+{
+#if WITH_SERVER_CODE
+    UWorld* const World = UFortPlayerSaveComponent::IsAvailable() && HasOnMinigamePlayerSpawned() && PlayerController && PlayerController->GetMinigame() ? PlayerController->GetWorld() : nullptr;
+    if (!World)
+    {
+        return;
+    }
+    const TWeakObjectPtr<AFortPlayerControllerAthena> WeakController(PlayerController);
+    World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([WeakController]()
+    {
+        AFortPlayerControllerAthena* SpawningPlayer = WeakController.Get();
+        AFortMinigame* const Minigame = SpawningPlayer ? SpawningPlayer->GetMinigame() : nullptr;
+        AFortPlayerState* const PlayerState = Minigame ? Cast<AFortPlayerState>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(SpawningPlayer->PlayerState))) : nullptr;
+        const FMinigamePlayer* const Player = PlayerState ? FindMinigamePlayer(Minigame, PlayerState) : nullptr;
+        AFortPlayerPawn* const Pawn = Player ? PlayerState->GetCurrentPawn() : nullptr;
+        if (Pawn && !Pawn->bIsDying && Minigame->CurrentState == EFortMinigameState::GetInProgress() && !Player->bIsTeleportingOrRespawningForGameplay && !Player->bIsWaitingForPersistence)
+        {
+            Minigame->OnMinigamePlayerSpawned.ProcessMulticastDelegate(&SpawningPlayer);
+        }
+    }));
+#endif
+}
+
 // The player's entry in PlayerArray (as 7.40's own lookups find it, 0x11CE480), or null.
 static FMinigamePlayer* FindMinigamePlayer(AFortMinigame* Minigame, const AFortPlayerState* PlayerState)
 {
@@ -1344,6 +1387,12 @@ void AFortMinigame::DelayedTeleportPlayer(AFortPlayerControllerAthena* PlayerCon
         {
             AFortPlayerPawn* TeleportedPawn = PlayerPawn;
             OnPawnTeleportedForMinigame.ProcessMulticastDelegate(&TeleportedPawn);
+            // Right after it in that function (16.10 0x4ECA7EC), for the Save Point device.
+            if (UFortPlayerSaveComponent::IsAvailable() && HasOnMinigamePlayerSpawned())
+            {
+                AFortPlayerController* SpawningPlayer = reinterpret_cast<AFortPlayerController*>(PlayerController);
+                OnMinigamePlayerSpawned.ProcessMulticastDelegate(&SpawningPlayer);
+            }
         }
     }
     // A skydiver is held in the sky for the rest of the warmup (#502), after its skydive starts. 7.40's
@@ -1743,6 +1792,7 @@ void AFortMinigame::HandleStateChangedForTransition(uint8_t NewState)
     }
     else if (NewState == EFortMinigameState::GetPostGameReset())
     {
+        RemoveAllPersistentStartPoints();
         PostGameResetPlayers();
         // PostGameReset starts the island's restore before it sets this state; one that is done already broadcast its
         // Ready before the game could hear it.
@@ -1848,7 +1898,7 @@ static void TransitionPlayersToMinigameStart(AFortMinigame* Minigame)
         AActor* Owner = PlayerState ? reinterpret_cast<AActor*>(PlayerState)->GetOwner() : nullptr;
         AFortPlayerControllerAthena* Controller = Owner ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Owner)) : nullptr;
         APawn* Pawn = Controller ? Controller->GetPawn() : nullptr;
-        if (!Pawn || (!bRestarting && Minigame->GetSpawnLocationSetting(PlayerState) == CurrentLocation))
+        if (!Pawn || (!bRestarting && Minigame->GetSpawnLocationSetting(PlayerState) == CurrentLocation && !Minigame->HasPlayerPersistentStartPoint(PlayerState)))
         {
             continue;
         }
@@ -2979,6 +3029,440 @@ void AFortMinigame::HookClassSlotNatives()
 #endif
 }
 
+// The state of 21.40's StartGamePersistence timers, which this build's class has no members for: a game waiting to start.
+struct FPersistenceStart
+{
+    TWeakObjectPtr<AFortMinigame> Minigame;
+    TWeakObjectPtr<AFortPlayerController> Instigator;
+    FTimerHandle FailsafeTimer;
+};
+static TArray<FPersistenceStart> PersistenceStarts;
+static void (*StartMinigame_ImplementationOG)(AFortMinigame* This, AFortPlayerController* InstigatorPC) = nullptr;
+// Epic's (21.40): the start itself (0x48AD340).
+static void (*StartMinigame_Internal)(AFortMinigame* This, AFortPlayerController* InstigatorPC) = nullptr;
+static bool (*IsPersistenceRequired)(AFortMinigame* This) = nullptr;
+// Core's name for AddMinigamePlayer's last step (0x489ADEC): the joining player's team, class and place, then OnPlayerJoinInProgress.
+static void (*AddPlayerJoinInProgress)(AFortMinigame* This, FMinigamePlayer* Player) = nullptr;
+
+static float GetPersistenceFailsafeTimeout()
+{
+    const IConsoleVariable* const Variable = IConsoleManager::Get().FindConsoleVariable(L"Minigame.PersistenceFailsafeTimeout");
+    const float Seconds = Variable ? Variable->GetFloat() : 10.0f;
+    return Seconds > 0.0f ? Seconds : 10.0f;
+}
+
+static UFortPlayerSaveComponent* GetPlayerSaveComponent(const AFortMinigame* Minigame)
+{
+    AFortVolume* const Volume = Minigame->Volume;
+    return Volume ? static_cast<UFortPlayerSaveComponent*>(static_cast<UActorComponent*>(Volume->PlayerSaveComponent)) : nullptr;
+}
+
+static int32_t FindPersistenceStart(const AFortMinigame* Minigame)
+{
+    for (int32_t Index = 0; Index < PersistenceStarts.Num(); ++Index)
+    {
+        if (PersistenceStarts[Index].Minigame.Get() == Minigame)
+        {
+            return Index;
+        }
+    }
+    return INDEX_NONE;
+}
+
+void AFortMinigame::StartMinigameHK(AFortMinigame* This, AFortPlayerController* InstigatorPC)
+{
+    This->StartMinigame_Implementation(InstigatorPC);
+}
+
+void AFortMinigame::StartMinigame_Implementation(AFortPlayerController* InstigatorPC)
+{
+    const bool bWaitsForPersistence = Role == ROLE_Authority && CurrentState == EFortMinigameState::GetPreGame() && IsPersistenceRequired(this);
+    StartMinigame_ImplementationOG(this, InstigatorPC);
+    if (bWaitsForPersistence)
+    {
+        StartInventoryRequirementForMinigamePlayers(InstigatorPC);
+    }
+}
+
+void AFortMinigame::StartInventoryRequirementForMinigamePlayers(AFortPlayerController* InstigatorPC)
+{
+#if WITH_SERVER_CODE
+    if (FindPersistenceStart(this) != INDEX_NONE)
+    {
+        return;
+    }
+    UWorld* const World = GetWorld();
+    UFortPlayerSaveComponent* const PlayerSaveComponent = World ? UFortPlayerSaveComponent::GetForLoadedIsland(Volume) : nullptr;
+    if (!PlayerSaveComponent)
+    {
+        StartMinigame_Internal(this, InstigatorPC);
+        return;
+    }
+    const TWeakObjectPtr<AFortMinigame> WeakThis(this);
+    FPersistenceStart Start{ WeakThis, TWeakObjectPtr<AFortPlayerController>(InstigatorPC) };
+    World->GetTimerManager().SetTimer(Start.FailsafeTimer, FTimerDelegate::CreateLambda([WeakThis]()
+    {
+        if (AFortMinigame* const Minigame = WeakThis.Get())
+        {
+            TArray<FString> PlayerIds;
+            const TStructArray<FMinigamePlayer>& Players = Minigame->PlayerArray.Players;
+            for (int32_t Index = 0; Index < Players.Num(); ++Index)
+            {
+                PlayerIds.Add(Players[Index].UniquePlayerId.ToString());
+            }
+            Minigame->GiveUpOnPersistence(PlayerIds);
+        }
+    }), GetPersistenceFailsafeTimeout(), false);
+    PersistenceStarts.Add(Start);
+    BindToPersistenceRequirementEvents(PlayerSaveComponent);
+    const TStructArray<FMinigamePlayer>& Players = PlayerArray.Players;
+    for (int32_t Index = 0; Index < Players.Num(); ++Index)
+    {
+        PlayerSaveComponent->ExpectPlayer(Players[Index].UniquePlayerId);
+    }
+    UFortPlayerSaveComponent::RequireVolumeInventoryForAllPlayers(this);
+    CheckIfPlayersInventoriesAreReadyToStartMinigame();
+#endif
+}
+
+void AFortMinigame::CheckIfPlayersInventoriesAreReadyToStartMinigame()
+{
+#if WITH_SERVER_CODE
+    const int32_t Index = FindPersistenceStart(this);
+    if (Index == INDEX_NONE)
+    {
+        return;
+    }
+    const UFortPlayerSaveComponent* const PlayerSaveComponent = GetPlayerSaveComponent(this);
+    const TStructArray<FMinigamePlayer>& Players = PlayerArray.Players;
+    for (int32_t Player = 0; PlayerSaveComponent && Player < Players.Num(); ++Player)
+    {
+        if (PlayerSaveComponent->IsLoadingForPlayer(Players[Player].UniquePlayerId))
+        {
+            return;
+        }
+    }
+    AFortPlayerController* const InstigatorPC = PersistenceStarts[Index].Instigator.Get();
+    ClearStartGamePersistenceTimers();
+    if (CurrentState == EFortMinigameState::GetPreGame())
+    {
+        UE_LOG(LogMinigame, Log, TEXT("Minigame: %s has asked for the saves of its %d players, and starts"), *GetName(), Players.Num());
+        StartMinigame_Internal(this, InstigatorPC);
+    }
+#endif
+}
+
+void AFortMinigame::ClearStartGamePersistenceTimers()
+{
+    for (int32_t Index = PersistenceStarts.Num() - 1; Index >= 0; --Index)
+    {
+        const AFortMinigame* const Minigame = PersistenceStarts[Index].Minigame.Get();
+        if (Minigame == this && GetWorld())
+        {
+            GetWorld()->GetTimerManager().ClearTimer(PersistenceStarts[Index].FailsafeTimer);
+        }
+        if (Minigame == this || !Minigame)
+        {
+            PersistenceStarts.RemoveAtSwap(Index);
+        }
+    }
+}
+
+void AFortMinigame::BindToPersistenceRequirementEvents(UFortPlayerSaveComponent* PlayerSaveComponent)
+{
+#if WITH_SERVER_CODE
+    PlayerSaveComponent->OnPersistenceReady().RemoveAll(this);
+    PlayerSaveComponent->OnPersistenceFailed().RemoveAll(this);
+    PlayerSaveComponent->OnPersistenceReady().AddUObject(this, &AFortMinigame::OnPersistenceRequirementReady);
+    PlayerSaveComponent->OnPersistenceFailed().AddUObject(this, &AFortMinigame::OnPersistenceRequirementError);
+#endif
+}
+
+void AFortMinigame::OnPersistenceRequirementReady(const FUniqueNetIdWrapper& UniqueNetId)
+{
+#if WITH_SERVER_CODE
+    if (UFortPlayerSaveComponent* const PlayerSaveComponent = GetPlayerSaveComponent(this))
+    {
+        PlayerSaveComponent->LetGoOfLateSave(UniqueNetId);
+    }
+    LetPlayersWithPersistenceIn();
+    CheckIfPlayersInventoriesAreReadyToStartMinigame();
+#endif
+}
+
+void AFortMinigame::OnPersistenceRequirementError(const FUniqueNetIdWrapper& UniqueNetId)
+{
+    OnPersistenceRequirementReady(UniqueNetId);
+}
+
+void AFortMinigame::GiveUpOnPersistence(const TArray<FString>& PlayerIds)
+{
+#if WITH_SERVER_CODE
+    if (UFortPlayerSaveComponent* const PlayerSaveComponent = GetPlayerSaveComponent(this))
+    {
+        const TStructArray<FMinigamePlayer>& Players = PlayerArray.Players;
+        for (int32_t Index = 0; Index < Players.Num(); ++Index)
+        {
+            if (PlayerIds.Contains(Players[Index].UniquePlayerId.ToString()))
+            {
+                PlayerSaveComponent->GiveUpOnPlayer(Players[Index].UniquePlayerId);
+            }
+        }
+    }
+    LetPlayersWithPersistenceIn();
+    CheckIfPlayersInventoriesAreReadyToStartMinigame();
+#endif
+}
+
+// AddMinigamePlayer's question whether the player has to wait, the only part of that branch with a call left: with yes it marks them
+// (bIsWaitingForPersistence) and does no more. Asked for on the next tick, once the mark is there; with no save to be had they don't wait.
+bool AFortMinigame::IsPersistenceRequiredForJoinCall(AFortMinigame* This)
+{
+#if WITH_SERVER_CODE
+    UWorld* const World = IsPersistenceRequired(This) ? This->GetWorld() : nullptr;
+    if (!World || !UFortPlayerSaveComponent::GetForLoadedIsland(This->Volume))
+    {
+        return false;
+    }
+    const TWeakObjectPtr<AFortMinigame> WeakThis(This);
+    World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([WeakThis]()
+    {
+        if (AFortMinigame* const Minigame = WeakThis.Get())
+        {
+            Minigame->StartInventoryRequirementForPlayersJIP();
+        }
+    }));
+    return true;
+#else
+    return false;
+#endif
+}
+
+void AFortMinigame::StartInventoryRequirementForPlayersJIP()
+{
+#if WITH_SERVER_CODE
+    UFortPlayerSaveComponent* const PlayerSaveComponent = UFortPlayerSaveComponent::GetForLoadedIsland(Volume);
+    TArray<FString> PlayerIds;
+    const TStructArray<FMinigamePlayer>& Players = PlayerArray.Players;
+    for (int32_t Index = 0; Index < Players.Num(); ++Index)
+    {
+        if (Players[Index].bIsWaitingForPersistence)
+        {
+            PlayerIds.Add(Players[Index].UniquePlayerId.ToString());
+            if (PlayerSaveComponent)
+            {
+                PlayerSaveComponent->ExpectPlayer(Players[Index].UniquePlayerId);
+            }
+        }
+    }
+    if (PlayerSaveComponent)
+    {
+        BindToPersistenceRequirementEvents(PlayerSaveComponent);
+        UFortPlayerSaveComponent::RequireVolumeInventoryForAllPlayers(this);
+    }
+    const TWeakObjectPtr<AFortMinigame> WeakThis(this);
+    FTimerHandle Handle;
+    GetWorld()->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([WeakThis, PlayerIds]()
+    {
+        if (AFortMinigame* const Minigame = WeakThis.Get())
+        {
+            Minigame->GiveUpOnPersistence(PlayerIds);
+        }
+    }), GetPersistenceFailsafeTimeout(), false);
+    LetPlayersWithPersistenceIn();
+#endif
+}
+
+void AFortMinigame::LetPlayersWithPersistenceIn()
+{
+#if WITH_SERVER_CODE
+    const UFortPlayerSaveComponent* const PlayerSaveComponent = GetPlayerSaveComponent(this);
+    TStructArray<FMinigamePlayer>& Players = PlayerArray.Players;
+    for (int32_t Index = 0; Index < Players.Num(); ++Index)
+    {
+        FMinigamePlayer& Player = Players[Index];
+        if (Player.bIsWaitingForPersistence && (!PlayerSaveComponent || !PlayerSaveComponent->IsLoadingForPlayer(Player.UniquePlayerId)))
+        {
+            Player.bIsWaitingForPersistence = false;
+            UE_LOG(LogMinigame, Log, TEXT("Minigame: %s lets a player who joined in, their save was asked for"), *GetName());
+            const AFortPlayerState* const PlayerState = PlayerStateOf(Player);
+            AActor* const Owner = PlayerState ? reinterpret_cast<const AActor*>(PlayerState)->GetOwner() : nullptr;
+            AddPlayerJoinInProgress(this, &Player);
+            // They play on with the pawn they came with. Who is sent to a start has the event from their arrival instead.
+            NotifyPlayerRespawned(Owner ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Owner)) : nullptr);
+        }
+    }
+#endif
+}
+
+void AFortMinigame::AddPersistenceRequirement()
+{
+    PersistenceRequiredDevices = PersistenceRequiredDevices + 1;
+}
+
+void AFortMinigame::RemovePersistenceRequirement()
+{
+    PersistenceRequiredDevices = FMath::Max(PersistenceRequiredDevices - 1, 0);
+}
+
+DEFINE_FUNCTION(AFortMinigame::execAddPersistenceRequirement)
+{
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<AFortMinigame*>(Context)->AddPersistenceRequirement();
+    P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(AFortMinigame::execRemovePersistenceRequirement)
+{
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<AFortMinigame*>(Context)->RemovePersistenceRequirement();
+    P_NATIVE_END;
+}
+
+void AFortMinigame::AddPlayerPersistentStartPoint(const FUniqueNetIdRepl& UniqueId, const FVector& Location, const FQuat& Rotation)
+{
+    TStructArray<FMinigamePlayerPersistentStartPoint>& StartPoints = PlayerPersistentStartPoints;
+    const FString Id = UniqueId.ToString();
+    for (int32_t Index = StartPoints.Num() - 1; Index >= 0; --Index)
+    {
+        if (StartPoints[Index].UniqueId.ToString().Equals(Id))
+        {
+            StartPoints.RemoveAt(Index);
+        }
+    }
+    FMinigamePlayerPersistentStartPoint& StartPoint = StartPoints.AddDefaulted();
+    StartPoint.Location = Location;
+    StartPoint.Rotation = Rotation;
+    StartPoint.bConsumed = false;
+    static_cast<UScriptStruct*>(FUniqueNetIdRepl::StaticStruct())->CopyScriptStruct(&StartPoint.GetMember_UniqueId(), &UniqueId);
+}
+
+bool AFortMinigame::HasPlayerPersistentStartPoint(const AFortPlayerState* PlayerState) const
+{
+    if (!PlayerState || !Member_PlayerPersistentStartPoints.IsAvailable())
+    {
+        return false;
+    }
+    const FString Id = reinterpret_cast<const APlayerState*>(PlayerState)->UniqueId.ToString();
+    const TStructArray<FMinigamePlayerPersistentStartPoint>& StartPoints = PlayerPersistentStartPoints;
+    for (int32_t Index = 0; Index < StartPoints.Num(); ++Index)
+    {
+        if (!StartPoints[Index].bConsumed && StartPoints[Index].UniqueId.ToString().Equals(Id))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool AFortMinigame::GetAndConsumePlayerPersistentStartPoint(const FUniqueNetIdRepl& UniqueId, FVector& OutLocation, FRotator& OutRotation)
+{
+    const FString Id = UniqueId.ToString();
+    TStructArray<FMinigamePlayerPersistentStartPoint>& StartPoints = PlayerPersistentStartPoints;
+    for (int32_t Index = 0; Index < StartPoints.Num(); ++Index)
+    {
+        FMinigamePlayerPersistentStartPoint& StartPoint = StartPoints[Index];
+        if (!StartPoint.bConsumed && StartPoint.UniqueId.ToString().Equals(Id))
+        {
+            StartPoint.bConsumed = true;
+            OutLocation = StartPoint.Location;
+            OutRotation = static_cast<FQuat>(StartPoint.Rotation).Rotator();
+            return true;
+        }
+    }
+    return false;
+}
+
+void AFortMinigame::RemoveAllPersistentStartPoints()
+{
+    if (Member_PlayerPersistentStartPoints.IsAvailable())
+    {
+        PlayerPersistentStartPoints.Empty();
+    }
+}
+
+void AFortMinigame::RestoreStatForPlayer(AFortPlayerState* PlayerState, UClass* Filter, int32_t Value)
+{
+#if WITH_SERVER_CODE
+    Reflection::FParams GetParams(FindStaticFunction_GetStatForPlayer(), true);
+    if (!Filter || !GetParams.Set(L"InPlayer", reinterpret_cast<UObject*>(PlayerState)) || !GetParams.Set(L"InFilter", Filter) || !GetParams.Call(this))
+    {
+        return;
+    }
+    const int32_t Change = Value - GetParams.Take<int32_t>(L"ReturnValue");
+    if (Change == 0)
+    {
+        return;
+    }
+    AddStatToPlayer(PlayerState, Filter, Change);
+    AddStatToGroup(Filter, Change);
+    const int32_t BucketIndex = GetBucketForPlayerState(PlayerState);
+    if (BucketIndex != -1)
+    {
+        AddStatToPlayerBucket(BucketIndex, Filter, Change);
+    }
+#endif
+}
+
+void AFortMinigame::HookPersistence()
+{
+#if WITH_SERVER_CODE
+    UFunction* const Add = UFortPlayerSaveComponent::IsAvailable() ? FindStaticFunction_AddPersistenceRequirement() : nullptr;
+    UFunction* const Remove = Add ? FindStaticFunction_RemovePersistenceRequirement() : nullptr;
+    if (!Remove || !Finder::ExecHasNoBody(Add))
+    {
+        return;
+    }
+    UObject* const Default = StaticClass()->GetDefaultObject(false);
+    void** const VTable = Default ? *reinterpret_cast<void***>(Default) : nullptr;
+    const int32_t StartIndex = VTable && FindStaticFunction_StartMinigame() ? Finder::ImplementationIndex(FindStaticFunction_StartMinigame()) : -1;
+    // StartMinigame_Implementation (0x48AD2FC): authority, PreGame, if (!IsPersistenceRequired()) StartMinigame_Internal(InstigatorPC).
+    const auto StartCalls = StartIndex > 0 ? Finder::DecodedDirectCalls(reinterpret_cast<uintptr_t>(VTable[StartIndex])) : decltype(Finder::DecodedDirectCalls(0))();
+    const uintptr_t Required = StartCalls.size() == 2 && Member_PersistenceRequiredDevices.IsAvailable()
+        && Finder::FunctionUsesDisplacement(StartCalls[0].second, Member_PersistenceRequiredDevices.GetOffsetChecked()) ? StartCalls[0].second : 0;
+    // AddMinigamePlayer (0x48820F9): call IsPersistenceRequired; test al, al; jz; mov byte ptr [player+bIsWaitingForPersistence], 1; jmp; then
+    // the call that lets the player in.
+    uint8_t* const AddCall = Required && FindStaticFunction_AddMinigamePlayer() ? Finder::ImplementationCall(FindStaticFunction_AddMinigamePlayer()) : nullptr;
+    const auto JoinCalls = AddCall ? Finder::DecodedDirectCalls(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(AddCall), 1, 5)) : decltype(Finder::DecodedDirectCalls(0))();
+    uintptr_t JoinSite = 0;
+    uintptr_t Join = 0;
+    for (const auto& [Site, Target] : JoinCalls)
+    {
+        const uint8_t* const Code = reinterpret_cast<const uint8_t*>(Site);
+        if (Target == Required && Finder::IsReadable(Code, 13) && Code[5] == 0x84 && Code[6] == 0xC0 && Code[7] == 0x74 && Code[9] == 0xC6 && (Code[10] & 0xF8) == 0x40
+            && Code[11] == FMinigamePlayer::WaitingForPersistenceOffset() && Code[12] == 1)
+        {
+            JoinSite = Site;
+        }
+        else if (JoinSite && !Join && Site > JoinSite && Site < JoinSite + 0x20)
+        {
+            Join = Target;
+        }
+    }
+    if (!Join || !FMinigamePlayer::HasUniquePlayerId() || !Member_PlayerArray.IsAvailable() || !Member_PlayerPersistentStartPoints.IsAvailable() || !DelegateInstance::IsLayoutResolved())
+    {
+        // Left as they are, the two natives keep PersistenceRequiredDevices at 0: nobody waits.
+        UE_LOG(LogMinigame, Error, TEXT("Finder: AFortMinigame's wait for the players' saves not restored (IsPersistenceRequired %s, the join's wait %s), so the Save Point device saves nothing"),
+            Required ? L"found" : L"not found", Join ? L"found" : L"not found");
+        return;
+    }
+    IsPersistenceRequired = reinterpret_cast<decltype(IsPersistenceRequired)>(Required);
+    StartMinigame_Internal = reinterpret_cast<decltype(StartMinigame_Internal)>(StartCalls[1].second);
+    AddPlayerJoinInProgress = reinterpret_cast<decltype(AddPlayerJoinInProgress)>(Join);
+    if (!Hooks::RedirectCall(L"AFortMinigame::AddMinigamePlayer's wait for the player's save", reinterpret_cast<uint8_t*>(JoinSite), reinterpret_cast<void*>(&IsPersistenceRequiredForJoinCall))
+        || !Hooks::SwapVTable(L"AFortMinigame::StartMinigame_Implementation", VTable, StartIndex, reinterpret_cast<void*>(&StartMinigameHK), reinterpret_cast<void**>(&StartMinigame_ImplementationOG)))
+    {
+        return;
+    }
+    Add->SetNativeFunc(&execAddPersistenceRequirement);
+    Remove->SetNativeFunc(&execRemovePersistenceRequirement);
+    UE_LOG(LogMinigame, Log, TEXT("Finder: AFortMinigame's wait for the players' saves restored (StartMinigame_Implementation slot 0x%X, IsPersistenceRequired 0x%llX, the join's 0x%llX)"),
+        StartIndex, Required - Finder::ImageBase(), JoinSite - Finder::ImageBase());
+#endif
+}
+
 DEFINE_FUNCTION(AFortMinigame::execPostGameResetPlayers)
 {
     P_FINISH;
@@ -3356,6 +3840,7 @@ void AFortMinigame::HookNatives()
         HookClassSlotNatives();
         HookLapTimeNative();
         HookVoiceNatives();
+        HookPersistence();
         const bool bHealthAndShield = Finder::ResolveRestartHealthAndShieldLive();
         UFortAthenaMutatorUtilities::ResolveApplyMutatorsToPlayer();
         // Its exec is shared with other stubs, so the UFunction gets its own native.

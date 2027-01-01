@@ -4,8 +4,11 @@
 #include "AsyncTaskQueue.h"
 #include "Athena/Mutators/FortMutatorListComponent.h"
 #include "Containers/Set.h"
+#include "Creative/CreativeQuickbarComponent.h"
 #include "Creative/FortActorOptionsComponent.h"
+#include "Creative/FortCreativePersistenceComponent.h"
 #include "Creative/FortLevelSaveComponent.h"
+#include "Creative/FortPlayerSaveComponent.h"
 #include "Finder.h"
 #include "FortPlaylistUserOptions.h"
 #include "FortRuntimeOptions.h"
@@ -59,6 +62,13 @@ void AFortVolume::BeginPlay()
         // Epic's own: 15.50 sets the same bit here, and its creature spawners work with it.
         AIDirector->bAIDisabled = true;
         UE_LOG(LogFortVolume, Log, TEXT("AFortVolume::BeginPlay: %s is the AI director's encounter group %d, up to %d enemies"), *GetName(), static_cast<int32_t>(AIGroupEncounterID), static_cast<int32_t>(MaxActiveAI));
+    }
+    // 16.10's two components for the Save Point device. Nothing in its exe makes either, and the natives of the
+    // players' saves and the island menu look for them here (+0x608, +0x610).
+    if (Role == ROLE_Authority && UFortPlayerSaveComponent::IsAvailable() && IsIslandVolume() && !PlayerSaveComponent)
+    {
+        PlayerSaveComponent = UCreativeQuickbarComponent::CreateFor(reinterpret_cast<AActor*>(this), UFortPlayerSaveComponent::StaticClass(), false);
+        FortVolumePersistenceOptions = UCreativeQuickbarComponent::CreateFor(reinterpret_cast<AActor*>(this), UFortVolumePersistenceOptions::StaticClass());
     }
 #endif
 }

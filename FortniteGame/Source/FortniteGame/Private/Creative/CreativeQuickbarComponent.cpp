@@ -289,7 +289,7 @@ void UCreativeQuickbarComponent::ServerAddToQuickBar_ImplementationHK(UCreativeQ
     This->ServerAddToQuickBar_Implementation(Actors, DesiredSlotIndex);
 }
 
-UActorComponent* UCreativeQuickbarComponent::CreateFor(AActor* Controller, UClass* Class)
+UActorComponent* UCreativeQuickbarComponent::CreateFor(AActor* Controller, UClass* Class, bool bReplicate)
 {
 #if WITH_SERVER_CODE
     UWorld* const World = Controller ? Controller->GetWorld() : nullptr;
@@ -301,7 +301,7 @@ UActorComponent* UCreativeQuickbarComponent::CreateFor(AActor* Controller, UClas
     if (Component)
     {
         Reflection::FParams Params(Component->FindFunction(FName(L"SetIsReplicated", FNAME_Find)), true);
-        if (Params.Set(L"ShouldReplicate", true))
+        if (bReplicate && Params.Set(L"ShouldReplicate", true))
         {
             Params.Call(Component);
         }

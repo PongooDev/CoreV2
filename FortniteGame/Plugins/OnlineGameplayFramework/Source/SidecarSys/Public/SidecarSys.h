@@ -43,6 +43,9 @@ public:
     DefineUProperty(FString, DssCheckoutUrl)
     // 10.10 (CL-7955722) on: the DSS client (FileInfoMap, the Dss*Url strings, the requests) is this object.
     DefineOptionalUProperty(USidecarDss*, SidecarDss)
+    // 10.10 on: USidecarInventorySys, the client of the players' inventories (/api/inventory/...).
+    DefineOptionalUProperty(UObject*, SidecarInventory)
+    static bool HasSidecarInventory() { return Member_SidecarInventory.IsAvailable(); }
 
     // The checkout's answer, on the game thread: whether the lock is the server's (200 with the file, 204 for a file
     // that doesn't exist yet), the HTTP status, and with dl the file's bytes (empty for a new file).

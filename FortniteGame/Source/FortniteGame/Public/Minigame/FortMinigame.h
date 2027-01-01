@@ -6,6 +6,7 @@
 #include "GameplayTagContainer.h"
 #include "GameFramework/Info.h"
 #include "Internationalization/Text.h"
+#include "Math/Quat.h"
 #include "Math/Rotator.h"
 #include "Math/Vector.h"
 #include "Reflection.h"
@@ -25,6 +26,7 @@ class AFortVolume;
 class APawn;
 class UFunction;
 class UFortWorldItemDefinition;
+class UFortPlayerSaveComponent;
 class UWorld;
 
 // A Creative game's state (7.10: PreGame, Warmup, InProgress, PostGameEnd, PostGameAbandon).
@@ -90,8 +92,23 @@ public:
     DefineUProperty(uint8_t, ClassSlotIndex)
     DefineUProperty(float, LastClassSwitchTime)
     static int32_t GetClassSlotIndexOffset() { return HasUniquePlayerId() && Member_ClassSlotIndex.IsAvailable() && Member_LastClassSwitchTime.IsAvailable() ? static_cast<int32_t>(Member_ClassSlotIndex.GetOffsetChecked()) : -1; }
+    // 16.10 on: AddMinigamePlayer (0x4882102) keeps a player who joins a running game out of it until their save is there.
+    DefineUProperty(bool, bIsWaitingForPersistence)
+    static int32_t WaitingForPersistenceOffset() { return Member_bIsWaitingForPersistence.IsAvailable() ? static_cast<int32_t>(Member_bIsWaitingForPersistence.GetOffsetChecked()) : -1; }
     static bool HasResetData() { return Member_bHasValidResetData.IsAvailable() && Member_TeamBeforeMinigameStarted.IsAvailable() && Member_LocationBeforeMinigameStarted.IsAvailable()
         && Member_RotationBeforeMinigameStarted.IsAvailable() && Member_bIsLocationBeforeGameStartedBlocked.IsAvailable(); }
+};
+
+// 16.10's (CL-15913292): where a player's save has them start (the Save Point device's location).
+struct FMinigamePlayerPersistentStartPoint
+{
+    DefineUnrealStruct(FMinigamePlayerPersistentStartPoint, FortniteGame)
+
+public:
+    DefineUProperty(FVector, Location)
+    DefineUProperty(FQuat, Rotation)
+    DefineUStructProperty(FUniqueNetIdRepl, UniqueId)
+    DefineUProperty(bool, bConsumed)
 };
 
 struct FMinigamePlayers : public FFastArraySerializer
@@ -465,6 +482,32 @@ public:
     void K2_ExitedVolumeEvent_Implementation(AFortPlayerState* LeftPlayerState);
     DECLARE_FUNCTION(execK2_ExitedVolumeEvent);
 
+    // 16.10 (CL-15913292)'s Save Point device (UFortCreativePersistenceComponent): a game on an island with one waits for its
+    // players' saves. The build keeps the question (IsPersistenceRequired 0x489A950) and who waits, and lost what asks for the saves
+    // and lets the players in: StartMinigame_Implementation (0x48AD2FC) and AddMinigamePlayer (0x48820FA) just stop there. The
+    // names are 21.40's, whose bodies are gone too. Whatever happens to a save, its player gets in: at once where it can't be
+    // asked for, with its failure, or after Minigame.PersistenceFailsafeTimeout.
+    DefineUFunction(AddPersistenceRequirement)
+    DefineUFunction(RemovePersistenceRequirement)
+    DefineUProperty(int32_t, PersistenceRequiredDevices)
+    DefineUStructArrayProperty(FMinigamePlayerPersistentStartPoint, PlayerPersistentStartPoints)
+    DefineUProperty(FMulticastScriptDelegate, OnMinigamePlayerSpawned)
+    static bool HasOnMinigamePlayerSpawned() { return StaticClass() && Member_OnMinigamePlayerSpawned.IsAvailable(); }
+    void AddPersistenceRequirement();
+    void RemovePersistenceRequirement();
+    void StartMinigame_Implementation(AFortPlayerController* InstigatorPC);
+    void AddPlayerPersistentStartPoint(const FUniqueNetIdRepl& UniqueId, const FVector& Location, const FQuat& Rotation);
+    bool HasPlayerPersistentStartPoint(const AFortPlayerState* PlayerState) const;
+    bool GetAndConsumePlayerPersistentStartPoint(const FUniqueNetIdRepl& UniqueId, FVector& OutLocation, FRotator& OutRotation);
+    void RemoveAllPersistentStartPoints();
+    bool IsPlayerTeleportingOrRespawningForGameplay(const AFortPlayerState* PlayerState);
+    // Core's name: OnMinigamePlayerSpawned for a player who respawned (the controller's Possess) or was let into the running game.
+    static void NotifyPlayerRespawned(AFortPlayerControllerAthena* PlayerController);
+    // Core's: the player's count of the filter becomes Value, their bucket's and the game's change by as much.
+    void RestoreStatForPlayer(AFortPlayerState* PlayerState, UClass* Filter, int32_t Value);
+    DECLARE_FUNCTION(execAddPersistenceRequirement);
+    DECLARE_FUNCTION(execRemovePersistenceRequirement);
+
     DECLARE_FUNCTION(execTeleportPlayersToStartLocations);
     DECLARE_FUNCTION(execClearPlayerInventories);
     DECLARE_FUNCTION(execClearPlayerInventory);
@@ -482,6 +525,18 @@ private:
     static void HookClassSlotNatives();
     static void HookLapTimeNative();
     static void HookVoiceNatives();
+    static void HookPersistence();
+    static void StartMinigameHK(AFortMinigame* This, AFortPlayerController* InstigatorPC);
+    static bool IsPersistenceRequiredForJoinCall(AFortMinigame* This);
+    void StartInventoryRequirementForMinigamePlayers(AFortPlayerController* InstigatorPC);
+    void CheckIfPlayersInventoriesAreReadyToStartMinigame();
+    void ClearStartGamePersistenceTimers();
+    void BindToPersistenceRequirementEvents(UFortPlayerSaveComponent* PlayerSaveComponent);
+    void OnPersistenceRequirementReady(const FUniqueNetIdWrapper& UniqueNetId);
+    void OnPersistenceRequirementError(const FUniqueNetIdWrapper& UniqueNetId);
+    void StartInventoryRequirementForPlayersJIP();
+    void LetPlayersWithPersistenceIn();
+    void GiveUpOnPersistence(const TArray<FString>& PlayerIds);
 public:
 
     uint8_t GetSpawnLocationSetting(const AFortPlayerState* PlayerState);

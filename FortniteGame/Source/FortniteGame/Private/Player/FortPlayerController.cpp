@@ -56,6 +56,7 @@
 #include "Misc/Char.h"
 #include "Misc/CString.h"
 #include "Logging/LogMacros.h"
+#include "Minigame/FortMinigame.h"
 #include "Missions/FortItemDroppedParams.h"
 #include "Natives.h"
 #include "Online/FortMcpProfileCampaign.h"
@@ -893,6 +894,8 @@ void AFortPlayerController::Possess(APawn* InPawn)
     if (AthenaController)
     {
         AthenaController->GiveLoadoutPickaxe();
+        // 16.10 on: a player who respawns in a Creative game.
+        AFortMinigame::NotifyPlayerRespawned(AthenaController);
     }
 
     AFortQuickBars* Bars = QuickBars;

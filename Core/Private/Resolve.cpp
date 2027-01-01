@@ -15317,6 +15317,11 @@ bool Finder::ResolveFlightPathWithCenterLive(ptrdiff_t FlightPathInitializedOffs
     const std::initializer_list<int32_t> OlderPattern = { 0x41, 0x38, -1, Bytes(Offset, 0), Bytes(Offset, 1), Bytes(Offset, 2), Bytes(Offset, 3), 0x75, -1, 0x48, 0x8B, -1, 0xE8, -1, -1, -1, -1,
         0x84, 0xC0, 0x74, -1, 0xF3, 0x0F, 0x10, 0x05, -1, -1, -1, -1, 0x0F, 0x57, 0xDB, 0xF3, 0x0F, 0x11, 0x44, 0x24, 0x28, 0x45, 0x33, 0xC0, 0x49, 0x8B, -1,
         0xF3, 0x0F, 0x11, 0x74, 0x24, 0x20, 0x48, 0x8B, -1, 0xE8 };
+    // 16.00 on: cmp [rdi+bFlightPathInitialized], r13b and the zeros in xmm9 (16.20 CL-15987165 0x4528D9E calls 0x44F20CC;
+    // 16.10 0x43AA616, 0x4370138; 16.00 0x42ABC1A, 0x4275C0C).
+    const std::initializer_list<int32_t> ColdPiecesPattern = { 0x44, 0x38, -1, Bytes(Offset, 0), Bytes(Offset, 1), Bytes(Offset, 2), Bytes(Offset, 3), 0x75, -1, 0x48, 0x8B, -1, 0xE8, -1, -1, -1, -1,
+        0x84, 0xC0, 0x74, -1, 0xF3, 0x0F, 0x10, 0x05, -1, -1, -1, -1, 0x41, 0x0F, 0x28, -1, 0xF3, 0x0F, 0x11, 0x44, 0x24, 0x28, 0x45, 0x33, 0xC0, -1, 0x8B, -1,
+        0xF3, 0x44, 0x0F, 0x11, -1, 0x24, 0x20, -1, 0x8B, -1, 0xE8 };
     // The address of the matched call.
     uintptr_t Found = 0;
     int32_t Matches = 0;
@@ -15335,6 +15340,10 @@ bool Finder::ResolveFlightPathWithCenterLive(ptrdiff_t FlightPathInitializedOffs
     if (!Matches)
     {
         Search(OlderPattern);
+    }
+    if (!Matches && Finder::HasColdPieces())
+    {
+        Search(ColdPiecesPattern);
     }
     const uintptr_t Initialize = Matches == 1 ? RelativeTarget(Found, 1, 5) : 0;
     if (!Initialize || !IsInText(Initialize))

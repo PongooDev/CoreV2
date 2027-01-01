@@ -28,6 +28,8 @@ namespace Finder
     struct FContestedBuildingSites
     {
         uint8_t* CreateCalls[3] = {};
+        // 16.00, where those calls are gone: AFortGameMode::Tick's call of ProcessContestedBuildingRequests.
+        uint8_t* ProcessCall = nullptr;
         ptrdiff_t RequestsOffset = -1;
         // (support system, building default, location): the piece the grid's slot there last held, a destroyed one too.
         ABuildingSMActor* (*GetBuildingInGrid)(UBuildingStructuralSupportSystem* This, const ABuildingSMActor* BuildingDefault, const FVector& Location) = nullptr;

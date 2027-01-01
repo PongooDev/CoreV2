@@ -18739,7 +18739,39 @@ bool Finder::ResolveContestedBuildingLive(ptrdiff_t DestroyedTimeOffset, FContes
     // ServerCreateBuildingActorInternal, compiled to the shared return-zero function (13.00 0x22F4A28, 0x22F4BD8, 0x22F4CF7).
     // Each passes true as the last argument (mov byte ptr [rsp+40h], 1) and tests what it gets (test rax, rax).
     const std::vector<uintptr_t> Refs = Finder::StringRefs(L"%s won the contested wall bc previous owner");
-    const uintptr_t Function = Refs.size() == 1 ? Finder::FunctionStart(Refs[0]) : 0;
+    uintptr_t Function = Refs.size() == 1 ? Finder::FunctionStart(Refs[0]) : 0;
+    if (!Function && HasColdPieces() && DestroyedTimeOffset > 0)
+    {
+        // 16.00 (CL-15685441 0xE0C4E4): the create calls and the log lines are inlined away, and what is left takes every request
+        // out. AFortGameMode::Tick (0xE0C26C) calls it at 0xE0C2B3, and it subtracts DestroyedTime (subss xmm0, [rsi+730h]).
+        const uint8_t Low = static_cast<uint8_t>(DestroyedTimeOffset), High = static_cast<uint8_t>(DestroyedTimeOffset >> 8);
+        void** const BaseVTable = CdoVTable(L"/Script/FortniteGame.FortGameModeBase");
+        int32_t Index = -1;
+        int32_t NumFound = 0;
+        FirstVTableIndexWhere(CdoVTable(L"/Script/FortniteGame.FortGameMode"), [&](uintptr_t Entry)
+        {
+            ++Index;
+            if (!BaseVTable || Entry == reinterpret_cast<uintptr_t>(BaseVTable[Index]))
+            {
+                return false;
+            }
+            for (const auto& [Site, Target] : Finder::DecodedDirectCalls(Entry))
+            {
+                if (ReadsMemberAt(Target, static_cast<int32_t>(DestroyedTimeOffset)) && FindInstruction(Target, Finder::FunctionEnd(Target), { 0xF3, 0x0F, 0x5C, -1, Low, High, 0x00, 0x00 }))
+                {
+                    OutSites.ProcessCall = reinterpret_cast<uint8_t*>(Site);
+                    Function = Target;
+                    ++NumFound;
+                }
+            }
+            return false;
+        });
+        if (NumFound != 1)
+        {
+            Log::Error(L"Finder: AFortGameMode::Tick's call of ProcessContestedBuildingRequests not found ({}): a contested wall goes to the first request", NumFound);
+            return false;
+        }
+    }
     if (!Function || DestroyedTimeOffset <= 0)
     {
         return false;
@@ -18764,6 +18796,11 @@ bool Finder::ResolveContestedBuildingLive(ptrdiff_t DestroyedTimeOffset, FContes
         const uint8_t ModRM = Byte(Address + 2);
         if ((Byte(Address) & 0xF8) == 0x48 && Byte(Address + 1) == 0x8D && (ModRM & 0xC0) == 0x80 && (ModRM & 0x07) != 0x04)
         {
+            RequestsOffset = *reinterpret_cast<const int32_t*>(Address + 3);
+        }
+        else if (OutSites.ProcessCall && Byte(Address) == 0x48 && Byte(Address + 1) == 0x81 && ModRM == 0xC3)
+        {
+            // 16.00's add rbx, 618h.
             RequestsOffset = *reinterpret_cast<const int32_t*>(Address + 3);
         }
     }
@@ -18793,7 +18830,7 @@ bool Finder::ResolveContestedBuildingLive(ptrdiff_t DestroyedTimeOffset, FContes
             }
         }
     }
-    if (NumCalls != 3 || RequestsOffset <= 0 || !Lookup || IsStubFunction(Lookup))
+    if (NumCalls != (OutSites.ProcessCall ? 0 : 3) || RequestsOffset <= 0 || !Lookup || IsStubFunction(Lookup))
     {
         Log::Error(L"Finder: AFortGameMode::ProcessContestedBuildingRequests (0x{:X}) has {} stripped create calls, its requests at 0x{:X}, grid lookup 0x{:X}: a contested wall goes to the first request",
             Function - Finder::ImageBase(), NumCalls, RequestsOffset, Lookup ? Lookup - Finder::ImageBase() : 0);
@@ -18801,6 +18838,12 @@ bool Finder::ResolveContestedBuildingLive(ptrdiff_t DestroyedTimeOffset, FContes
     }
     OutSites.RequestsOffset = RequestsOffset;
     OutSites.GetBuildingInGrid = reinterpret_cast<decltype(OutSites.GetBuildingInGrid)>(Lookup);
+    if (OutSites.ProcessCall)
+    {
+        Log::Info(L"Finder: AFortGameMode::ProcessContestedBuildingRequests (0x{:X}) creates nothing, restored at its call 0x{:X}; its requests are at 0x{:X}, the grid lookup is 0x{:X}", Function - Finder::ImageBase(),
+            reinterpret_cast<uintptr_t>(OutSites.ProcessCall) - Finder::ImageBase(), RequestsOffset, Lookup - Finder::ImageBase());
+        return true;
+    }
     Log::Info(L"Finder: AFortGameMode::ProcessContestedBuildingRequests (0x{:X}) creates the winner's piece with stripped calls at 0x{:X}, 0x{:X} and 0x{:X}; its requests are at 0x{:X}, the grid lookup is 0x{:X}",
         Function - Finder::ImageBase(), reinterpret_cast<uintptr_t>(OutSites.CreateCalls[0]) - Finder::ImageBase(), reinterpret_cast<uintptr_t>(OutSites.CreateCalls[1]) - Finder::ImageBase(),
         reinterpret_cast<uintptr_t>(OutSites.CreateCalls[2]) - Finder::ImageBase(), RequestsOffset, Lookup - Finder::ImageBase());

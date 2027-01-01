@@ -164,6 +164,9 @@ public:
 
 private:
     static void HookContestedBuildingRequests();
+    // 21.40's name. 10.40 to 15.50 have it but for its create calls; on 16.00 nothing of use is left of it.
+    void ProcessContestedBuildingRequests();
+    static void ProcessContestedBuildingRequestsCall(AFortGameMode* This);
     static TSubclassOf<AGameSession>* GetGameSessionClassHK(const AFortGameMode* This, TSubclassOf<AGameSession>* Result);
     static void ResizeGrowPlayersAndScoresCall(FScriptArray* PlayersAndScores, int32_t OldNum);
     static void* MakeEarnScoreContextCall(void* Result, void* Players);

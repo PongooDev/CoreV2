@@ -30,6 +30,7 @@
 #include "Online/FortMcpProfileCampaign.h"
 #include "Player/FortPlayerController.h"
 #include "Player/FortPlayerState.h"
+#include "Athena/FortPlayerStateAthena.h"
 #include "Quests/FortQuestManager.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
@@ -599,6 +600,14 @@ void AFortGameMode::HookContestedBuildingRequests()
     {
         return;
     }
+    if (Sites.ProcessCall)
+    {
+        if (Hooks::RedirectCall(L"AFortGameMode::Tick -> AFortGameMode::ProcessContestedBuildingRequests", Sites.ProcessCall, reinterpret_cast<void*>(&ProcessContestedBuildingRequestsCall)))
+        {
+            ContestedBuilding = Sites;
+        }
+        return;
+    }
     for (uint8_t* CreateCall : Sites.CreateCalls)
     {
         if (!Hooks::RedirectCall(L"AFortGameMode::ProcessContestedBuildingRequests -> AFortPlayerController::ServerCreateBuildingActorInternal", CreateCall,
@@ -609,6 +618,74 @@ void AFortGameMode::HookContestedBuildingRequests()
     }
     // Only now may requests wait there: without the calls nobody would get the place.
     ContestedBuilding = Sites;
+#endif
+}
+
+void AFortGameMode::ProcessContestedBuildingRequestsCall(AFortGameMode* This)
+{
+    This->ProcessContestedBuildingRequests();
+}
+
+void AFortGameMode::ProcessContestedBuildingRequests()
+{
+#if WITH_SERVER_CODE
+    // 15.21's body (CL-15083856 0x26F49B0). Epic also sends an analytics event (0x1ED15D0) for a place more than one wanted.
+    using FContestedBuildingRequestMap = TMap<FObjectKey, TArray<FContestedBuildingRequest>>;
+    FContestedBuildingRequestMap& ContestedBuildingRequests = *reinterpret_cast<FContestedBuildingRequestMap*>(reinterpret_cast<uint8_t*>(this) + ContestedBuilding.RequestsOffset);
+    UWorld* const World = GetWorld();
+    if (!World || ContestedBuildingRequests.Num() == 0)
+    {
+        return;
+    }
+    static IConsoleVariable* const WallReplacementCooldown = IConsoleManager::Get().FindConsoleVariable(L"fort.WallReplacementCooldown");
+    static IConsoleVariable* const WallReplacementFavorOwner = IConsoleManager::Get().FindConsoleVariable(L"fort.WallReplacementFavorOwner");
+    static IConsoleVariable* const WallReplacementFavorNonOwner = IConsoleManager::Get().FindConsoleVariable(L"fort.WallReplacementFavorNonOwner");
+    const auto CreateBuilding = [](const FContestedBuildingRequest& Request)
+    {
+        AFortPlayerController* const PlayerController = Request.PlayerController.Get();
+        return PlayerController && PlayerController->ServerCreateBuildingActorInternal(Request.BuildingClassData, Request.BuildLoc, Request.BuildRot, Request.bMirrored, 0.0f, false, false, true);
+    };
+    for (auto It = ContestedBuildingRequests.CreateIterator(); It; ++It)
+    {
+        const ABuildingSMActor* const Destroyed = Cast<ABuildingSMActor>(It.Key().ResolveObjectPtr());
+        if (Destroyed && WallReplacementCooldown && World->GetTimeSeconds() - Destroyed->DestroyedTime <= WallReplacementCooldown->GetFloat())
+        {
+            continue;
+        }
+        // Out of the map first: a piece that is placed may itself bring a request.
+        TArray<FContestedBuildingRequest> Requests = It.Value();
+        It.RemoveCurrent();
+
+        bool bBuilt = false;
+        const bool bFavorOwner = WallReplacementFavorOwner && WallReplacementFavorOwner->GetInt() != 0;
+        if (Destroyed && (bFavorOwner || (WallReplacementFavorNonOwner && WallReplacementFavorNonOwner->GetInt() != 0)))
+        {
+            for (int32_t Index = 0; Index < Requests.Num() && !bBuilt; ++Index)
+            {
+                const AFortPlayerController* const PlayerController = Requests[Index].PlayerController.Get();
+                const AFortPlayerStateAthena* const PlayerState = PlayerController ? Cast<AFortPlayerStateAthena>(static_cast<APlayerState*>(PlayerController->PlayerState)) : nullptr;
+                const bool bOwner = PlayerState && static_cast<uint8_t>(PlayerState->TeamIndex) == static_cast<uint8_t>(Destroyed->Team);
+                bBuilt = PlayerController && bOwner == bFavorOwner && CreateBuilding(Requests[Index]);
+                if (bBuilt)
+                {
+                    UE_LOG(LogFort, Verbose, TEXT("%s won the contested wall bc %s"), *PlayerController->GetName(), bOwner ? TEXT("previous owner") : TEXT("non-owner"));
+                }
+            }
+        }
+        while (!bBuilt && Requests.Num() > 0)
+        {
+            const int32_t Index = FMath::RandHelper(Requests.Num());
+            bBuilt = CreateBuilding(Requests[Index]);
+            if (bBuilt)
+            {
+                UE_LOG(LogFort, Verbose, TEXT("%s won the contested wall, Random: %d"), *Requests[Index].PlayerController.Get()->GetName(), Index);
+            }
+            else
+            {
+                Requests.RemoveAt(Index);
+            }
+        }
+    }
 #endif
 }
 

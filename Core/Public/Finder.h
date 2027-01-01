@@ -1197,6 +1197,9 @@ namespace Finder
     // The same call in UFortServerBotManagerAthena::SpawnAI (12.61). Null where the build has no SpawnAI (12.00) or no
     // stub call in it (13.00).
     uint8_t* SpawnAICosmeticLoadoutCall(uint8_t OverrideMask);
+    // 16.00 on (HasColdPieces), where SpawnBotCosmeticLoadoutCall is gone: SpawnBot's call of the bot manager's configure step, whose fourth argument
+    // is still the local loadout (null without the bit), the 15th InRuntimeBotData and the last the BotData. Null elsewhere.
+    uint8_t* SpawnBotConfigureCall(uint8_t OverrideMask);
     // From 6.01 (Disco Domination): the call to the stripped UFortKismetLibrary::K2_SpawnPickupInWorld in
     // AFortAthenaMutator_Disco's AFortGameModeAthena_OnPawnDeathBeforeRespawning, which drops a share of a dead player's
     // ammo while the mode respawns its players. SpawnPickupInWorld: the UFunction, still with the game's exec. Null on

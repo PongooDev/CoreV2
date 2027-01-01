@@ -150,6 +150,10 @@ private:
     // The 4th argument: SpawnBot's InRuntimeBotData from 12.00 (its r9 = the exec's local struct); 11.31-11.50 pass a
     // leftover register there, so it is read only where the build reflects FFortAthenaAIBotRunTimeCustomizationData.
     static void GetOverrideCosmeticLoadoutCall(const UFortAthenaAIBotCustomizationData* This, APawn* BotPawn, FFortAthenaLoadout* OutLoadout, const void* RuntimeBotData);
+    // 16.00, where that call is inlined away: runs in front of SpawnBot's configure step (Finder::SpawnBotConfigureCall), which is
+    // given the same loadout, still empty.
+    static void SpawnBotConfigureCall(UObject* BotManager, APawn* BotPawn, void* BehaviorTree, FFortAthenaLoadout* Loadout, void* A5, void* A6, void* A7, void* A8, void* A9, void* A10, void* A11,
+        void* A12, void* A13, void* A14, const void* RuntimeBotData, const UFortAthenaAIBotCustomizationData* BotData);
     // SpawnAI's 4th argument is FGameplayTag::EmptyTag (12.61 0xFFFF8009A1343D30), not a runtime data struct: no set tag.
     static void GetOverrideCosmeticLoadoutSpawnAICall(const UFortAthenaAIBotCustomizationData* This, APawn* BotPawn, FFortAthenaLoadout* OutLoadout, const void* EmptyTag);
 

@@ -25854,6 +25854,50 @@ uint8_t* Finder::SpawnBotCosmeticLoadoutCall(uint8_t OverrideMask)
     return BotManagerCosmeticLoadoutCall(L"/Script/FortniteGame.FortServerBotManagerAthena:SpawnBot", L"SpawnBot", OverrideMask);
 }
 
+uint8_t* Finder::SpawnBotConfigureCall(uint8_t OverrideMask)
+{
+    // 16.00 (CL-15685441) SpawnBot 0x4366DDC makes the local loadout at 0x4367A43 and has nothing left that fills it. What follows
+    // (0x4367ADC): mov al, cl; and al, 8 (bOverrideCharacterCustomization); neg al; lea rax, [the loadout]; sbb r13, r13; and r13, rax,
+    // which goes to the configure step 0x4362804 in r9 (call 0x4367B4F), with the BotData as its 16th argument: mov [rsp+78h], rbx.
+    UFunction* const SpawnBot = OverrideMask && Finder::HasColdPieces() ? FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortServerBotManagerAthena:SpawnBot") : nullptr;
+    const uintptr_t ExecCall = SpawnBot ? reinterpret_cast<uintptr_t>(Finder::ImplementationCall(SpawnBot)) : 0;
+    const uintptr_t Implementation = ExecCall && Byte(ExecCall) == 0xE8 ? Finder::RelativeTarget(ExecCall, 1, 5) : 0;
+    if (!Implementation || Finder::FunctionStart(Implementation) != Implementation)
+    {
+        return nullptr;
+    }
+    std::vector<uintptr_t> Sites;
+    for (const auto& [Site, Target] : Finder::DecodedDirectCalls(Implementation))
+    {
+        if (Byte(Site) != 0xE8 || Site < Implementation + 0x90)
+        {
+            continue;
+        }
+        bool bPassesBotData = false;
+        for (uintptr_t At = Site - 0x48; At + 5 <= Site && !bPassesBotData; ++At)
+        {
+            bPassesBotData = Byte(At) == 0x48 && Byte(At + 1) == 0x89 && (Byte(At + 2) & 0xC7) == 0x44 && Byte(At + 3) == 0x24 && Byte(At + 4) == 0x78;
+        }
+        bool bChoosesLoadout = false;
+        for (uintptr_t At = Site - 0x90; bPassesBotData && At + 4 <= Site && !bChoosesLoadout; ++At)
+        {
+            bChoosesLoadout = Byte(At) == 0x24 && Byte(At + 1) == OverrideMask && Byte(At + 2) == 0xF6 && Byte(At + 3) == 0xD8;
+        }
+        if (bChoosesLoadout)
+        {
+            Sites.push_back(Site);
+        }
+    }
+    if (Sites.size() != 1)
+    {
+        Log::Info(L"Finder: UFortServerBotManagerAthena::SpawnBot (0x{:X})'s call of the configure step not found ({} candidates)", Implementation - Finder::ImageBase(), Sites.size());
+        return nullptr;
+    }
+    Log::Info(L"Finder: UFortServerBotManagerAthena::SpawnBot (0x{:X}) calls the configure step 0x{:X} at 0x{:X}, its BotData's loadout is never filled", Implementation - Finder::ImageBase(),
+        Finder::RelativeTarget(Sites[0], 1, 5) - Finder::ImageBase(), Sites[0] - Finder::ImageBase());
+    return reinterpret_cast<uint8_t*>(Sites[0]);
+}
+
 uint8_t* Finder::SpawnAICosmeticLoadoutCall(uint8_t OverrideMask)
 {
     // The same call in UFortServerBotManagerAthena::SpawnAI, the AISpawnerData spawn (12.61 0xFFFF80099AA7B980, from its exec

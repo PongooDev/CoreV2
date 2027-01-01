@@ -86,6 +86,17 @@ void UFortAthenaAIBotCustomizationData::GetOverrideCosmeticLoadoutCall(const UFo
     }
 }
 
+static void (*SpawnBotConfigureNative)(UObject*, APawn*, void*, FFortAthenaLoadout*, void*, void*, void*, void*, void*, void*, void*, void*, void*, void*, const void*,
+    const UFortAthenaAIBotCustomizationData*) = nullptr;
+
+void UFortAthenaAIBotCustomizationData::SpawnBotConfigureCall(UObject* BotManager, APawn* BotPawn, void* BehaviorTree, FFortAthenaLoadout* Loadout, void* A5, void* A6, void* A7, void* A8, void* A9, void* A10,
+    void* A11, void* A12, void* A13, void* A14, const void* RuntimeBotData, const UFortAthenaAIBotCustomizationData* BotData)
+{
+    // Without its character the bot gets no hero, and so no health: 0 of 0, which no damage takes away (#1292, the tutorial's enemy).
+    GetOverrideCosmeticLoadoutCall(BotData, BotPawn, Loadout, RuntimeBotData);
+    SpawnBotConfigureNative(BotManager, BotPawn, BehaviorTree, Loadout, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, RuntimeBotData, BotData);
+}
+
 void UFortAthenaAIBotCustomizationData::GetOverrideCosmeticLoadoutSpawnAICall(const UFortAthenaAIBotCustomizationData* This, APawn* BotPawn, FFortAthenaLoadout* OutLoadout, const void*)
 {
     if (This && OutLoadout && reinterpret_cast<const UObject*>(This)->IsA(StaticClass()))
@@ -106,6 +117,11 @@ void UFortAthenaAIBotCustomizationData::HookSpawnBotCall()
     if (uint8_t* const Call = Finder::SpawnBotCosmeticLoadoutCall(Member_bOverrideCharacterCustomization.GetFieldMask()))
     {
         Hooks::RedirectCall(L"UFortAthenaAIBotCustomizationData::GetOverrideCosmeticLoadout", Call, reinterpret_cast<void*>(&GetOverrideCosmeticLoadoutCall));
+    }
+    else if (uint8_t* const ConfigureCall = Finder::SpawnBotConfigureCall(Member_bOverrideCharacterCustomization.GetFieldMask()))
+    {
+        SpawnBotConfigureNative = reinterpret_cast<decltype(SpawnBotConfigureNative)>(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(ConfigureCall), 1, 5));
+        Hooks::RedirectCall(L"UFortServerBotManagerAthena::SpawnBot -> UFortAthenaAIBotCustomizationData::GetOverrideCosmeticLoadout", ConfigureCall, reinterpret_cast<void*>(&SpawnBotConfigureCall));
     }
     if (uint8_t* const Call = Finder::SpawnAICosmeticLoadoutCall(Member_bOverrideCharacterCustomization.GetFieldMask()))
     {

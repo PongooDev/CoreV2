@@ -356,6 +356,34 @@ bool ULevelSaveRecord::ReadFromBuffer(const TArray<uint8_t>& Bytes)
     return Natives::ULevelSaveRecord_ReadFromBuffer(this, Bytes);
 }
 
+int32_t ULevelSaveRecord::MoveActors(const FVector& Offset)
+{
+    // ActorInstanceRecord has no reflected members: its layout is taken by its size.
+    const UScriptStruct* const InstanceStruct = FindObject<UScriptStruct>(nullptr, L"/Script/FortniteGame.ActorInstanceRecord");
+    const int32_t InstanceSize = InstanceStruct ? InstanceStruct->GetStructureSize() : 0;
+    int32_t NumMoved = 0;
+    const auto Move = [&](FScriptMap& Records)
+    {
+        if (InstanceSize == sizeof(FActorInstanceRecordGuid))
+        {
+            for (TPair<FGuid, FActorInstanceRecordGuid>& Pair : reinterpret_cast<TMap<FGuid, FActorInstanceRecordGuid>&>(Records))
+            {
+                Pair.Value.RelativeTransform.Translation = Pair.Value.RelativeTransform.Translation + Offset;
+                ++NumMoved;
+            }
+        }
+    };
+    if (HasActorInstanceRecords())
+    {
+        Move(ActorInstanceRecords);
+    }
+    if (Member_VolumeInfoActorRecords.IsAvailable())
+    {
+        Move(VolumeInfoActorRecords);
+    }
+    return NumMoved;
+}
+
 void ULevelSaveRecord::NotifyFinishedRead(bool bSucceeded)
 {
     if (Natives::ULevelSaveRecord_NotifyFinishedRead)
@@ -1923,6 +1951,19 @@ void UFortLevelSaveComponent::FinalizeDownload(const TArray<uint8_t>& Contents)
     {
         UE_LOG(LogFortLevelSaveComponent, Warning, TEXT("Creative: %s's island %s has %d actor template(s) this build can't spawn (an options component with OverrideDisplayNameOption and no PlayerOptions), left out: %s"),
             *User, *File, NumCleared, *Cleared);
+    }
+    // The Battle Royale map doesn't move with its island space: what was saved while the space's floor was elsewhere (build 2448
+    // and older: Z -4224) stays where it stood on the map.
+    const AFortVolume* const Volume = Cast<AFortVolume>(reinterpret_cast<UObject*>(GetOwner()));
+    if (ULevelSaveRecord::HasCenter() && AFortCreativePortalManager::IsBattleRoyaleIsland(Volume))
+    {
+        const FVector SavedCenter = Record->Center;
+        const FVector Offset = SavedCenter - Volume->GetTransform().GetLocation();
+        if (SavedCenter.Z != 0.0f && FMath::Abs(Offset.Z) >= 1.0f)
+        {
+            const int32_t NumMoved = Record->MoveActors(FVector(0.0f, 0.0f, Offset.Z));
+            UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: %s's island %s was saved with its space at Z %.0f: its %d actor(s) keep their place on the map"), *User, *File, SavedCenter.Z, NumMoved);
+        }
     }
     if (static_cast<UFortCreativeRealEstatePlotItem*>(LoadedPlot))
     {

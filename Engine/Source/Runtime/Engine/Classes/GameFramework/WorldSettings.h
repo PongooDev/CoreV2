@@ -26,6 +26,9 @@ class AWorldSettings : public AActor
     DefineUnrealClass(AWorldSettings, Engine)
 
 public:
+    // Below it an actor falls out of the world.
+    DefineUProperty(float, KillZ)
+    static bool HasKillZ() { return Member_KillZ.IsAvailable(); }
     DefineUProperty(TArray<FNetViewer>, ReplicationViewers)
     // Whether the world gets a navigation system (UNavigationSystem::CreateNavigationSystem checks it).
     DefineBitfieldUProperty(bEnableNavigationSystem)

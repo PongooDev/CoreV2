@@ -192,6 +192,12 @@ class ULevelSaveRecord : public UObject
 public:
     // The file's version; the class default's is the version this build writes (7.00+).
     DefineUProperty(int16_t, SaveVersion)
+    // Where the island space stood as the record was written. In the file too; the end of its read puts the space's own place
+    // there (ULevelSaveBaseComponent's answer to OnFinishedRead, 15.50 0x2B4BFC0), and the actors are spawned from that.
+    DefineUProperty(FVector, Center)
+    static bool HasCenter() { return Member_Center.IsAvailable(); }
+    // Core's: moves the record's actors by Offset within their island space. Their number.
+    int32_t MoveActors(const FVector& Offset);
     // Broadcast once the record's actors are spawned (the component's OnFinishSpawning is bound to it).
     DefineUProperty(FMulticastScriptDelegate, FinishSpawningDelegate)
     // 8.50+ (by actor name; 21.40 by FGuid): the island's settings machine, apart from its other actors.

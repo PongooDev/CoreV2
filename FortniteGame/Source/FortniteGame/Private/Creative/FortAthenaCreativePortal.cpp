@@ -13,6 +13,7 @@
 #include "GameFramework/Controller.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerState.h"
+#include "GameFramework/WorldSettings.h"
 #include "GameplayTagContainer.h"
 #include "Hooks.h"
 #include "Items/FortItemDefinition.h"
@@ -832,6 +833,22 @@ bool AFortCreativePortalManager::CanLoadPlot(const AFortVolume* Volume, const UO
     return IsBattleRoyaleIsland(Volume) == UFortMcpProfileCreative::IsBattleLabPlot(PlotDefinition);
 }
 
+// The height of the Battle Royale island's floor. A volume's box goes up from its actor (15.50 0x268C2F0 scales a box of one
+// building cell, which stands on its origin, by the playset's SizeX, SizeY and SizeZ), so what is deeper is off the island. The
+// hub's own island space is at Z -4224 (15.30's CP_Island_GroupMaster), above the floors of Coral Castle (13.40 on, its plot at
+// Z -6916): the map's floor is where its world ends, KillZ (Apollo_Terrain: -10000), and nobody can stand below that.
+static float GetBattleRoyaleIslandFloor(const UWorld* World)
+{
+    constexpr float HubFloor = -4224.0f;
+    // The island's pieces stay on the map's building grid.
+    constexpr float CellHeight = 384.0f;
+    // Half the height of BRIsland_Mega's space (100 cells). A map without a KillZ of its own has the engine's, a world's end away.
+    constexpr int32_t MaxCells = 50;
+    const AWorldSettings* const Settings = World && AWorldSettings::HasKillZ() ? World->GetWorldSettings(false, false) : nullptr;
+    const float Cells = Settings ? (HubFloor - Settings->KillZ) / CellHeight : 0.0f;
+    return Cells > 0.0f && Cells <= static_cast<float>(MaxCells) ? HubFloor - static_cast<float>(FMath::CeilToInt(Cells)) * CellHeight : HubFloor;
+}
+
 void AFortCreativePortalManager::SpawnBattleRoyaleIsland(const UObject* WorldContextObject)
 {
 #if WITH_SERVER_CODE
@@ -861,11 +878,10 @@ void AFortCreativePortalManager::SpawnBattleRoyaleIsland(const UObject* WorldCon
         return;
     }
     UClass* const VolumeClass = LoadObject<UClass>(nullptr, L"/Game/Athena/BuildingActors/FortVolumeActor.FortVolumeActor_C");
-    // Centred on the map, its floor where the hub's own island space has it (15.30's CP_Island_GroupMaster: Z -4224). The
-    // plot's playset gives it its size as it loads. AFortVolumeManager::SpawnVolume (15.30 0x24A08A0) isn't for it: it places
-    // a volume beside the ones there are, and there are none.
+    // Centred on the map. The plot's playset gives it its size as it loads. AFortVolumeManager::SpawnVolume (15.30 0x24A08A0)
+    // isn't for it: it places a volume beside the ones there are, and there are none.
     FTransform VolumeTransform;
-    VolumeTransform.SetLocation(FVector(0.0f, 0.0f, -4224.0f));
+    VolumeTransform.SetLocation(FVector(0.0f, 0.0f, GetBattleRoyaleIslandFloor(World)));
     FActorSpawnParameters SpawnParameters;
     SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
     AFortVolume* const Volume = VolumeClass ? Cast<AFortVolume>(reinterpret_cast<UObject*>(World->SpawnActor(VolumeClass, &VolumeTransform, SpawnParameters))) : nullptr;
@@ -903,7 +919,7 @@ void AFortCreativePortalManager::SpawnBattleRoyaleIsland(const UObject* WorldCon
     UFortLevelSaveComponent* const SaveComponent = GetLevelSaveComponent(Portal);
     const bool bOpensOnLoad = SaveComponent && UFortLevelSaveComponent::HasOnFinishedReadingCloudFiles()
         && static_cast<FMulticastScriptDelegate&>(SaveComponent->OnFinishedReadingCloudFiles).IsAlreadyBound(Portal, FName(L"FinishedReadingCloudFiles"));
-    UE_LOG(LogFortCreative, Log, TEXT("Creative: the Battle Royale map is an island: %s, with the rift %s at %.0f, %.0f, %.0f (%s; %s; %s)"), *Volume->GetName(), *Portal->GetName(),
+    UE_LOG(LogFortCreative, Log, TEXT("Creative: the Battle Royale map is an island: %s, its floor at Z %.0f, with the rift %s at %.0f, %.0f, %.0f (%s; %s; %s)"), *Volume->GetName(), VolumeTransform.GetLocation().Z, *Portal->GetName(),
         RiftLocation.X, RiftLocation.Y, RiftLocation.Z, Volumes ? L"volume manager there" : L"no volume manager",
         Portals && static_cast<const TArray<AFortAthenaCreativePortal*>&>(Portals->AllPortals).Contains(Portal) ? L"the rift registered" : L"the rift did not register",
         bOpensOnLoad ? L"it opens once its island is loaded" : L"it isn't told of its island's load");

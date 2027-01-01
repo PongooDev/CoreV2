@@ -1218,7 +1218,9 @@ void FPropertyOverrideData::HookInlinedCallSites(UClass* OptionsClass, UClass* M
     uintptr_t UpdateCall = 0;
     for (const auto& [Site, Target] : UpdateImplementation ? Finder::DecodedDirectCalls(UpdateImplementation) : std::vector<std::pair<uintptr_t, uintptr_t>>())
     {
-        UpdateCall = Target == IslandWriter && !UpdateCall ? Site : UpdateCall;
+        // 16.20 (CL-15987165 0x4BC45B6) calls a jump to it (0x456E734): SetPropertyOverrides, which only calls the other.
+        const bool bJump = Finder::IsReadable(reinterpret_cast<const void*>(Target), 5) && *reinterpret_cast<const uint8_t*>(Target) == 0xE9;
+        UpdateCall = (bJump ? Finder::RelativeTarget(Target, 1, 5) : Target) == IslandWriter && !UpdateCall ? Site : UpdateCall;
     }
 
     const uintptr_t OptionsRemoveCall = ExecCall(L"/Script/FortniteGame.FortActorOptionsComponent:RemovePropertyOverrides");

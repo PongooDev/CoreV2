@@ -29,7 +29,7 @@ enum class EConversationChoiceType : uint8_t
 
 struct FConversationNodeHandle
 {
-    DefineUnrealStruct(FConversationNodeHandle, CommonDialogueRuntime)
+    DefineMovedUnrealStruct(FConversationNodeHandle, CommonConversationRuntime, CommonDialogueRuntime)
 
     FConversationNodeHandle() = default;
     FConversationNodeHandle(const FGuid& InNodeGUID) : NodeGUID(InNodeGUID) {}
@@ -42,7 +42,7 @@ struct FConversationNodeHandle
 
 struct FConversationNodeParameterPair
 {
-    DefineUnrealStruct(FConversationNodeParameterPair, CommonDialogueRuntime)
+    DefineMovedUnrealStruct(FConversationNodeParameterPair, CommonConversationRuntime, CommonDialogueRuntime)
 
     FString Name;
     FString Value;
@@ -50,7 +50,7 @@ struct FConversationNodeParameterPair
 
 struct FConversationChoiceReference
 {
-    DefineUnrealStruct(FConversationChoiceReference, CommonDialogueRuntime)
+    DefineMovedUnrealStruct(FConversationChoiceReference, CommonConversationRuntime, CommonDialogueRuntime)
 
     FConversationChoiceReference() = default;
     FConversationChoiceReference(const FConversationNodeHandle& InNodeReference) : NodeReference(InNodeReference) {}
@@ -63,7 +63,7 @@ struct FConversationChoiceReference
 
 struct FAdvanceConversationRequest
 {
-    DefineUnrealStruct(FAdvanceConversationRequest, CommonDialogueRuntime)
+    DefineMovedUnrealStruct(FAdvanceConversationRequest, CommonConversationRuntime, CommonDialogueRuntime)
 
     FConversationChoiceReference Choice;
     TArray<FConversationNodeParameterPair> UserParameters;
@@ -71,7 +71,7 @@ struct FAdvanceConversationRequest
 
 struct FClientConversationMessage
 {
-    DefineUnrealStruct(FClientConversationMessage, CommonDialogueRuntime)
+    DefineMovedUnrealStruct(FClientConversationMessage, CommonConversationRuntime, CommonDialogueRuntime)
 
     FClientConversationMessage();
 
@@ -82,7 +82,7 @@ struct FClientConversationMessage
 
 struct FConversationParticipantEntry
 {
-    DefineUnrealStruct(FConversationParticipantEntry, CommonDialogueRuntime)
+    DefineMovedUnrealStruct(FConversationParticipantEntry, CommonConversationRuntime, CommonDialogueRuntime)
 
     UConversationParticipantComponent* GetParticipantComponent() const;
 
@@ -92,7 +92,7 @@ struct FConversationParticipantEntry
 
 struct FConversationParticipants
 {
-    DefineUnrealStruct(FConversationParticipants, CommonDialogueRuntime)
+    DefineMovedUnrealStruct(FConversationParticipants, CommonConversationRuntime, CommonDialogueRuntime)
 
     const FConversationParticipantEntry* GetParticipant(const FGameplayTag& ParticipantID) const;
 
@@ -101,7 +101,7 @@ struct FConversationParticipants
 
 struct FClientConversationOptionEntry
 {
-    DefineUnrealStruct(FClientConversationOptionEntry, CommonDialogueRuntime)
+    DefineMovedUnrealStruct(FClientConversationOptionEntry, CommonConversationRuntime, CommonDialogueRuntime)
 
     FClientConversationOptionEntry();
 
@@ -114,7 +114,7 @@ struct FClientConversationOptionEntry
 
 struct FClientConversationMessagePayload
 {
-    DefineUnrealStruct(FClientConversationMessagePayload, CommonDialogueRuntime)
+    DefineMovedUnrealStruct(FClientConversationMessagePayload, CommonConversationRuntime, CommonDialogueRuntime)
 
     FClientConversationMessage Message;
     FConversationParticipants Participants;
@@ -124,7 +124,7 @@ struct FClientConversationMessagePayload
 
 struct FConversationBranchPoint
 {
-    DefineUnrealStruct(FConversationBranchPoint, CommonDialogueRuntime)
+    DefineMovedUnrealStruct(FConversationBranchPoint, CommonConversationRuntime, CommonDialogueRuntime)
 
     TArray<FConversationNodeHandle> ReturnScopeStack;
     FClientConversationOptionEntry ClientChoice;

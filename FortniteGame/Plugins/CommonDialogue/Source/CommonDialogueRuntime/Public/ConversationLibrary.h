@@ -10,7 +10,7 @@ class UConversationInstance;
 
 class UConversationSettings : public UObject
 {
-    DefineUnrealClass(UConversationSettings, CommonDialogueRuntime)
+    DefineMovedUnrealClass(UConversationSettings, CommonConversationRuntime, CommonDialogueRuntime)
 
 public:
     DefineUProperty(TAssetSubclassOf<UClass>, ConversationInstanceClass)
@@ -18,7 +18,7 @@ public:
 
 class UConversationLibrary : public UObject
 {
-    DefineUnrealClass(UConversationLibrary, CommonDialogueRuntime)
+    DefineMovedUnrealClass(UConversationLibrary, CommonConversationRuntime, CommonDialogueRuntime)
     DefineUFunction(StartConversation)
 
 public:

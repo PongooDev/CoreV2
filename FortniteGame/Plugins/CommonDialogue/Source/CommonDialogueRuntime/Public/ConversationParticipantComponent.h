@@ -9,7 +9,7 @@ struct FConversationContext;
 
 class UConversationParticipantComponent : public UActorComponent
 {
-    DefineUnrealClass(UConversationParticipantComponent, CommonDialogueRuntime)
+    DefineMovedUnrealClass(UConversationParticipantComponent, CommonConversationRuntime, CommonDialogueRuntime)
     DefineUFunction(ClientExecuteTaskAndSideEffects)
     DefineUFunction(ClientStartConversation)
     DefineUFunction(ClientUpdateConversation)

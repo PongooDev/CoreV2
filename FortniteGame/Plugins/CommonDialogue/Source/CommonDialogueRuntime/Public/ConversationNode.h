@@ -6,7 +6,7 @@
 
 class UConversationNode : public UObject
 {
-    DefineUnrealClass(UConversationNode, CommonDialogueRuntime)
+    DefineMovedUnrealClass(UConversationNode, CommonConversationRuntime, CommonDialogueRuntime)
 
 public:
     // What a node's GetWorld answers from, set while its code runs: some of it reads the world unchecked (15.00 CL-14835335 0x246948D).
@@ -30,7 +30,7 @@ struct FEvalWorldContextGuard
 
 class UConversationNodeWithLinks : public UConversationNode
 {
-    DefineUnrealClass(UConversationNodeWithLinks, CommonDialogueRuntime)
+    DefineMovedUnrealClass(UConversationNodeWithLinks, CommonConversationRuntime, CommonDialogueRuntime)
 
 public:
     DefineUProperty(TArray<FGuid>, OutputConnections)
@@ -42,12 +42,12 @@ public:
 
 class UConversationSubNode : public UConversationNode
 {
-    DefineUnrealClass(UConversationSubNode, CommonDialogueRuntime)
+    DefineMovedUnrealClass(UConversationSubNode, CommonConversationRuntime, CommonDialogueRuntime)
 };
 
 class UConversationRequirementNode : public UConversationSubNode
 {
-    DefineUnrealClass(UConversationRequirementNode, CommonDialogueRuntime)
+    DefineMovedUnrealClass(UConversationRequirementNode, CommonConversationRuntime, CommonDialogueRuntime)
     DefineUFunction(IsRequirementSatisfied)
 
 public:
@@ -56,7 +56,7 @@ public:
 
 class UConversationSideEffectNode : public UConversationSubNode
 {
-    DefineUnrealClass(UConversationSideEffectNode, CommonDialogueRuntime)
+    DefineMovedUnrealClass(UConversationSideEffectNode, CommonConversationRuntime, CommonDialogueRuntime)
     DefineUFunction(ServerCauseSideEffect)
 
 public:
@@ -65,7 +65,7 @@ public:
 
 class UConversationTaskNode : public UConversationNodeWithLinks
 {
-    DefineUnrealClass(UConversationTaskNode, CommonDialogueRuntime)
+    DefineMovedUnrealClass(UConversationTaskNode, CommonConversationRuntime, CommonDialogueRuntime)
     DefineUFunction(ExecuteTaskNode)
     DefineUFunction(GetNodeBodyColor)
     DefineUFunction(IsRequirementSatisfied)
@@ -88,7 +88,7 @@ public:
 
 class UConversationLinkNode : public UConversationTaskNode
 {
-    DefineUnrealClass(UConversationLinkNode, CommonDialogueRuntime)
+    DefineMovedUnrealClass(UConversationLinkNode, CommonConversationRuntime, CommonDialogueRuntime)
 
 public:
     DefineUProperty(FGameplayTag, RemoteEntryTag)

@@ -231,8 +231,8 @@ UFunction* Reflection::FFunctionInfo::Find()
     return Function;
 }
 
-Reflection::FEnumInfo::FEnumInfo(const wchar_t* InPackage, const wchar_t* InName)
-    : Package(InPackage), Name(InName)
+Reflection::FEnumInfo::FEnumInfo(const wchar_t* InPackage, const wchar_t* InName, const wchar_t* InFormerPackage)
+    : Package(InPackage), Name(InName), FormerPackage(InFormerPackage)
 {
 }
 
@@ -247,6 +247,10 @@ UEnum* Reflection::FEnumInfo::Get()
             return nullptr;
         }
         UEnum* Found = FindObject<UEnum>(nullptr, Path.c_str());
+        if (!Found && FormerPackage)
+        {
+            Found = FindObject<UEnum>(nullptr, std::format(L"/Script/{}.{}", FormerPackage, Name).c_str());
+        }
         if (!Found)
         {
             if (!bReportedMissing)

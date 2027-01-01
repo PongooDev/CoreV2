@@ -112,7 +112,7 @@ namespace Reflection
     class FEnumInfo
     {
     public:
-        FEnumInfo(const wchar_t* InPackage, const wchar_t* InName);
+        FEnumInfo(const wchar_t* InPackage, const wchar_t* InName, const wchar_t* InFormerPackage = nullptr);
 
         UEnum* Get();
         uint8_t FindValue(const wchar_t* EnumeratorName);
@@ -124,6 +124,7 @@ namespace Reflection
     private:
         const wchar_t* Package;
         const wchar_t* Name;
+        const wchar_t* FormerPackage;
         UEnum* Enum = nullptr;
         bool bReportedMissing = false;
         std::vector<std::wstring> ValueNames;
@@ -328,5 +329,8 @@ public: \
     static UFunction* StaticFunction_##Name() { return Function_##Name.Get(); }     static UFunction* FindStaticFunction_##Name() { return Function_##Name.Find(); }
 
 #define DefineUnrealEnum(EnumName, Package) private:     static inline Reflection::FEnumInfo EnumInfo_##EnumName{ TEXT(#Package), TEXT(#EnumName) }; public:     using FEnumType = EnumName;     uint8_t Value;     static UEnum* StaticEnum() { return EnumInfo_##EnumName.Get(); }     static Reflection::FEnumInfo& StaticEnumInfo() { return EnumInfo_##EnumName; }     constexpr operator uint8_t() const { return Value; }     FString ToString() const { return EnumInfo_##EnumName.GetValueName(Value); }
+
+// An enum Epic moved to another module, as DefineMovedUnrealClass.
+#define DefineMovedUnrealEnum(EnumName, Package, FormerPackage) private:     static inline Reflection::FEnumInfo EnumInfo_##EnumName{ TEXT(#Package), TEXT(#EnumName), TEXT(#FormerPackage) }; public:     using FEnumType = EnumName;     uint8_t Value;     static UEnum* StaticEnum() { return EnumInfo_##EnumName.Get(); }     static Reflection::FEnumInfo& StaticEnumInfo() { return EnumInfo_##EnumName; }     constexpr operator uint8_t() const { return Value; }     FString ToString() const { return EnumInfo_##EnumName.GetValueName(Value); }
 
 #define DefineUEnumValue(Name) private:     static inline Reflection::FEnumValueInfo EnumValue_##Name{ &StaticEnumInfo, TEXT(#Name) }; public:     static FEnumType Get##Name() { return FEnumType{ EnumValue_##Name.Get() }; }

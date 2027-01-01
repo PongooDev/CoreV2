@@ -14,17 +14,17 @@ class UWorld;
 // databases have it.
 struct FConversationEntryList
 {
-    DefineUnrealStruct(FConversationEntryList, CommonDialogueRuntime)
+    DefineMovedUnrealStruct(FConversationEntryList, CommonConversationRuntime, CommonDialogueRuntime)
 };
 
 struct FNetSerializeScriptStructCache_ConvVersion
 {
-    DefineUnrealStruct(FNetSerializeScriptStructCache_ConvVersion, CommonDialogueRuntime)
+    DefineMovedUnrealStruct(FNetSerializeScriptStructCache_ConvVersion, CommonConversationRuntime, CommonDialogueRuntime)
 };
 
 class UConversationDatabase : public UObject
 {
-    DefineUnrealClass(UConversationDatabase, CommonDialogueRuntime)
+    DefineMovedUnrealClass(UConversationDatabase, CommonConversationRuntime, CommonDialogueRuntime)
 
 public:
     // TMap<FGuid, UConversationNode*>, from 15.20. In the registry before.
@@ -37,7 +37,7 @@ public:
 // it begins play (CL-15070882 0x24F1DB0: LoadConversationsFor, and the preload of its databases).
 class UConversationRegistry : public UObject
 {
-    DefineUnrealClass(UConversationRegistry, CommonDialogueRuntime)
+    DefineMovedUnrealClass(UConversationRegistry, CommonConversationRuntime, CommonDialogueRuntime)
 
 public:
     // TMap<FGameplayTag, FConversationEntryList> and TMap<FGuid, UConversationNode*>, read through the two below. To 15.10.

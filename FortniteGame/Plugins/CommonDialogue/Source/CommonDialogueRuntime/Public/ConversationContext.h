@@ -11,7 +11,7 @@ class UConversationTaskNode;
 // What a conversation's task does to it (Epic's CommonConversation, CommonDialogueRuntime in 15.00).
 class EConversationTaskResultType
 {
-    DefineUnrealEnum(EConversationTaskResultType, CommonDialogueRuntime)
+    DefineMovedUnrealEnum(EConversationTaskResultType, CommonConversationRuntime, CommonDialogueRuntime)
     DefineUEnumValue(AbortConversation)
     DefineUEnumValue(AdvanceConversation)
     DefineUEnumValue(AdvanceConversationWithChoice)
@@ -23,7 +23,7 @@ class EConversationTaskResultType
 
 struct FConversationContext
 {
-    DefineUnrealStruct(FConversationContext, CommonDialogueRuntime)
+    DefineMovedUnrealStruct(FConversationContext, CommonConversationRuntime, CommonDialogueRuntime)
 
     static FConversationContext CreateServerContext(UConversationInstance* InActiveConversation, const UConversationTaskNode* InTaskBeingConsidered);
     FConversationContext CreateChildContext(const UConversationTaskNode* NewTaskBeingConsidered) const;
@@ -39,7 +39,7 @@ struct FConversationContext
 
 struct FConversationTaskResult
 {
-    DefineUnrealStruct(FConversationTaskResult, CommonDialogueRuntime)
+    DefineMovedUnrealStruct(FConversationTaskResult, CommonConversationRuntime, CommonDialogueRuntime)
 
     uint8_t Type = 0;
     FAdvanceConversationRequest AdvanceToChoice;
@@ -51,7 +51,7 @@ static_assert(sizeof(FConversationTaskResult) == 0x70);
 
 class UConversationContextHelpers : public UObject
 {
-    DefineUnrealClass(UConversationContextHelpers, CommonDialogueRuntime)
+    DefineMovedUnrealClass(UConversationContextHelpers, CommonConversationRuntime, CommonDialogueRuntime)
     DefineUFunction(AdvanceConversation)
     DefineUFunction(AdvanceConversationWithChoice)
     DefineUFunction(PauseConversationAndSendClientChoices)

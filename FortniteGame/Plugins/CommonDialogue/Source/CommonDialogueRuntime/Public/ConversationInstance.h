@@ -10,7 +10,7 @@ class AActor;
 // A talk between its participants. All of its server side is stripped from 15.00 (CL-14835335), its members aren't.
 class UConversationInstance : public UObject
 {
-    DefineUnrealClass(UConversationInstance, CommonDialogueRuntime)
+    DefineMovedUnrealClass(UConversationInstance, CommonConversationRuntime, CommonDialogueRuntime)
 
 public:
     DefineUProperty(FConversationParticipants, Participants)

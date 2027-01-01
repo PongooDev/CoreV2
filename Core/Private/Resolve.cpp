@@ -17418,6 +17418,11 @@ bool Finder::ResolveSpyTechGrantItemsSites(const UFunction* GrantItems, ptrdiff_
         const uint8_t* const Lea = Before + 2;
         const bool bEvaluatesPlainCount = HasColdPieces() && (Lea[0] == 0x48 || Lea[0] == 0x49) && Lea[1] == 0x8D && (Lea[2] & 0xF8) == 0x48 && Lea[3] == CountOffset;
         DroppedCounts += bEvaluatesPlainCount && (After[0] & 0xFB) == Lea[0] && After[1] == 0x8D && (After[2] & 0xC7) == (0x40 | (Lea[2] & 7)) && After[3] == ItemOffset ? 1 : 0;
+        // 16.20 (CL 15987165, 0x42834EC) gives it level 0 and no context (0x4283717 `lea rcx, [r13+30h]; xor r8d, r8d; xorps xmm1, xmm1; call; lea rdi, [r13+8]`).
+        const uint8_t* const LevelLea = Before - 4;
+        const bool bEvaluatesLevelCount = HasColdPieces() && BodyIs(Call - 6, { 0x45, 0x33, 0xC0, 0x0F, 0x57, 0xC9, 0xE8 })
+            && (LevelLea[0] == 0x48 || LevelLea[0] == 0x49) && LevelLea[1] == 0x8D && (LevelLea[2] & 0xF8) == 0x48 && LevelLea[3] == CountOffset;
+        DroppedCounts += bEvaluatesLevelCount && (After[0] & 0xFB) == LevelLea[0] && After[1] == 0x8D && (After[2] & 0xC7) == (0x40 | (LevelLea[2] & 7)) && After[3] == ItemOffset ? 1 : 0;
     }
     if (DroppedCounts != 1)
     {

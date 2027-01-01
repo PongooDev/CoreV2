@@ -264,6 +264,11 @@ public:
     // SpawnedPawns within DensityComputationDistance and their own net cull distance.
     bool HasRoomForActorDensity(const FVector& Location) const;
 
+    // "cheat spawnbosses" (Core's name): asks for the bosses of every boss event that is on, whatever the playlist, at their own
+    // places, up to the event's count less those there. BossSpawnerData: the build's, loaded. False while the living world is off
+    // or its spawner data isn't loaded.
+    bool SpawnBosses(const TArray<UClass*>& BossSpawnerData, int32_t& OutRequested, int32_t& OutAlreadyThere, TArray<FString>& OutWithoutPlace);
+
     // The manager of the world's game state, null without the plugin.
     static UFortAthenaLivingWorldManager* Get(const AActor* Actor);
     static void HookVTables();
@@ -293,6 +298,9 @@ private:
     void ProcessCategory(const FFortAthenaLivingWorldCategory* Category);
     int32_t ComputeCategoryRemainingBudget(const FFortAthenaLivingWorldCategory* Category) const;
     void GenerateEventRequests(const FFortAthenaLivingWorldCategory* Category, const UDataTable* EventTable, int32_t RemainingBudget);
+    void AddEventRequest(const FFortAthenaLivingWorldCategory* Category, const FFortAthenaLivingWorldEvent* Event, UFortAthenaLivingWorldEventData* EventData, AActor* PointProvider, int32_t ActorCountToSpawn);
+    // Whether one of its actors is a boss (UFortAthenaAISpawnerData::IsBoss).
+    bool IsBossEvent(UFortAthenaLivingWorldEventData* EventData) const;
     void ComputeActiveEvents(const UDataTable* EventTable, TArray<const FFortAthenaLivingWorldEvent*>& ActiveEvents, float& ActiveEventsTotalWeight);
     bool IsEventActive(const FFortAthenaLivingWorldEvent* Event) const;
     int32_t GetEventBudget(const FFortAthenaLivingWorldEvent* Event, const FFortAthenaLivingWorldEventRuntimeData& EventRuntimeData, int32_t CurrentSafeZonePhase) const;

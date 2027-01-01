@@ -1403,6 +1403,47 @@ void AFortGameStateAthena::StreamAdditionalPlaylistLevels()
 #endif
 }
 
+int32_t AFortGameStateAthena::StreamBossLevels(int32_t& OutThere)
+{
+    OutThere = 0;
+#if WITH_SERVER_CODE
+    UWorld* const World = GetWorld();
+    if (!World || Role != ROLE_Authority || !UFortPlaylist::HasAdditionalLevelsServerOnly() || !Natives::AFortGameState_StartStreamingAdditionalPlaylistLevel)
+    {
+        return 0;
+    }
+    const UFortPlaylistAthena* const Solo = LoadObject<UFortPlaylistAthena>(nullptr, L"/Game/Athena/Playlists/Playlist_DefaultSolo.Playlist_DefaultSolo");
+    int32_t Streamed = 0;
+    for (const FString& PackageName : Solo ? Solo->GetAdditionalLevelServerOnlyPackageNames() : TArray<FString>())
+    {
+        // The levels' coordinates are the island's, whose name theirs start with (Apollo_Terrain, Apollo_POI_Agency_MANG).
+        int32_t Slash = INDEX_NONE;
+        PackageName.FindLastChar(L'/', Slash);
+        const FString LevelName = PackageName.Mid(Slash + 1);
+        int32_t Underscore = INDEX_NONE;
+        if (!LevelName.Contains(TEXT("_MANG"), ESearchCase::CaseSensitive) || !LevelName.FindChar(L'_', Underscore) || !reinterpret_cast<UObject*>(World)->GetName().StartsWith(*LevelName.Left(Underscore), ESearchCase::CaseSensitive))
+        {
+            continue;
+        }
+        const bool bThere = static_cast<TArray<ULevelStreaming*>&>(World->StreamingLevels).ContainsByPredicate([&PackageName](const ULevelStreaming* Streaming)
+        {
+            return Streaming && Streaming->GetWorldAssetPackageFName().ToString().StartsWith(*PackageName, ESearchCase::IgnoreCase);
+        });
+        if (bThere)
+        {
+            ++OutThere;
+            continue;
+        }
+        Natives::AFortGameState_StartStreamingAdditionalPlaylistLevel(reinterpret_cast<AFortGameState*>(this), FName(*PackageName), true);
+        ++Streamed;
+    }
+    UE_LOG(LogFortGameStateAthena, Log, TEXT("PLAYLIST: %d of Solo's henchmen levels stream in for the bosses, %d are there"), Streamed, OutThere);
+    return Streamed;
+#else
+    return 0;
+#endif
+}
+
 void AFortGameStateAthena::OnAdditionalPlaylistLevelShown()
 {
 #if WITH_SERVER_CODE

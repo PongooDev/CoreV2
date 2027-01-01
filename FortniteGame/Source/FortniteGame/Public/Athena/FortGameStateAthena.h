@@ -335,6 +335,9 @@ public:
     // The playlist's additional levels stream in, on the server (21.40's name; 5.21 0xBE7080, which 5.30 strips):
     // AFortGameState::StartStreamingAdditionalPlaylistLevel with each one's package name.
     void StreamAdditionalPlaylistLevels();
+    // "cheat spawnbosses" on 12.00 to 13.40 (Core's name): Solo's *_MANG levels, which have the bosses' and henchmen's
+    // BP_MANG_Spawners, where the match's playlist brings none. Returns how many stream in; OutThere: how many it has.
+    int32_t StreamBossLevels(int32_t& OutThere);
     // One of them is shown (its ULevelStreaming's OnLevelShown, bound in StreamAdditionalPlaylistLevels on 11.00+
     // Creative; Core's): the navigation system its config override made gets its navigation data.
     void OnAdditionalPlaylistLevelShown();

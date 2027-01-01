@@ -4241,6 +4241,7 @@ void AFortPlayerController::RunServerCheat(const FString& Msg)
     // reached the pieces (its client runs it too) and which answered nothing, and "switchteam [team]" (#1279), whose
     // exec has no parameter. "showenemies [on | off]" (#1279) marks the living enemies for them alone (12.00+).
     // "vehiclespeed <multiplier | reset>" (#1293) changes the top speed of the vehicle they are in.
+    // "spawnbosses" (#1293) puts the season's bosses at their own places (12.00+).
     // "killscore <kills>" (or "setkillscore"; Core-Backend #145) sets their kill count, for trying what reads it.
     // "stoptimer [on | off]" and "resumetimer" (#186) stop and resume Save the World's mission timer, for every player
     // in the world.
@@ -4251,6 +4252,7 @@ void AFortPlayerController::RunServerCheat(const FString& Msg)
         { L"spawnbot", &UFortCheatManager::SpawnBot },
         { L"bot", &UFortCheatManager::SpawnBot },
         { L"spawnai", &UFortCheatManager::SpawnAI },
+        { L"spawnbosses", &UFortCheatManager::SpawnBosses },
         { L"fiendsenses", &UFortCheatManager::FiendSenses },
         { L"tpactor", &UFortCheatManager::TpActor },
         { L"tvvideo", &UFortCheatManager::TvVideo },

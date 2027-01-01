@@ -30,6 +30,7 @@
 #include "Athena/Mutators/FortAthenaMutator_Fill.h"
 #include "Athena/Mutators/FortAthenaMutator_SpawningPolicyData.h"
 #include "Athena/FortPlayerStateAthena.h"
+#include "Athena/LivingWorld/FortAthenaLivingWorldManager.h"
 #include "Athena/FortSafeZoneIndicator.h"
 #include "Building/BuildingFoundation.h"
 #include "Building/BuildingSMActor.h"
@@ -978,6 +979,7 @@ static constexpr FCoreCheat CoreCheats[] = {
     { L"World", L"BotSpectate", L"botspectate [name | stop]", L"watch a bot, the next without a name", ECheatMode::BattleRoyale },
     { L"World", L"BotStartDogpile", L"botstartdogpile", L"bots come to where you stand (botstopdogpile)", ECheatMode::BattleRoyale },
     { L"World", nullptr, L"spawnai [number | name]", L"a boss, character or animal where you look (alone: this build's, numbered; 12.00+)", ECheatMode::BattleRoyale },
+    { L"World", nullptr, L"spawnbosses", L"the season's bosses at their own places, in modes without them too (12.00+)", ECheatMode::BattleRoyale },
     { L"World", nullptr, L"copytargetpath [class | mesh | name]", L"copy what you look at", ECheatMode::Both },
     { L"World", nullptr, L"tvvideo <id | reset>", L"the video of the Creative TV you look at, with IDs longer than its option takes (12.41+)", ECheatMode::BattleRoyale },
     { L"World", L"Slomo", L"slomo <speed>", L"game speed, for everyone", ECheatMode::Both },
@@ -4090,6 +4092,70 @@ void UFortCheatManager::SpawnAI(const FString& Arguments)
     // Nothing the server can call puts text on a player's clipboard (16.00's CopyToClipboard functions are all local), so the path
     // is a line of its own.
     Reply(Data.Path);
+#endif
+}
+
+void UFortCheatManager::SpawnBosses(const FString&)
+{
+#if WITH_SERVER_CODE
+    AFortPlayerController* const PlayerController = GetPlayerController();
+    UWorld* const World = PlayerController ? PlayerController->GetWorld() : nullptr;
+    AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    if (!GameState)
+    {
+        Reply(TEXT("spawnbosses is for Battle Royale"));
+        return;
+    }
+    if (!UFortServerBotManagerAthena::HasSpawnAI() && !UFortServerBotManagerAthena::HasSpawnBot())
+    {
+        Reply(TEXT("This build has no bosses: spawnbosses needs 12.00 or later"));
+        return;
+    }
+    if (AFortPlayerControllerAthena::IsCreativeMatch(reinterpret_cast<UObject*>(World)) && !GameState->IsBattleLabModePlaylist())
+    {
+        Reply(TEXT("spawnbosses is for Battle Royale's island: Creative has none of the bosses' places"));
+        return;
+    }
+    int32_t Requested = 0;
+    int32_t AlreadyThere = 0;
+    TArray<FString> WithoutPlace;
+    UFortAthenaLivingWorldManager* const LivingWorld = UFortAthenaLivingWorldManager::Get(reinterpret_cast<const AActor*>(PlayerController));
+    bool bLivingWorld = false;
+    if (LivingWorld)
+    {
+        const FSlowHeartBeatScope SuspendHeartBeat;
+        TArray<UClass*> BossSpawnerData;
+        for (const FCheatAISpawnerData& Data : ListAISpawnerData())
+        {
+            UClass* const Class = Cast<UClass>(LoadAISpawnerData(Data));
+            if (UFortAthenaAISpawnerData::IsBoss(Class))
+            {
+                BossSpawnerData.Add(Class);
+            }
+        }
+        bLivingWorld = LivingWorld->SpawnBosses(BossSpawnerData, Requested, AlreadyThere, WithoutPlace);
+    }
+    // 12.00 to 13.40, whose living world has none: the spy bases' and other POIs' henchmen come with them, out of the same levels.
+    int32_t LevelsThere = 0;
+    const int32_t Levels = Requested + AlreadyThere + WithoutPlace.Num() > 0 ? 0 : GameState->StreamBossLevels(LevelsThere);
+    if (Levels + LevelsThere > 0)
+    {
+        Reply(Levels > 0 ? FString::Printf(TEXT("The bosses and henchmen of %d places are on their way"), Levels) : FString(TEXT("This mode has the bosses' places already, with their bosses")));
+    }
+    if (Requested + AlreadyThere > 0)
+    {
+        Reply(Requested == 0 ? FString::Printf(AlreadyThere == 1 ? TEXT("The season's %d boss is at its place already") : TEXT("All %d bosses are at their places already"), AlreadyThere)
+            : AlreadyThere == 0 ? FString::Printf(TEXT("%d boss%s on the way to %s"), Requested, Requested == 1 ? TEXT("") : TEXT("es"), Requested == 1 ? TEXT("its own place") : TEXT("their own places"))
+            : FString::Printf(TEXT("%d boss%s on the way to %s, %d there already"), Requested, Requested == 1 ? TEXT("") : TEXT("es"), Requested == 1 ? TEXT("its own place") : TEXT("their own places"), AlreadyThere));
+    }
+    for (const FString& Event : WithoutPlace)
+    {
+        Reply(FString::Printf(TEXT("  no free place for %s now"), *Event));
+    }
+    if (Levels + LevelsThere + Requested + AlreadyThere + WithoutPlace.Num() == 0)
+    {
+        Reply(LivingWorld && !bLivingWorld ? TEXT("This match's AI aren't loaded yet, or are off: try again when it has started") : TEXT("This season has no bosses with a place of their own (\"cheat spawnai\" lists the build's)"));
+    }
 #endif
 }
 

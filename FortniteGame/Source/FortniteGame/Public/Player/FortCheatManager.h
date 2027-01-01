@@ -258,6 +258,8 @@ public:
     // living world spawns its own. Several matches are listed instead. Without a name, the build's bosses, characters and
     // wildlife are, each with the number that also names it (#1293).
     void SpawnAI(const FString& Arguments);
+    // Core's own command, "cheat spawnbosses" (#1293): the season's bosses at their own places, in a mode without them too.
+    void SpawnBosses(const FString& Arguments);
     // The actor class a name or path means (SpawnActor's lookup, loading the class when a path names one not loaded).
     static UClass* FindActorClass(const FString& Query);
     // Core's own command, "cheat tpactor <class, name or path> [n]" (#146): the player's pawn goes on top of the nearest

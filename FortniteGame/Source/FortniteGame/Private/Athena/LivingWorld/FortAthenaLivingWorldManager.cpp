@@ -27,6 +27,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Natives.h"
+#include "Pawns/FortPawn.h"
 #include "ReflectionParams.h"
 #include "TimerManager.h"
 #include "UObject/Class.h"
@@ -1210,27 +1211,157 @@ void UFortAthenaLivingWorldManager::GenerateEventRequests(const FFortAthenaLivin
         {
             continue;
         }
-        // A path counts its creatures from the request on (MaxConcurrentUsage).
-        if (AFortAthenaPatrolPathPointProvider* const PathProvider = CastToPathProvider(PointProvider))
-        {
-            for (int32_t Index = 0; Index < ActorCountToSpawn; ++Index)
-            {
-                PathProvider->OnEventRequested();
-            }
-        }
-        FFortAthenaLivingWorldEventRequest Request;
-        Request.Category = Category;
-        Request.Event = Event;
-        Request.EventData = FWeakObjectPtr(reinterpret_cast<UObject*>(EventData));
-        Request.PointProvider = FScriptInterface(reinterpret_cast<UObject*>(PointProvider), Natives::UObject_GetInterfaceAddress(reinterpret_cast<UObject*>(PointProvider), PointProviderInterfaceClass));
-        Request.ActorCountToSpawn = ActorCountToSpawn;
-        FScriptArray& PendingEventRequests = GetPendingEventRequestsArray();
-        const int32_t RequestSize = FFortAthenaLivingWorldEventRequest::GetSize();
-        const int32_t RequestIndex = PendingEventRequests.AddZeroed(1, RequestSize);
-        FMemory::Memcpy(static_cast<uint8_t*>(PendingEventRequests.GetData()) + static_cast<size_t>(RequestIndex) * RequestSize, &Request, RequestSize);
-        FindOrCreateEventRuntimeData(Event).SpawnedCount += ActorCountToSpawn;
+        AddEventRequest(Category, Event, EventData, PointProvider, ActorCountToSpawn);
         ActorCount += ActorCountToSpawn;
     }
+#endif
+}
+
+void UFortAthenaLivingWorldManager::AddEventRequest(const FFortAthenaLivingWorldCategory* Category, const FFortAthenaLivingWorldEvent* Event, UFortAthenaLivingWorldEventData* EventData, AActor* PointProvider, int32_t ActorCountToSpawn)
+{
+#if WITH_SERVER_CODE
+    // A path counts its creatures from the request on (MaxConcurrentUsage).
+    if (AFortAthenaPatrolPathPointProvider* const PathProvider = CastToPathProvider(PointProvider))
+    {
+        for (int32_t Index = 0; Index < ActorCountToSpawn; ++Index)
+        {
+            PathProvider->OnEventRequested();
+        }
+    }
+    FFortAthenaLivingWorldEventRequest Request;
+    Request.Category = Category;
+    Request.Event = Event;
+    Request.EventData = FWeakObjectPtr(reinterpret_cast<UObject*>(EventData));
+    Request.PointProvider = FScriptInterface(reinterpret_cast<UObject*>(PointProvider), Natives::UObject_GetInterfaceAddress(reinterpret_cast<UObject*>(PointProvider), PointProviderInterfaceClass));
+    Request.ActorCountToSpawn = ActorCountToSpawn;
+    FScriptArray& PendingEventRequests = GetPendingEventRequestsArray();
+    const int32_t RequestSize = FFortAthenaLivingWorldEventRequest::GetSize();
+    const int32_t RequestIndex = PendingEventRequests.AddZeroed(1, RequestSize);
+    FMemory::Memcpy(static_cast<uint8_t*>(PendingEventRequests.GetData()) + static_cast<size_t>(RequestIndex) * RequestSize, &Request, RequestSize);
+    FindOrCreateEventRuntimeData(Event).SpawnedCount += ActorCountToSpawn;
+#endif
+}
+
+bool UFortAthenaLivingWorldManager::IsBossEvent(UFortAthenaLivingWorldEventData* EventData) const
+{
+    TStructArray<FFortAthenaLivingWorldEventDataActorSpawnDescription>& Descriptions = EventData->ActorDescriptions;
+    for (int32_t Index = 0; Index < Descriptions.Num(); ++Index)
+    {
+        TArray<UClass*> SpawnerDatas;
+        if (UClass* const SpawnerData = GetSpawnerDataFromSpawnDescription(Descriptions[Index]))
+        {
+            SpawnerDatas.Add(SpawnerData);
+        }
+        else if (!GetActorClassFromSpawnDescription(Descriptions[Index]) && !Descriptions[Index].SpawnerDataTagQuery.IsEmpty())
+        {
+            GetSpawnerDatasFromTagQuery(Descriptions[Index].SpawnerDataTagQuery, SpawnerDatas);
+        }
+        if (SpawnerDatas.ContainsByPredicate([](const UClass* SpawnerData) { return UFortAthenaAISpawnerData::IsBoss(SpawnerData); }))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Core's, for "cheat spawnbosses": the season's boss events in a match whose playlist has no category for them, or whose bosses are
+// gone. The rows that are off belong to other seasons or days. The requests go the generation's own way, MaxEventSpawnPerTick a
+// frame, so the spawns are spread out and the bosses count and patrol as the match's own do.
+bool UFortAthenaLivingWorldManager::SpawnBosses(const TArray<UClass*>& BossSpawnerData, int32_t& OutRequested, int32_t& OutAlreadyThere, TArray<FString>& OutWithoutPlace)
+{
+#if WITH_SERVER_CODE
+    OutRequested = 0;
+    OutAlreadyThere = 0;
+    UFortAthenaLivingWorldConfigData* const Config = IsGenerating() ? GetLagerConfig() : nullptr;
+    UDataTable* const CategoryTable = Config ? LoadAndKeep(Config->CategoryTable) : nullptr;
+    if (!CategoryTable || LoadedSpawnerDataClass.Num() == 0 || !UFortServerBotManagerAthena::GetServerBotManager(GetOwner()))
+    {
+        return false;
+    }
+    // Initialize loads the spawner data of the playlist's own categories only (15.21's Team Rumble: no Mandalorian, no Predator).
+    for (UClass* const SpawnerData : BossSpawnerData)
+    {
+        LoadedSpawnerDataClass.AddUnique(SpawnerData);
+    }
+    RegisterPatrolPathProviders();
+    ReleaseInstances();
+    const int32_t CurrentSafeZonePhase = GetSafeZonePhase();
+    TArray<const FFortAthenaLivingWorldEvent*> Seen;
+    for (auto& CategoryPair : CategoryTable->GetRowMap())
+    {
+        const FFortAthenaLivingWorldCategory* const Category = reinterpret_cast<const FFortAthenaLivingWorldCategory*>(CategoryPair.Value);
+        UDataTable* const EventTable = Category ? LoadAndKeep(Category->EventTable) : nullptr;
+        if (!EventTable)
+        {
+            continue;
+        }
+        for (auto& Pair : EventTable->GetRowMap())
+        {
+            const FFortAthenaLivingWorldEvent* const Event = reinterpret_cast<const FFortAthenaLivingWorldEvent*>(Pair.Value);
+            UFortAthenaLivingWorldEventData* const EventData = Event && Event->Weight > 0.0f && IsEventEnabled(Event) && !Seen.Contains(Event) ? GetEventData(Event) : nullptr;
+            const int32_t ActorCountToSpawn = EventData && IsBossEvent(EventData) ? GetActorCountToSpawn(Event) : 0;
+            if (ActorCountToSpawn <= 0)
+            {
+                continue;
+            }
+            Seen.Add(Event);
+            // The living and the asked for. An instance whose boss is gone still takes up the generation's own count.
+            int32_t Count = 0;
+            for (int32_t Index = 0; Index < GetNumEventInstances(); ++Index)
+            {
+                FFortAthenaLivingWorldEventInstance& Instance = GetEventInstance(Index);
+                Count += Instance.Event == Event && Instance.GetSpawnedActors().ContainsByPredicate([](const FWeakObjectPtr& Spawned)
+                {
+                    // An eliminated one's pawn stays for some seconds.
+                    AFortPawn* const Pawn = Cast<AFortPawn>(Spawned.Get());
+                    return Pawn && !Pawn->IsDead();
+                }) ? 1 : 0;
+            }
+            for (const FFortAthenaLivingWorldEventRequest& Request : GetOpenEventRequests())
+            {
+                Count += Request.Event == Event ? 1 : 0;
+            }
+            OutAlreadyThere += Count;
+            const int32_t MaxCount = FMath::Max(1, FMath::Max(Event->GetMaxCount(0), Event->GetMaxCount(CurrentSafeZonePhase)) / ActorCountToSpawn);
+            TArray<AActor*> Places;
+            GetMatchingPointProviders(EventData, Places);
+            bool bPlaced = Count > 0;
+            while (Count < MaxCount)
+            {
+                // Once requested, a path is on only while it has room for one more.
+                TArray<AActor*> Free;
+                for (AActor* const Place : Places)
+                {
+                    if (IsPointProviderEnabled(Place, { Event->bOnlyInSafeZone, false }))
+                    {
+                        Free.Add(Place);
+                    }
+                }
+                if (Free.Num() == 0)
+                {
+                    break;
+                }
+                AActor* const Place = Free[FMath::RandRange(0, Free.Num() - 1)];
+                Places.RemoveSingle(Place);
+                AddEventRequest(Category, Event, EventData, Place, ActorCountToSpawn);
+                ++Count;
+                ++OutRequested;
+                bPlaced = true;
+            }
+            UE_LOG(LogLivingWorld, Log, TEXT("Living world: bosses of %s: %d of %d there or asked for, %d places left"), *EventData->GetName(), Count, MaxCount, Places.Num());
+            if (!bPlaced)
+            {
+                OutWithoutPlace.Add(EventData->GetName());
+            }
+        }
+    }
+    if (GetPendingEventRequestsArray().Num() > 0)
+    {
+        ProcessEventRequestsNextTick();
+    }
+    return true;
+#else
+    return false;
 #endif
 }
 

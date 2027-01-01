@@ -41,6 +41,9 @@ private:
     static void DeactivateHK(UAthenaSpecialActorComponent* This);
     static void OnUnregisterHK(UAthenaSpecialActorComponent* This);
     static void UnregisterSpecialActorHK(UAthenaSpecialActorComponent* This);
+    // InternalConvertPawn's search for the component, on a build that inlined the call above away.
+    static UActorComponent* FindHiredSpecialActorHK(AActor* Pawn);
+    static inline UActorComponent* (*FindHiredSpecialActorOG)(AActor* Pawn) = nullptr;
     static inline void (*ActivateOG)(UAthenaSpecialActorComponent* This, bool bReset) = nullptr;
     static inline void (*DeactivateOG)(UAthenaSpecialActorComponent* This) = nullptr;
     static inline void (*OnUnregisterOG)(UAthenaSpecialActorComponent* This) = nullptr;

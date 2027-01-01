@@ -1613,8 +1613,13 @@ namespace Finder
     void* InternalConvertPawn();
     // Its stripped call of UAthenaSpecialActorComponent::UnregisterSpecialActor on the pawn it takes; null when it isn't there.
     uint8_t* InternalConvertPawnUnregisterSpecialActorCall();
+    // 16.00 inlines that empty call away (Finder::HasColdPieces): its call that finds the pawn's SpecialActorClass component,
+    // whose result nothing reads any more; null when it isn't there.
+    uint8_t* InternalConvertPawnFindSpecialActorCall(const UClass* SpecialActorClass);
     // Its call on a knocked pawn, before the pawn gets its full health; null when it isn't there or the build has the body.
     uint8_t* InternalConvertPawnForceReviveCall();
+    // 16.00, where that call is inlined away too: the call that gives the knocked pawn its full health, right after it.
+    uint8_t* InternalConvertPawnSetHealthCall();
     // UFortConversationTaskNode_FindActorByClass::GetFoundActors, which the node's IsRequirementSatisfied_Implementation and
     // GatherStaticExtraData_Implementation call (from 15.00); null when it isn't there.
     void* FindActorByClassGetFoundActors(uintptr_t IsRequirementSatisfied, uintptr_t GatherStaticExtraData);

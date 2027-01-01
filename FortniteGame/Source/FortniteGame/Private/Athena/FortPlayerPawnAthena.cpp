@@ -696,6 +696,12 @@ void AFortPlayerPawnAthena::ForceReviveFromDBNOHK(AFortPlayerPawnAthena* This)
     This->ForceReviveFromDBNO();
 }
 
+void AFortPlayerPawnAthena::ConvertedFromDBNOSetHealthHK(AFortPlayerPawnAthena* This, float Health)
+{
+    This->ForceReviveFromDBNO();
+    ConvertedFromDBNOSetHealthOG(This, Health);
+}
+
 void AFortPlayerPawnAthena::HookNatives()
 {
     // ForceReviveFromDBNO (6.21 on). Its exec steps the frame (no parameters) and tail-jumps to the native: the shared
@@ -719,8 +725,13 @@ void AFortPlayerPawnAthena::HookNatives()
         if (Finder::ExecHasNoBody(ForceRevive))
         {
             // 16.00 (CL-15685441, exec 0x1C50790): the empty body is inlined, there and in the callers below, so only the
-            // UFunction's callers and the win's get Core's. The convert component's own call is not restored.
+            // UFunction's callers, the win's and the hire's get Core's.
             ForceRevive->SetNativeFunc(&execForceReviveFromDBNO);
+            if (uint8_t* const SetHealthCall = Finder::InternalConvertPawnSetHealthCall())
+            {
+                ConvertedFromDBNOSetHealthOG = reinterpret_cast<decltype(ConvertedFromDBNOSetHealthOG)>(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(SetHealthCall), 1, 5));
+                Hooks::RedirectCall(L"UFortPawnComponent_Convert::InternalConvertPawn -> AFortPlayerPawnAthena::ForceReviveFromDBNO (inlined away)", SetHealthCall, reinterpret_cast<void*>(&ConvertedFromDBNOSetHealthHK));
+            }
             AFortGameModeAthena::HookEndGamePhaseSharedCalls();
             UE_LOG(LogFortPlayerPawnAthena, Log, TEXT("Hook AFortPlayerPawnAthena::ForceReviveFromDBNO: native (the build's exec +0x%llX has no body)"), Exec - Finder::ImageBase());
         }

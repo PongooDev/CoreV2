@@ -113,6 +113,16 @@ void UAthenaSpecialActorComponent::UnregisterSpecialActorHK(UAthenaSpecialActorC
     This->UnregisterSpecialActor();
 }
 
+UActorComponent* UAthenaSpecialActorComponent::FindHiredSpecialActorHK(AActor* Pawn)
+{
+    UActorComponent* const Component = FindHiredSpecialActorOG(Pawn);
+    if (Component)
+    {
+        static_cast<UAthenaSpecialActorComponent*>(Component)->UnregisterSpecialActor();
+    }
+    return Component;
+}
+
 void UAthenaSpecialActorComponent::HookVTables()
 {
 #if WITH_SERVER_CODE
@@ -172,8 +182,14 @@ void UAthenaSpecialActorComponent::HookVTables()
     Hooks::SwapVTable(L"UAthenaSpecialActorComponent::OnUnregister", VTable, Stripped[2], reinterpret_cast<void*>(&OnUnregisterHK), reinterpret_cast<void**>(&OnUnregisterOG));
 
     // A hired character's icon goes: UFortPawnComponent_Convert::InternalConvertPawn's call.
-    uint8_t* const HiredCall = Finder::InternalConvertPawnUnregisterSpecialActorCall();
-    if (HiredCall)
+    uint8_t* HiredCall = Finder::InternalConvertPawnUnregisterSpecialActorCall();
+    if (uint8_t* const FindCall = HiredCall ? nullptr : Finder::InternalConvertPawnFindSpecialActorCall(StaticClass()))
+    {
+        HiredCall = FindCall;
+        FindHiredSpecialActorOG = reinterpret_cast<decltype(FindHiredSpecialActorOG)>(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(FindCall), 1, 5));
+        Hooks::RedirectCall(L"UFortPawnComponent_Convert::InternalConvertPawn -> UAthenaSpecialActorComponent::UnregisterSpecialActor (inlined away)", FindCall, reinterpret_cast<void*>(&FindHiredSpecialActorHK));
+    }
+    else if (HiredCall)
     {
         Hooks::RedirectCall(L"UFortPawnComponent_Convert::InternalConvertPawn -> UAthenaSpecialActorComponent::UnregisterSpecialActor", HiredCall, reinterpret_cast<void*>(&UnregisterSpecialActorHK));
     }

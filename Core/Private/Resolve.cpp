@@ -11245,6 +11245,44 @@ uint8_t* Finder::InternalConvertPawnUnregisterSpecialActorCall()
     return reinterpret_cast<uint8_t*>(Call);
 }
 
+uint8_t* Finder::InternalConvertPawnFindSpecialActorCall(const UClass* SpecialActorClass)
+{
+    // 16.00 (CL-15685441) 0x4565EF0: mov rcx, r13 (the pawn); call 0x41CF398, which is UAthenaSpecialActorComponent::StaticClass
+    // (0x1F561F4: mov rax, [the class]; test rax, rax) and the pawn's FindComponentByClass. rax is overwritten right after.
+    const uintptr_t Function = SpecialActorClass && HasColdPieces() ? reinterpret_cast<uintptr_t>(InternalConvertPawn()) : 0;
+    uintptr_t Call = 0;
+    for (const auto& [Site, Target] : Function ? DecodedDirectCalls(Function) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+    {
+        const uintptr_t TargetEnd = IsInText(Target) && FunctionStart(Target) == Target ? FunctionEnd(Target) : 0;
+        const std::vector<std::pair<uintptr_t, uintptr_t>> Getters = TargetEnd && TargetEnd - Target < 0x40 ? DecodedDirectCalls(Target) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+        const uintptr_t Getter = Getters.size() == 1 && IsInText(Getters[0].second) ? Getters[0].second : 0;
+        const uintptr_t Load = Getter ? FindInstruction(Getter, Getter + 0x18, { 0x48, 0x8B, 0x05, -1, -1, -1, -1, 0x33, 0xC9, 0x48, 0x85, 0xC0 }) : 0;
+        const void* const* const Class = Load ? reinterpret_cast<const void* const*>(RelativeTarget(Load, 3, 7)) : nullptr;
+        if (!Class || !IsReadable(Class, sizeof(void*)) || *Class != SpecialActorClass || Byte(Site) != 0xE8)
+        {
+            continue;
+        }
+        if (Call)
+        {
+            return nullptr;
+        }
+        Call = Site;
+    }
+    return reinterpret_cast<uint8_t*>(Call);
+}
+
+uint8_t* Finder::InternalConvertPawnSetHealthCall()
+{
+    // 16.00 (CL-15685441) 0x4566015, behind `if (Pawn->bIsDBNO)` (0x4565FFA): mov rax, [rbx]; mov rcx, rbx; call [GetMaxHealth]; movaps
+    // xmm1, xmm0; mov rcx, rbx; call SetHealth; mov rax, [rbx]; xor edx, edx; mov rcx, rbx; call [UnCrouch].
+    const uintptr_t Function = HasColdPieces() ? reinterpret_cast<uintptr_t>(InternalConvertPawn()) : 0;
+    const uintptr_t End = Function ? FunctionEnd(Function) : 0;
+    static constexpr auto Pattern = { 0x48, 0x8B, 0x03, 0x48, 0x8B, 0xCB, 0xFF, 0x90, -1, -1, -1, -1, 0x0F, 0x28, 0xC8, 0x48, 0x8B, 0xCB, 0xE8, -1, -1, -1, -1,
+        0x48, 0x8B, 0x03, 0x33, 0xD2, 0x48, 0x8B, 0xCB, 0xFF, 0x90 };
+    const uintptr_t Site = End ? FindInstruction(Function, End, Pattern) : 0;
+    return Site && !FindInstruction(Site + 1, End, Pattern) ? reinterpret_cast<uint8_t*>(Site + 18) : nullptr;
+}
+
 uint8_t* Finder::InternalConvertPawnForceReviveCall()
 {
     // 15.00 (CL-14835335) 0x246D73C, behind `if (Pawn->bIsDBNO)`: mov rcx, rdi; call (an empty function); mov rax, [rdi];

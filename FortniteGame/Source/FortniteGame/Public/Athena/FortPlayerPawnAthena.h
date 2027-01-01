@@ -162,6 +162,9 @@ private:
     // FortPlayerPawnPickup.cpp: the stripped auto pickup (OnCapsuleBeginOverlap), restored.
     static void HookPickupNatives();
     static void ForceReviveFromDBNOHK(AFortPlayerPawnAthena* This);
+    // InternalConvertPawn's SetHealth on a knocked pawn, on a build that inlined its ForceReviveFromDBNO away.
+    static void ConvertedFromDBNOSetHealthHK(AFortPlayerPawnAthena* This, float Health);
+    static inline void (*ConvertedFromDBNOSetHealthOG)(AFortPlayerPawnAthena* This, float Health) = nullptr;
 
     static inline UFunction* HandlePlayerStartDBNOFunction = nullptr;
 

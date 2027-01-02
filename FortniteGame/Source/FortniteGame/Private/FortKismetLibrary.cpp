@@ -1822,9 +1822,9 @@ void UFortKismetLibrary::HookNatives()
         }
     }
 
-    // 11.00+, with the classes' item handles. Only the exec's call: the folded native is another UFunction's too (11.01's
-    // second caller, 0x1FF9800).
-    UFunction* const RemoveByIntState = Packed::Changelist() >= 9562734 ? FindStaticFunction_K2_RemoveItemsFromPlayerByIntStateValue() : nullptr;
+    // With the classes' item handles (10.40 0x161DF10 is 11.01's body). Only the exec's call: the folded native is another
+    // UFunction's too (K2_RemoveItemsFromPlayerByNameStateValue's, 11.01 0x1FF9800).
+    UFunction* const RemoveByIntState = FindStaticFunction_K2_RemoveItemsFromPlayerByIntStateValue();
     if (uint8_t* const RemoveByIntStateCall = RemoveByIntState ? Finder::ImplementationCall(RemoveByIntState) : nullptr)
     {
         // test rcx, rcx; jz; test dl, dl; jz; movzx edx, dl; jmp <stub>

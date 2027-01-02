@@ -16945,9 +16945,9 @@ static void EscRide(UWorld* World, AFortPlayerControllerAthena* PA, AFortAthenaM
     static int32_t PhaseTicks = 0; static bool bSpawned = false; if (++PhaseTicks > 10 && !bSpawned && !M->GetGameplayActors(EDaybreakGameplayActorType::LevelExitVehicle).Num())
     {
         bSpawned = true; UClass* const HeliClass = FindObject<UClass>(reinterpret_cast<UObject*>(static_cast<intptr_t>(-1)), L"Daybreak_HoagieVehicle_Repairable_C"); int32_t N = 0;
-        for (AActor* const G : M->GetGameplayActors(EDaybreakGameplayActorType::LevelExitVehicleGuardNPC))
+        for (AActor* const G : UGameplayStatics::GetAllActorsOfClass(World, AFortPlayerPawn::StaticClass()))
         {
-            if (!HeliClass || N >= 4) break; FTransform At; At.Rotation = FTransform().Rotation; At.SetLocation(G->GetTransform().Translation + FVector(500.0f, 0.0f, 250.0f)); FActorSpawnParameters Info; Info.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+            if (!HeliClass || N >= 4) break; if (!NameOf(reinterpret_cast<UObject*>(G)).Contains(L"DaybreakNPCVehicleGuard")) continue; FTransform At; At.Rotation = FTransform().Rotation; At.SetLocation(G->GetTransform().Translation + FVector(500.0f, 0.0f, 250.0f)); FActorSpawnParameters Info; Info.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
             if (AActor* const Own = World->SpawnActor(HeliClass, &At, Info)) { ++N; M->RegisterLevelExitVehicle(Own); }
         }
         SM1LOG("RIDE the probe places %d helicopters itself, class %d", N, HeliClass ? 1 : 0);
@@ -16965,11 +16965,11 @@ static void EscRide(UWorld* World, AFortPlayerControllerAthena* PA, AFortAthenaM
     AActor* const H = reinterpret_cast<AActor*>(Heli.Get()); UDaybreakVehiclePartReplacementComponent* const C = H ? UDaybreakVehiclePartReplacementComponent::FindFor(H) : nullptr;
     switch (S)
     {
-    case 0: if (For < 240) return; if (AFortPlayerPawnAthena* const Near = EscNearBot(World)) ERPut(Pawn, reinterpret_cast<AActor*>(Near), 300.0f); NCWalk(Pawn); Go(1); return;
+    case 0: if (For < 120) return; if (AFortPlayerPawnAthena* const Near = EscNearBot(World)) ERPut(Pawn, reinterpret_cast<AActor*>(Near), 300.0f); NCWalk(Pawn); Go(1); return;
     case 1: if (For < 4) return; DBSquads(World, PA, PA, 1); Go(2); return;
     case 2:
         for (AFortAthenaAIBotController* const B : Bots) if (AFortPlayerStateAthena* const St = ERState(B); St && ERPawn(B) && static_cast<uint8_t>(SA->SquadId) && static_cast<uint8_t>(St->SquadId) == static_cast<uint8_t>(SA->SquadId)) Mate = TWeakObjectPtr<AFortAthenaAIBotController>(B);
-        if (!Mate.Get()) { if (For > 40) { SM1LOG("RIDE nobody joined, squad %d", static_cast<int32_t>(static_cast<uint8_t>(SA->SquadId))); S = 0; Since = T - 200; } return; }
+        if (!Mate.Get()) { if (For > 40) { SM1LOG("RIDE nobody joined, squad %d", static_cast<int32_t>(static_cast<uint8_t>(SA->SquadId))); AFortPlayerPawnAthena* const Near = EscNearBot(World); AFortAthenaAIBotController* const B = Near ? Cast<AFortAthenaAIBotController>(reinterpret_cast<UObject*>(static_cast<AController*>(Near->Controller))) : nullptr; if (AFortPlayerStateAthena* const St = ERState(B)) { St->TeamIndex = static_cast<uint8_t>(SA->TeamIndex); St->SquadId = static_cast<uint8_t>(SA->SquadId); B->StartUsingPowers(); SM1LOG("RIDE the probe puts %s in the squad itself", *NameOf(reinterpret_cast<UObject*>(B))); } Since = T; } return; }
         SM1LOG("RIDE %s is in the squad", *NameOf(reinterpret_cast<UObject*>(Mate.Get())));
         for (AActor* const V : M->GetGameplayActors(EDaybreakGameplayActorType::LevelExitVehicle)) if (UDaybreakVehiclePartReplacementComponent* const VC = UDaybreakVehiclePartReplacementComponent::FindFor(V); VC && VC->GetTotalPartsNeeded() > 0) { Heli = FWeakObjectPtr(reinterpret_cast<UObject*>(V)); break; }
         for (AActor* const A : UGameplayStatics::GetAllActorsOfClass(World, AFortPickup::StaticClass())) if (AFortAthenaMutator_Daybreak::IsLevelExitVehiclePart(reinterpret_cast<AFortPickup*>(A)->PrimaryPickupItemEntry.ItemDefinition)) { ERPut(Pawn, A, 700.0f); ERPut(ERPawn(Mate.Get()), A, 1500.0f); break; }

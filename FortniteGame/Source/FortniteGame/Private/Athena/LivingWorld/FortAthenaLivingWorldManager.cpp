@@ -124,6 +124,20 @@ static bool MatchesPlaylist(const FGameplayTagContainer& Required, const FGamepl
     return Required.Num() == 0 || PlaylistContextTags.HasAny(Required);
 }
 
+static bool MatchesPlaylist(const FFortAthenaLivingWorldCategory* Category, const FGameplayTagContainer& PlaylistContextTags)
+{
+    if (FFortAthenaLivingWorldCategory::HasPlaylistTags())
+    {
+        return MatchesPlaylist(Category->RequirePlaylistTags, PlaylistContextTags);
+    }
+    if (FFortAthenaLivingWorldCategory::HasPlaylistTagQuery())
+    {
+        const FGameplayTagQuery& Query = Category->RequirePlaylistTagQuery;
+        return Query.IsEmpty() || Query.Matches(PlaylistContextTags);
+    }
+    return true;
+}
+
 static UClass* GetActorClassFromSpawnDescription(const FFortAthenaLivingWorldEventDataActorSpawnDescription& Description)
 {
     return Description.HasActorClass() ? static_cast<const TAssetSubclassOf<AActor>&>(Description.ActorClass).LoadSynchronous() : nullptr;
@@ -926,7 +940,7 @@ void UFortAthenaLivingWorldManager::GenerateEventsFromCategories(const TArray<co
     TArray<const FFortAthenaLivingWorldCategory*> ActiveCategories;
     for (const FFortAthenaLivingWorldCategory* const Category : Categories)
     {
-        if (Category && MatchesPlaylist(Category->RequirePlaylistTags, GetCachedPlaylistContextTags()))
+        if (Category && MatchesPlaylist(Category, GetCachedPlaylistContextTags()))
         {
             int32_t Index = 0;
             while (Index < ActiveCategories.Num() && ActiveCategories[Index]->GetPriority() >= Category->GetPriority())

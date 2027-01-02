@@ -30,7 +30,11 @@ public:
     DefineOptionalUProperty(float, Priority)
     // From 15.10: its actors don't count towards the config's MaxActorCount, which doesn't hold it back either.
     DefineOptionalUProperty(bool, bExcludeFromGlobalAIBudget)
+    // Up to 16.20; 16.30 (CL-16163563) has RequirePlaylistTagQuery instead. MatchesPlaylist reads the one there is.
     DefineUProperty(FGameplayTagContainer, RequirePlaylistTags)
+    DefineUProperty(FGameplayTagQuery, RequirePlaylistTagQuery)
+    static bool HasPlaylistTags() { return Member_RequirePlaylistTags.IsAvailable(); }
+    static bool HasPlaylistTagQuery() { return Member_RequirePlaylistTagQuery.IsAvailable(); }
 
     float GetPriority() const { return Member_Priority.IsAvailable() ? Priority : Weight; }
     bool IsExcludedFromGlobalAIBudget() const { return Member_bExcludeFromGlobalAIBudget.IsAvailable() && bExcludeFromGlobalAIBudget; }

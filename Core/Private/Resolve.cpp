@@ -1643,7 +1643,14 @@ static void ResolveEngineNet()
         // verbosity test (0x2EE423E), whose other way out is the code after the log.
         //   mov rcx, [r14+280h]; mov rdx, r15; call AGameInstance::SetGameModeURL (0x11151FE)   World and URL, as Listen takes them
         //   ...; cmp GIsClient, 0; je 0x2EE423E
-        const uintptr_t Test = ListenLog ? FindBackwardInRange(ListenLog, 0x60, { 0x80, 0x3D, -1, -1, -1, -1, 0x02, 0x0F, 0x82 }) : 0;
+        uintptr_t Test = ListenLog ? FindBackwardInRange(ListenLog, 0x60, { 0x80, 0x3D, -1, -1, -1, -1, 0x02, 0x0F, 0x82 }) : 0;
+        uintptr_t AfterLog = Test ? Finder::RelativeTarget(Test + 7, 2, 6) : 0;
+        if (!Test && ListenLog)
+        {
+            // 16.30 (CL-16163563 0x15BF7E4) jumps short there, and so does the server's branch (0x15BF7CF).
+            Test = FindBackwardInRange(ListenLog, 0x60, { 0x80, 0x3D, -1, -1, -1, -1, 0x02, 0x72 });
+            AfterLog = Test ? Test + 9 + static_cast<int8_t>(Byte(Test + 8)) : 0;
+        }
         const uintptr_t LoadMap = Test ? Finder::FunctionStart(Test) : 0;
         const uintptr_t LoadMapEnd = LoadMap ? Finder::FunctionEnd(LoadMap) : 0;
         uintptr_t ServerBranch = 0;
@@ -1655,6 +1662,10 @@ static void ResolveEngineNet()
         for (uintptr_t Branch = LoadMapEnd && !ServerBranch ? FindInstructionInRange(LoadMap, LoadMapEnd, { 0x0F, 0x84 }) : 0; Branch && !ServerBranch; Branch = FindInstructionInRange(Branch + 1, LoadMapEnd, { 0x0F, 0x84 }))
         {
             ServerBranch = Finder::RelativeTarget(Branch, 2, 6) == Test ? Branch : 0;
+        }
+        for (uintptr_t Branch = LoadMapEnd && !ServerBranch ? FindInstructionInRange((std::max)(LoadMap, Test - 0x80), Test, { 0x40, 0x38, 0x35, -1, -1, -1, -1, 0x74 }) : 0; Branch && !ServerBranch; Branch = FindInstructionInRange(Branch + 1, Test, { 0x40, 0x38, 0x35, -1, -1, -1, -1, 0x74 }))
+        {
+            ServerBranch = Branch + 9 + static_cast<int8_t>(Byte(Branch + 8)) == Test ? Branch + 7 : 0;
         }
         uintptr_t Arguments = ServerBranch ? FindBackward(ServerBranch, 0x80, { 0x49, 0x8B, -1, -1, -1, 0x00, 0x00, -1, 0x8B, -1, 0xE8 }) : 0;
         // 16.20 (CL-15987165) has the comparison (0x1136509) in a block of its own, entered by je (0x1135F8F) after that call.
@@ -1669,10 +1680,10 @@ static void ResolveEngineNet()
         if (Arguments && (Byte(Arguments + 2) & 0xF8) == 0x88 && (Byte(Arguments + 2) & 0x07) != 0x04 && (Byte(Arguments + 7) & 0xFE) == 0x48 && (Byte(Arguments + 9) & 0xF8) == 0xD0)
         {
             Sites::LoadMapListenArguments = reinterpret_cast<uint8_t*>(Arguments);
-            Sites::LoadMapListenReturn = reinterpret_cast<uint8_t*>(Finder::RelativeTarget(Test + 7, 2, 6));
+            Sites::LoadMapListenReturn = reinterpret_cast<uint8_t*>(AfterLog);
             ListenCall = Test;
             bListen = true;
-            Log::Info(L"Finder: LoadMap's Listen is inlined at +0x{:X}, back to +0x{:X}", Test - Finder::ImageBase(), Finder::RelativeTarget(Test + 7, 2, 6) - Finder::ImageBase());
+            Log::Info(L"Finder: LoadMap's Listen is inlined at +0x{:X}, back to +0x{:X}", Test - Finder::ImageBase(), AfterLog - Finder::ImageBase());
         }
     }
     if (!bListen && Finder::HasMovedCode())

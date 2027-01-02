@@ -3898,6 +3898,15 @@ static uintptr_t FindVirtualCall(uintptr_t Begin, uintptr_t End)
     return 0;
 }
 
+// 16.30 (CL-16163563) puts small functions between a call and its target: a jump (0x441C78C to SpawnBuildingActor 0x47CA0A8), or
+// one that sets the last argument (0x377ADF0: mov dl, 1; jmp UClass::GetDefaultObject 0xC0C21C).
+static uintptr_t BehindJump(uintptr_t Function)
+{
+    const uintptr_t Jump = !Finder::HasColdPieces() || !IsInText(Function) ? 0 : Byte(Function) == 0xE9 ? Function : Byte(Function) == 0xB2 && Byte(Function + 2) == 0xE9 ? Function + 2 : 0;
+    const uintptr_t Target = Jump ? Finder::RelativeTarget(Jump, 1, 5) : 0;
+    return Target && IsInText(Target) ? Target : Function;
+}
+
 static int32_t VirtualSlot(uintptr_t Site)
 {
     const int32_t Displacement = Site ? *reinterpret_cast<const int32_t*>(Site + 2) : 0;
@@ -34185,8 +34194,9 @@ bool Finder::ResolveBuildingRestorationLive(ptrdiff_t EditingPlayerOffset)
             const std::vector<int32_t> QuerySlots = Slots(VTableEntry(ControllerVTable, Query));
             bool bAsksDefaultObject = Has(QuerySlots, CreateDefaultObject);
             // 16.00 (CL-15685441): CanPlace (slot 0x353, 0x4990E6C) calls UClass::GetDefaultObject (0xBD6C58), which asks it.
-            for (const auto& [Call, Target] : Finder::HasColdPieces() && !bAsksDefaultObject && Has(QuerySlots, HasPermission) ? Finder::DecodedDirectCalls(VTableEntry(ControllerVTable, Query)) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+            for (const auto& [Call, Callee] : Finder::HasColdPieces() && !bAsksDefaultObject && Has(QuerySlots, HasPermission) ? Finder::DecodedDirectCalls(VTableEntry(ControllerVTable, Query)) : std::vector<std::pair<uintptr_t, uintptr_t>>())
             {
+                const uintptr_t Target = BehindJump(Callee);
                 const uintptr_t TargetEnd = Finder::FunctionStart(Target) == Target ? Finder::FunctionEnd(Target) : 0;
                 bAsksDefaultObject = bAsksDefaultObject || (TargetEnd > Target && TargetEnd - Target < 0x40 && Has(Slots(Target), CreateDefaultObject));
             }
@@ -34214,8 +34224,9 @@ bool Finder::ResolveBuildingRestorationLive(ptrdiff_t EditingPlayerOffset)
     // 10.30 CL-8569414 spawns building pieces through a 0x134-byte Athena helper (0x13FB120) that adjusts the transform
     // and then calls the FTransform overload (0x31BEF50, at +0x107): ReplaceBuildingActor (slot 0x169, 0x1448BD0) and
     // AFortAIController::CreateBuildingActor (0xFEE4C0) both call it. Taken only when no short wrapper is called.
-    const auto IsLongSpawnHelper = [SpawnActor](uintptr_t Target)
+    const auto IsLongSpawnHelper = [SpawnActor](uintptr_t Callee)
     {
+        const uintptr_t Target = BehindJump(Callee);
         const uintptr_t TargetEnd = Target && Finder::FunctionStart(Target) == Target ? Finder::FunctionEnd(Target) : 0;
         return SpawnActor && TargetEnd > Target && TargetEnd - Target < 0x200 && CallWithin(Target, TargetEnd - Target, SpawnActor);
     };
@@ -34266,7 +34277,7 @@ bool Finder::ResolveBuildingRestorationLive(ptrdiff_t EditingPlayerOffset)
     bool bOneSpawnBuildingActor = true;
     for (uintptr_t Call = bReplaceSpawns ? FindRawCall(ReplaceEntry, ReplaceEnd) : 0; Call; Call = FindRawCall(Call + 1, ReplaceEnd))
     {
-        const uintptr_t Target = Finder::RelativeTarget(Call, 1, 5);
+        const uintptr_t Target = BehindJump(Finder::RelativeTarget(Call, 1, 5));
         if (Target != SpawnActor && IsLongSpawnHelper(Target) && FindInstruction(Target, Target + 0x40, { 0x48, 0x85, 0xC9, 0x0F, 0x84 }) && FindInstruction(Target, Target + 0x48, { 0x48, 0x85, 0xD2, 0x0F, 0x84 }))
         {
             bOneSpawnBuildingActor = bOneSpawnBuildingActor && (!SpawnBuildingActor || SpawnBuildingActor == Target);

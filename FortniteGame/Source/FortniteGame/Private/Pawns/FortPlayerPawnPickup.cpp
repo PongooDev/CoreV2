@@ -643,13 +643,13 @@ void AFortPlayerPawnAthena::HookPickupNatives()
         StrippedCheck = IsFalseStub(InnerHandlingCalls[Index].second) || IsFortniteMobileCheck(InnerHandlingCalls[Index].second) ? InnerHandlingCalls[Index].second : 0;
     }
     // 16.00 (CL-15685441, exec 0x141A168) has the body inside the exec; one of its calls is the handling (0x4984BAC), which
-    // asks the check (0xEAEA04) third.
+    // asks the check (0xEAEA04) third. 16.30's (CL-16163563 0x4C518FC) asks it fourth (0x104C308), after a direct GetWorld.
     const auto ExecCalls = !StrippedCheck && Finder::HasColdPieces() ? Finder::DecodedDirectCalls(Exec) : std::vector<std::pair<uintptr_t, uintptr_t>>();
     for (size_t Call = 0; Call < ExecCalls.size() && !StrippedCheck; ++Call)
     {
         const uintptr_t Callee = ExecCalls[Call].second;
         const auto CalleeCalls = Finder::FunctionStart(Callee) == Callee ? Finder::DecodedDirectCalls(Callee) : std::vector<std::pair<uintptr_t, uintptr_t>>();
-        for (size_t Index = 0; Index < CalleeCalls.size() && Index < 3 && !StrippedCheck; ++Index)
+        for (size_t Index = 0; Index < CalleeCalls.size() && Index < 4 && !StrippedCheck; ++Index)
         {
             StrippedCheck = IsFortniteMobileCheck(CalleeCalls[Index].second) ? CalleeCalls[Index].second : 0;
         }

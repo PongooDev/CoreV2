@@ -32069,7 +32069,8 @@ bool Finder::ResolveWorldLootLive(ptrdiff_t DefaultLootQuotaCategoryOffset, ptrd
         uintptr_t ZoneWorldLevel = 0;
         for (const auto& [Call, Target] : MapNameSet && HandleWorldQuery ? Finder::DecodedDirectCalls(HandleWorldQuery) : FCalls{})
         {
-            if (Target == GetWorldLevel && FindInstruction(Call - 0x20, Call, ConstructTileWorldTest))
+            // 16.30 (CL-16163563 0x4A1DF72) calls it through a jump (0x4A19E54).
+            if (BehindJump(Target) == GetWorldLevel && FindInstruction(Call - 0x20, Call, ConstructTileWorldTest))
             {
                 ZoneWorldLevel = ZoneWorldLevel ? UINTPTR_MAX : Call;
             }

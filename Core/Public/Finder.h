@@ -660,6 +660,10 @@ namespace Finder
     // 15.21: the other caller of AFortAIDirector::UnregisterLODAIPawn, which EndPlayCall's result goes to, as it was before
     // the redirects. Null where there isn't exactly one.
     uint8_t* AILODComponentUnregisterCall(const uint8_t* EndPlayCall);
+    // 13.40 to 15.50: the AFortAIDirector::GetCurrent calls of ABuildingProp_AISpawner's BeginPlay and EndPlay, which keep
+    // the director's list of spawners, and of AAthenaNavMesh's one reader of the list. False without all three. EndPlay's may
+    // be redirected already (AFortAIGoalManager::HookCallSites).
+    bool AISpawnerGetCurrentCalls(uint8_t*& OutBeginPlayCall, uint8_t*& OutEndPlayCall, uint8_t*& OutNavMeshCall);
     // AFortAIDirector's unreflected PlayerLODViewConeSettings (Natives), from its UpdateAILOD.
     bool ResolvePlayerLODViewConeSettings();
     // 16.00: what AFortAIDirector::RegisterLODAIPawn and UnregisterLODAIPawn used, for Core's own.

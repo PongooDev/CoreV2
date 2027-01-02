@@ -17223,6 +17223,79 @@ uint8_t* Finder::AILODComponentUnregisterCall(const uint8_t* EndPlayCall)
     return reinterpret_cast<uint8_t*>(Found);
 }
 
+bool Finder::AISpawnerGetCurrentCalls(uint8_t*& OutBeginPlayCall, uint8_t*& OutEndPlayCall, uint8_t*& OutNavMeshCall)
+{
+    // 15.21 (CL-15083856) BeginPlay 0x23C9AD0 and EndPlay 0x23CF6E0: mov rcx, rax (GetWorld's); call GetCurrent; test rax, rax;
+    // jz; mov rdx, rbx; mov rcx, rax; then BeginPlay's tail jump to the list's add (0x1D76A00: add rcx, 0F70h) and
+    // EndPlay's call of its remove (0x1D81D80, which starts with the list's count, +0F78h).
+    void** const VTable = CdoVTable(L"/Script/FortniteGame.BuildingProp_AISpawner");
+    const auto IsStub = [](uintptr_t Site) { return Finder::BodyIs(Finder::RelativeTarget(Site, 1, 5), { 0x33, 0xC0, 0xC3 }); };
+    const auto DirectorCall = [](uintptr_t Function, uintptr_t& OutUser) -> uintptr_t
+    {
+        const uintptr_t Found = FindInstructionInRange(Function, Function + 0x40,
+            { 0x48, 0x8B, 0xC8, 0xE8, -1, -1, -1, -1, 0x48, 0x85, 0xC0, 0x74, -1, 0x48, 0x8B, 0xD3, 0x48, 0x8B, 0xC8 });
+        if (!Found)
+        {
+            return 0;
+        }
+        uintptr_t User = Found + 19;
+        // add rsp, 20h; pop rbx; jmp.
+        User += Byte(User) == 0x48 && Byte(User + 1) == 0x83 && Byte(User + 2) == 0xC4 && Byte(User + 4) == 0x5B ? 5 : 0;
+        if (Byte(User) != 0xE8 && Byte(User) != 0xE9)
+        {
+            return 0;
+        }
+        OutUser = Finder::RelativeTarget(User, 1, 5);
+        return IsInText(OutUser) ? Found + 3 : 0;
+    };
+    const auto Displacement = [](uintptr_t Address) { return *reinterpret_cast<const int32_t*>(Address); };
+
+    uintptr_t BeginPlay = 0;
+    int32_t ListOffset = 0;
+    for (int32_t Index = 0; VTable && Index < 0x200 && !BeginPlay; ++Index)
+    {
+        const uintptr_t Function = VTableEntry(VTable, Index);
+        uintptr_t User = 0;
+        const uintptr_t Site = Function ? DirectorCall(Function, User) : 0;
+        const uintptr_t Add = Site && IsStub(Site) ? FindInstructionInRange(User, User + 0x18, { 0x48, 0x81, 0xC1, -1, -1, 0x00, 0x00 }) : 0;
+        if (Add)
+        {
+            BeginPlay = Site;
+            ListOffset = Displacement(Add + 3);
+        }
+    }
+    uintptr_t EndPlay = 0;
+    for (int32_t Index = 0; BeginPlay && Index < 0x200 && !EndPlay; ++Index)
+    {
+        const uintptr_t Function = VTableEntry(VTable, Index);
+        uintptr_t User = 0;
+        const uintptr_t Site = Function ? DirectorCall(Function, User) : 0;
+        const uintptr_t Count = Site && Site != BeginPlay ? FindInstructionInRange(User, User + 0x20, { 0x48, 0x63, -1, -1, -1, 0x00, 0x00 }) : 0;
+        EndPlay = Count && Displacement(Count + 3) == ListOffset + 8 ? Site : 0;
+    }
+    // The list's accessor (0x1D6BAB0: lea rax, [rcx+0F70h]; ret), whose one caller is the nav mesh's (0x1E5EE90):
+    // call GetCurrent; test rax, rax; jz; mov rcx, rax; call the accessor.
+    const uint8_t* const Offset = reinterpret_cast<const uint8_t*>(&ListOffset);
+    const uintptr_t Accessor = EndPlay ? UniqueFunction({ 0x48, 0x8D, 0x81, Offset[0], Offset[1], Offset[2], Offset[3], 0xC3 }) : 0;
+    const std::vector<uintptr_t> Readers = Accessor ? Finder::CallsTo(Accessor, false) : std::vector<uintptr_t>();
+    const uintptr_t NavMesh = Readers.size() == 1 ? Readers.front() - 17 : 0;
+    if (!NavMesh || Byte(NavMesh) != 0xE8 || !IsStub(NavMesh)
+        || FindInstructionInRange(NavMesh + 5, NavMesh + 17, { 0x48, 0x85, 0xC0, 0x0F, 0x84, -1, -1, -1, -1, 0x48, 0x8B, 0xC8 }) != NavMesh + 5)
+    {
+        if (VTable)
+        {
+            Log::Info(L"Finder: ABuildingProp_AISpawner has no stripped AFortAIDirector::GetCurrent calls; left as the build has it");
+        }
+        return false;
+    }
+    OutBeginPlayCall = reinterpret_cast<uint8_t*>(BeginPlay);
+    OutEndPlayCall = reinterpret_cast<uint8_t*>(EndPlay);
+    OutNavMeshCall = reinterpret_cast<uint8_t*>(NavMesh);
+    Log::Info(L"Finder: ABuildingProp_AISpawner's AFortAIDirector::GetCurrent calls are at 0x{:X} (BeginPlay), 0x{:X} (EndPlay) and 0x{:X} (the nav mesh's read of the director's spawners, +0x{:X})",
+        BeginPlay - Finder::ImageBase(), EndPlay - Finder::ImageBase(), NavMesh - Finder::ImageBase(), ListOffset);
+    return true;
+}
+
 bool Finder::ResolvePlayerLODViewConeSettings()
 {
     // UpdateAILOD (13.00 0x1A66850, 13.20 0x1AC73D0) ends with `if (!Level) Level = DefaultLevel`: movzx r32, byte

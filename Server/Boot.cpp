@@ -1138,6 +1138,8 @@ static void InstallHooks()
             AFortPlayerController::HookActorOptionsNatives();
             // 10.31+ Creative: the creature placer's channel as its creature is eliminated (SendTriggerMessage, stripped).
             ABuildingProp_CreaturePlacer::HookCallSites();
+            // 13.40+ Creative: the AI director's list of the creature spawners, which the nav mesh builds around first.
+            ABuildingProp_AISpawner::HookCallSites();
             AAthenaCreativeRift::HookVTables();
             // 8.00+ Creative (#596): an island's Time of Day setting, its own time of day manager.
             UFortVolumeTimeOfDayComponent::HookVTables();

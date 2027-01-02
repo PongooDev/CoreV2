@@ -40,6 +40,7 @@ public:
 
     // Restores SpawnRift's native; false where the build has no such prop or its virtuals aren't found.
     static bool HookNatives();
+    static void HookCallSites();
 
 private:
     static bool RestoreNatives();

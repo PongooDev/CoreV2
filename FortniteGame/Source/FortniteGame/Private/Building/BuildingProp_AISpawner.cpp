@@ -1,11 +1,13 @@
 #include "pch.h"
 #include "Building/BuildingProp_AISpawner.h"
+#include "AI/FortAIDirector.h"
 #include "AI/Navigation/NavigationData.h"
 #include "AI/Navigation/NavigationSystem.h"
 #include "Building/BuildingRift.h"
 #include "Containers/UnrealString.h"
 #include "Engine/World.h"
 #include "Finder.h"
+#include "Hooks.h"
 #include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Log.h"
@@ -222,6 +224,28 @@ bool ABuildingProp_AISpawner::HookNatives()
     return bRestored;
 #else
     return false;
+#endif
+}
+
+void ABuildingProp_AISpawner::HookCallSites()
+{
+#if WITH_SERVER_CODE
+    // The AI director keeps the placed spawners, and where the navigation system has bPrioritizeNavigationAroundSpawners
+    // the nav mesh builds the tiles around them first. Without the director's getter the list stays empty.
+    uint8_t* BeginPlayCall = nullptr;
+    uint8_t* EndPlayCall = nullptr;
+    uint8_t* NavMeshCall = nullptr;
+    if (!StaticClass() || !Finder::AISpawnerGetCurrentCalls(BeginPlayCall, EndPlayCall, NavMeshCall))
+    {
+        return;
+    }
+    // EndPlay first: the director keeps raw pointers.
+    void* const GetCurrent = reinterpret_cast<void*>(&AFortAIDirector::GetCurrent);
+    if (Hooks::RedirectCall(L"ABuildingProp_AISpawner::EndPlay AFortAIDirector::GetCurrent", EndPlayCall, GetCurrent)
+        && Hooks::RedirectCall(L"ABuildingProp_AISpawner::BeginPlay AFortAIDirector::GetCurrent", BeginPlayCall, GetCurrent))
+    {
+        Hooks::RedirectCall(L"AAthenaNavMesh AFortAIDirector::GetCurrent", NavMeshCall, GetCurrent);
+    }
 #endif
 }
 

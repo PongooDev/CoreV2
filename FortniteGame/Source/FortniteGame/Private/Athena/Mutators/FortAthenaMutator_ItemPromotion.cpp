@@ -20,6 +20,7 @@ DEFINE_LOG_CATEGORY_STATIC(LogFortItemPromotion, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogFortItemPromotion)
 
 static uint8_t (*ItemPromotionHandleRespawnPlayerAfterDeath)(AFortAthenaMutator_ItemPromotion* This, bool* bOutHandled, AController* Controller, bool bEnterSkydiving) = nullptr;
+static int32_t HandleRespawnPlayerAfterDeathIndex = -1;
 
 static UFortWeaponItemDefinition* FindUpgradedWeapon(UDataTable* UpgradeTable, const UFortWeaponItemDefinition* Weapon)
 {
@@ -172,6 +173,11 @@ uint8_t AFortAthenaMutator_ItemPromotion::FortGameModeAthena_HandleRespawnPlayer
     return ItemPromotionHandleRespawnPlayerAfterDeath(This, bOutHandled, Controller, bEnterSkydiving);
 }
 
+int32_t AFortAthenaMutator_ItemPromotion::GetHandleRespawnPlayerAfterDeathIndex()
+{
+    return HandleRespawnPlayerAfterDeathIndex;
+}
+
 void AFortAthenaMutator_ItemPromotion::HookVTables(int32_t HandleRespawnPlayerAfterDeathSlot)
 {
 #if WITH_SERVER_CODE
@@ -184,6 +190,7 @@ void AFortAthenaMutator_ItemPromotion::HookVTables(int32_t HandleRespawnPlayerAf
     {
         HandleRespawnPlayerAfterDeathSlot = Finder::HandleRespawnPlayerAfterDeathIndex(AFortPlayerControllerAthena::FindStaticFunction_RespawnPlayerAfterDeath());
     }
+    HandleRespawnPlayerAfterDeathIndex = HandleRespawnPlayerAfterDeathSlot;
     if (HandleRespawnPlayerAfterDeathSlot < 0 || !FWeaponUpgradeItemRow::IsAvailable() || !UFortItemDefinition::HasRarity())
     {
         UE_LOG(LogFortItemPromotion, Warning, TEXT("Finder: FortGameModeAthena_HandleRespawnPlayerAfterDeath's slot (0x%X) or the upgrade table's row not found, the weapons of who respawns aren't promoted"),

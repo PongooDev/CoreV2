@@ -32,6 +32,8 @@ public:
     // own override; from 16.00, which has no Nitrogen, Finder::HandleRespawnPlayerAfterDeathIndex gives it. 15.10's class has
     // the base's (slot 0xFF returns 0), 21.40's an override that is stripped as well.
     static void HookVTables(int32_t HandleRespawnPlayerAfterDeathSlot = -1);
+    // That slot, once HookVTables has it from either; -1 before.
+    static int32_t GetHandleRespawnPlayerAfterDeathIndex();
 
     // The one of ItemDefinition's family the upgrade table has at Tier, up or down its vertical rows; null without one. 16.20
     // keeps the same walk in IsItemDefinitionRarityInUpgradeTable (0x464BE9C), which the client shows an item's rarity by.

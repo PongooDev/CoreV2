@@ -146,6 +146,30 @@ UClass* AFortAthenaMutator_Rebirth::InventoryChangedCall()
     return PlayerStateClassOriginal();
 }
 
+void AFortAthenaMutator_Rebirth::SetItemToTierCall(AFortAthenaMutator_ItemPromotion* ItemPromotion, AFortPlayerControllerAthena* PlayerController, UFortWorldItem* Item, uint8_t Tier, bool)
+{
+#if WITH_SERVER_CODE
+    UWorld* const World = ItemPromotion && ItemPromotion->Role == ROLE_Authority ? ItemPromotion->GetWorld() : nullptr;
+    if (World)
+    {
+        // On the next tick, as above. An item that left the inventory by then stays as it is.
+        const TWeakObjectPtr<AFortAthenaMutator_ItemPromotion> WeakPromotion(ItemPromotion);
+        const TWeakObjectPtr<AFortPlayerControllerAthena> WeakController(PlayerController);
+        const TWeakObjectPtr<UFortWorldItem> WeakItem(Item);
+        World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([WeakPromotion, WeakController, WeakItem, Tier]()
+        {
+            AFortAthenaMutator_ItemPromotion* const Promotion = WeakPromotion.Get();
+            AFortPlayerControllerAthena* const Player = WeakController.Get();
+            UFortWorldItem* const ChangedItem = WeakItem.Get();
+            if (Promotion && Player && ChangedItem)
+            {
+                Promotion->SetItemToTier(Player, ChangedItem, Tier);
+            }
+        }));
+    }
+#endif
+}
+
 void AFortAthenaMutator_Rebirth::HookVTables()
 {
 #if WITH_SERVER_CODE
@@ -154,8 +178,9 @@ void AFortAthenaMutator_Rebirth::HookVTables()
     {
         return;
     }
-    const int32_t Slot = Finder::HandleRespawnPlayerAfterDeathIndex(AFortPlayerControllerAthena::FindStaticFunction_RespawnPlayerAfterDeath());
-    uint8_t* const Call = Finder::RebirthInventoryChangedCall();
+    const int32_t Slot = AFortAthenaMutator_ItemPromotion::GetHandleRespawnPlayerAfterDeathIndex();
+    uint8_t* const ItemCall = Finder::RebirthSetItemToTierCall();
+    uint8_t* const Call = ItemCall ? ItemCall : Finder::RebirthInventoryChangedCall();
     if (Slot < 0 || !Call || !UFortItemDefinition::HasRarity())
     {
         UE_LOG(LogFortRebirth, Warning, TEXT("Finder: FortGameModeAthena_HandleRespawnPlayerAfterDeath's slot (%d) or OnInventoryChanged's last call (%d) not found, Comeback's items keep their rarity"), Slot, Call != nullptr);
@@ -163,8 +188,13 @@ void AFortAthenaMutator_Rebirth::HookVTables()
     }
     void** const VTable = *reinterpret_cast<void***>(Default);
     RebirthHandleRespawnPlayerAfterDeath = reinterpret_cast<decltype(RebirthHandleRespawnPlayerAfterDeath)>(VTable[Slot]);
-    PlayerStateClassOriginal = reinterpret_cast<decltype(PlayerStateClassOriginal)>(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(Call), 1, 5));
     Hooks::SwapVTable(L"AFortAthenaMutator_Rebirth::FortGameModeAthena_HandleRespawnPlayerAfterDeath", VTable, Slot, reinterpret_cast<void*>(&FortGameModeAthena_HandleRespawnPlayerAfterDeathHK));
+    if (ItemCall)
+    {
+        Hooks::RedirectCall(L"AFortAthenaMutator_ItemPromotion::SetItemToTier (stripped, in AFortAthenaMutator_Rebirth::OnInventoryChanged)", ItemCall, reinterpret_cast<void*>(&SetItemToTierCall));
+        return;
+    }
+    PlayerStateClassOriginal = reinterpret_cast<decltype(PlayerStateClassOriginal)>(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(Call), 1, 5));
     Hooks::RedirectCall(L"AFortAthenaMutator_Rebirth::OnInventoryChanged's items (stripped)", Call, reinterpret_cast<void*>(&InventoryChangedCall));
 #endif
 }

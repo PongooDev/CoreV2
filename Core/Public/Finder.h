@@ -1582,6 +1582,9 @@ namespace Finder
     // What is left at the end of 16.20's AFortAthenaMutator_Rebirth::OnInventoryChanged (0x3C28FC0), where it changed the player's
     // items: the call (0x3C290AA) for AFortPlayerStateAthena's class, once there is an ItemPromotionMutator and a player state.
     uint8_t* RebirthInventoryChangedCall();
+    // 15.50's OnInventoryChanged (0x11A8040) is whole up to its one call of an empty function (0x11A81CB), for each changed item:
+    // (ItemPromotionMutator, controller, item, the player's rarity, true). Null on 16.20.
+    uint8_t* RebirthSetItemToTierCall();
     // The slot right after it (21.40 has the two next to each other), FortGameModeAthena_ShouldDeferPlayerTeamPlacementOnPawnDied
     // (Natives::AFortAthenaMutator_ShouldDeferPlayerTeamPlacementOnPawnDiedIndex), where the Storm King's mutator
     // answers it. False on a build without that mutator.

@@ -14642,6 +14642,15 @@ uint8_t* Finder::RebirthInventoryChangedCall()
     return Call;
 }
 
+uint8_t* Finder::RebirthSetItemToTierCall()
+{
+    //   0x11A81B8 mov rcx, [r14+3E8h]; movzx r9d, bpl; mov rdx, rsi; mov byte ptr [rsp+20h], 1; call (ret)
+    const uintptr_t Changed = Finder::FunctionStart(First(Finder::StringRefs(L"AFortAthenaMutator_Rebirth::OnInventoryChanged: Inventory changed for player [%s].")));
+    uint8_t* const Call = Changed ? Finder::StrippedCallIn(Changed, &Finder::IsStubFunction) : nullptr;
+    const uintptr_t Site = reinterpret_cast<uintptr_t>(Call);
+    return Call && Byte(Site - 5) == 0xC6 && Byte(Site - 4) == 0x44 && Byte(Site - 3) == 0x24 && Byte(Site - 2) == 0x20 && Byte(Site - 1) == 0x01 ? Call : nullptr;
+}
+
 bool Finder::ResolveCheckWinConditionOnPlayerRemovalLive()
 {
     // AFortGameModeAthena::RemoveFromAlivePlayers (8.51 CL-6165369 0xFAE8C0, 8.50 CL-6058028 0xFB0F90) asks each of the

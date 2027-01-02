@@ -66,10 +66,16 @@ void UFortAthenaAILODComponent::HookCallSites()
         }
         return;
     }
+    // 15.21 (0x202C040): UFortPawnComponent_Convert::InternalConvertPawn (0x250613D) takes a hired or recruited pawn off the list.
+    uint8_t* const UnregisterCall = Finder::AILODComponentUnregisterCall(EndPlayCall);
     // EndPlay first: a pawn that is put on the list has to come off it, the director keeps a raw pointer.
     if (Hooks::RedirectCall(L"UFortAthenaAILODComponent::EndPlay AFortAIDirector::GetCurrent", EndPlayCall, reinterpret_cast<void*>(&AFortAIDirector::GetCurrent)))
     {
         Hooks::RedirectCall(L"UFortAthenaAILODComponent::BeginPlay AFortAIDirector::GetCurrent", BeginPlayCall, reinterpret_cast<void*>(&GetCurrentAIDirector));
+        if (UnregisterCall)
+        {
+            Hooks::RedirectCall(L"UFortAthenaAILODComponent unregister AFortAIDirector::GetCurrent", UnregisterCall, reinterpret_cast<void*>(&AFortAIDirector::GetCurrent));
+        }
     }
 #endif
 }

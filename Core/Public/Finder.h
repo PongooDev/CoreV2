@@ -657,6 +657,9 @@ namespace Finder
     // From 13.00: the stripped AFortAIDirector::GetCurrent calls of UFortAthenaAILODComponent's BeginPlay and EndPlay
     // (neighbouring slots; 13.00 0x1C7EF29 and 0x1C845D3). False without the class or without both.
     bool AILODComponentGetCurrentCalls(uint8_t*& OutBeginPlayCall, uint8_t*& OutEndPlayCall);
+    // 15.21: the other caller of AFortAIDirector::UnregisterLODAIPawn, which EndPlayCall's result goes to, as it was before
+    // the redirects. Null where there isn't exactly one.
+    uint8_t* AILODComponentUnregisterCall(const uint8_t* EndPlayCall);
     // AFortAIDirector's unreflected PlayerLODViewConeSettings (Natives), from its UpdateAILOD.
     bool ResolvePlayerLODViewConeSettings();
     // 16.00: what AFortAIDirector::RegisterLODAIPawn and UnregisterLODAIPawn used, for Core's own.

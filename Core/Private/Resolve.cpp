@@ -17200,6 +17200,29 @@ bool Finder::AILODComponentGetCurrentCalls(uint8_t*& OutBeginPlayCall, uint8_t*&
     return false;
 }
 
+uint8_t* Finder::AILODComponentUnregisterCall(const uint8_t* EndPlayCall)
+{
+    // 15.21 (CL-15083856) 0x202C040, its call at 0x202C066: EndPlay's own lines (AILODComponentGetCurrentCalls) and a
+    // return value. 13.40, 15.10 and 15.50 have no such caller.
+    const uintptr_t EndPlaySite = reinterpret_cast<uintptr_t>(EndPlayCall);
+    uintptr_t Found = 0;
+    for (const uintptr_t Call : EndPlaySite ? Finder::CallsTo(Finder::RelativeTarget(EndPlaySite + 20, 1, 5), false) : std::vector<uintptr_t>())
+    {
+        const uintptr_t Site = Call - 20;
+        if (Site == EndPlaySite || Byte(Site) != 0xE8 || !Finder::BodyIs(Finder::RelativeTarget(Site, 1, 5), { 0x33, 0xC0, 0xC3 })
+            || FindInstructionInRange(Site + 5, Call, { 0x48, 0x85, 0xC0, 0x74, -1, 0x48, 0x8B, 0x93, -1, -1, 0x00, 0x00, 0x48, 0x8B, 0xC8 }) != Site + 5)
+        {
+            continue;
+        }
+        if (Found)
+        {
+            return nullptr;
+        }
+        Found = Site;
+    }
+    return reinterpret_cast<uint8_t*>(Found);
+}
+
 bool Finder::ResolvePlayerLODViewConeSettings()
 {
     // UpdateAILOD (13.00 0x1A66850, 13.20 0x1AC73D0) ends with `if (!Level) Level = DefaultLevel`: movzx r32, byte

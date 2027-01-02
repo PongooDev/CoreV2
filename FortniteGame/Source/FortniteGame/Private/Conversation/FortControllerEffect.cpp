@@ -49,8 +49,14 @@ void UFortControllerEffect::ApplyEffect(AController* TargetController, AControll
 
 // Best guess: stripped in 16.00 (CL-15685441), whose class has the base's empty body. The character's own gift items (or
 // everybody's: 16.00 has one row, LTG_NPC_Gift) name a loot tier group, one of whose packages is given OverrideNumDrops times.
-void UFortControllerEffect_NPCGiveItem::ApplyEffectInternal_ImplementationHK(const UFortControllerEffect_NPCGiveItem*, AController* TargetController, const FEffectRequestContext& RequestContext)
+void UFortControllerEffect_NPCGiveItem::ApplyEffectInternal_ImplementationHK(const UFortControllerEffect_NPCGiveItem* Effect, AController* TargetController, const FEffectRequestContext& RequestContext)
 {
+    // The linker shares the vtable with classes that add no virtual of their own (16.30 CL-16163563 0x6E70AD0, 16.40 CL-16218553
+    // 0x6C38AC8: UFortControllerEffect, UFortControllerEffect_NPCGiveGift, UEnvQueryContext and others). The slot is empty in theirs.
+    if (!Effect->IsA(StaticClass()))
+    {
+        return;
+    }
     AFortPlayerControllerAthena* const Player = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(TargetController));
     AController* const Character = RequestContext.InstigatingController;
     const APawn* const Pawn = Character ? static_cast<APawn*>(Character->Pawn) : nullptr;

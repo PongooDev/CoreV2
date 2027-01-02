@@ -2416,8 +2416,9 @@ void UFortLevelSaveComponent::BindRestrictedPlotDefaults(UObject* WorldContextOb
             }
             else
             {
-                UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: the featured island space %s has no code (index %d of %d); if its plot %s's title file doesn't load, it loads a featured code or the plot's own record"),
-                    *VolumeName, static_cast<int32_t>(Component->LinkCodeNumberToAutoLoad), FeaturedCodes()->Num(), *Definition->GetName());
+                UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: the featured island space %s has no code (index %d of %d); if its plot %s's title file doesn't load, %s"),
+                    *VolumeName, static_cast<int32_t>(Component->LinkCodeNumberToAutoLoad), FeaturedCodes()->Num(), *Definition->GetName(),
+                    HasFeaturedCodes() ? L"its rift stays shut" : L"it loads the plot's own record");
             }
             continue;
         }
@@ -2479,7 +2480,8 @@ void UFortLevelSaveComponent::HandleRestrictedPlotLoaded(bool bSucceeded, const 
 #endif
 }
 
-// A featured island space with no code of its own: a featured code by its index, else its plot's own record.
+// A featured island space that had no code as it began play: its code if it has one by now, none while other spaces have
+// one, else its plot's own record.
 static void LoadFeaturedIslandFallback(UFortLevelSaveComponent* Component)
 {
 #if WITH_SERVER_CODE
@@ -2490,22 +2492,26 @@ static void LoadFeaturedIslandFallback(UFortLevelSaveComponent* Component)
     {
         return;
     }
+    const int32_t Index = Component->LinkCodeNumberToAutoLoad;
+    if (Codes->Num() > 0)
+    {
+        if (Codes->IsValidIndex(Index))
+        {
+            // The codes came after the component's BeginPlay, so its load of its own code runs now.
+            Component->LoadPlotFromMnemonic(Component->AccountIdOfOwner, (*Codes)[Index]);
+            return;
+        }
+        // The game gives a code to one space only. The ones past the last code ask for their plot's title file
+        // (FeaturedIsland1-4.island), which no backend has, or for nothing, and a rift without an island is shut (#1255).
+        UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: the featured island space %s (index %d) has no featured island (%d featured), so its rift stays shut"),
+            *VolumeName, Index, Codes->Num());
+        return;
+    }
     // Its rift is a published island's with the build's own island too: BGA_IslandPortal shows the console a player enters a
     // code at only on such a rift, or an owned one (PortalUsesCodeScreen), and no player is given it as theirs.
     if (!AFortCreativePortalManager::HasPortalLists() && Component->IsFeaturedIslandSpace())
     {
         SetLinkedRiftsPublished(Component);
-    }
-    // A featured code again, by the space's index: what the component's BeginPlay does with its own (the mnemonic load
-    // with the space's owner, none). A player can still put another island in through the rift's Enter Code.
-    const int32_t Index = Component->LinkCodeNumberToAutoLoad;
-    if (Codes->Num() > 0 && Index >= 0 && Natives::UFortLevelSaveComponent_LoadPlotFromMnemonic)
-    {
-        const FString Code = (*Codes)[Index % Codes->Num()];
-        UE_LOG(LogFortLevelSaveComponent, Log, TEXT("Creative: the featured island space %s (index %d) has no code of its own, so it loads the featured island %s (%d featured)"),
-            *VolumeName, Index, *Code, Codes->Num());
-        Component->LoadPlotFromMnemonic(Component->AccountIdOfOwner, Code);
-        return;
     }
     if (Component->RestrictedPlotDefinition)
     {

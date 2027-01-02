@@ -21,7 +21,7 @@ UFortItemCollectedParams* UFortItemCollectedParams::SetParams(UFortWorldItemDefi
     return Params.Call(this) ? Params.Take<UFortItemCollectedParams*>(L"ThisParam") : nullptr;
 }
 
-void UFortItemCollectedParams::SendItemCollected(AFortPlayerController* CollectedBy, UFortWorldItemDefinition* CollectedItemDefinition, int32_t AmountCollected)
+void UFortItemCollectedParams::SendItemCollected(AFortPlayerController* CollectedBy, UFortWorldItemDefinition* CollectedItemDefinition, int32_t AmountCollected, bool bCountForCollectionQuest)
 {
 #if WITH_SERVER_CODE
     if (!CollectedBy || !CollectedItemDefinition || AmountCollected <= 0)
@@ -52,6 +52,10 @@ void UFortItemCollectedParams::SendItemCollected(AFortPlayerController* Collecte
         {
             UFortMissionLibrary::ExecuteMissionEvent(CollectedBy, MissionItemCollected, Params);
         }
+    }
+    if (!bCountForCollectionQuest)
+    {
+        return;
     }
     // The Collect event goes to the current sub game's quest manager, as the game's own senders send theirs: Battle
     // Royale's challenges count it there (6.00's "Pickup a Legendary Item in different matches", collect_legendary_rarity_item:

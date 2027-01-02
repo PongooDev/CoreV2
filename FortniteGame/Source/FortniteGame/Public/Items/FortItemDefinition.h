@@ -241,6 +241,10 @@ public:
     DefineBitfieldUProperty(bForceIntoOverflow)
     DefineBitfieldUProperty(bForceStayInOverflow)
     static bool HasForceStayInOverflow() { return Member_bForceIntoOverflow.IsAvailable() && Member_bForceStayInOverflow.IsAvailable(); }
+    // Collect quests count the item each time it is picked up, a player's drop too (AFortPickup::CountsForCollectionQuest). 16.10's
+    // data: weapons, consumables and meat have it; ammo, crafting parts, bones and materials don't.
+    DefineBitfieldUProperty(bAlwaysCountForCollectionQuest)
+    static bool HasAlwaysCountForCollectionQuest() { return Member_bAlwaysCountForCollectionQuest.IsAvailable(); }
     // Focusing the item's quickbar slot activates (equips) it. True where the build doesn't reflect the flag.
     bool ShouldActivateWhenFocused() const { return !Member_bShouldActivateWhenFocused.IsAvailable() || bShouldActivateWhenFocused; }
 

@@ -2360,6 +2360,8 @@ bool AFortPlayerController::DropInventoryItem(const FGuid& ItemGuid, int32_t Cou
     EntryStruct->InitializeStruct(DropEntry);
     EntryStruct->CopyScriptStruct(DropEntry, &ItemEntry);
     DropEntry->Count = DropCount;
+    // The player had it, so it isn't collected again (AFortPickup::CountsForCollectionQuest). What an eliminated player leaves still counts.
+    DropEntry->bUpdateStatsOnCollection = false;
     // The held weapon's AmmoCount is the magazine the player sees. The weapon's ModAmmo (11.00 0xDA205540 in the IDB) hands it
     // to the item through the controller's inventory-owner interface (Role check, find by guid, the item's stripped
     // SetLoadedAmmo, which Core restores); the dropped entry takes the weapon's count so the pickup keeps what was shot.

@@ -96,6 +96,9 @@ public:
     static bool HasTrackerGuid() { return Member_TrackerGuid.IsAvailable(); }
     DefineBitfieldUProperty(inventory_overflow_date)
     DefineUProperty(bool, bIsDirty)
+    // True from the entry's constructors on (16.10 CL-15913292 0x484CEA4, 0x2817880): nobody has collected the item yet.
+    DefineOptionalUProperty(bool, bUpdateStatsOnCollection)
+    static bool HasUpdateStatsOnCollection() { return Member_bUpdateStatsOnCollection.IsAvailable(); }
     DefineUProperty(FWeakObjectPtr, ParentInventory)
     DefineUStructArrayProperty(FFortItemEntryStateValue, StateValues)
     // 4.0+ (Transient): a gadget item's tracked attributes (UFortGadgetItemDefinition::TrackedAttributes), in their order,

@@ -247,6 +247,8 @@ public:
     // at the pawn.
     static bool DropHeldItemForSwap(AFortPlayerController* PlayerController, const FFortItemEntry& ItemEntry);
     static bool GiveItemEntryToPlayer(AFortPlayerController* PlayerController, const FFortItemEntry& ItemEntry);
+    // Core's name: false for an item a player had before and dropped, unless its definition always counts.
+    static bool CountsForCollectionQuest(const FFortItemEntry& ItemEntry);
     // 21.40's (0x14A2AD8E0): the pickup is this player's alone to take, and with bPickupOnlyRelevantToOwner, outside
     // Battle Royale, to see.
     void SetOptionalOwner(const AFortPlayerController* PlayerController, bool bPickupOnlyRelevantToOwner);

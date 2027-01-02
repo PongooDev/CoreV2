@@ -355,6 +355,16 @@ bool AFortPickup::DropHeldItemForSwap(AFortPlayerController* PlayerController, c
 #endif
 }
 
+// Best guess: nothing left in 16.00 CL-15685441 or 16.10 CL-15913292 reads the entry's flag or the definition's. An entry is made
+// with it on; what a player drops by choice has it off (AFortPlayerController's inventory drop), and only what always counts is then counted
+// again. 16.00's bCountForCollectionQuestDroppedByAI (bones, toxic sacs) needs nothing: what an AI drops keeps its entry's flag.
+bool AFortPickup::CountsForCollectionQuest(const FFortItemEntry& ItemEntry)
+{
+    const UFortWorldItemDefinition* const ItemDefinition = Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(ItemEntry.ItemDefinition));
+    return !ItemDefinition || !FFortItemEntry::HasUpdateStatsOnCollection() || !UFortWorldItemDefinition::HasAlwaysCountForCollectionQuest()
+        || ItemEntry.bUpdateStatsOnCollection || ItemDefinition->bAlwaysCountForCollectionQuest;
+}
+
 bool AFortPickup::GiveItemEntryToPlayer(AFortPlayerController* PlayerController, const FFortItemEntry& ItemEntry)
 {
 #if WITH_SERVER_CODE
@@ -363,7 +373,7 @@ bool AFortPickup::GiveItemEntryToPlayer(AFortPlayerController* PlayerController,
     const int32_t Given = GiveItemEntry(PlayerController, ItemEntry, -1, &GivenItem);
     if (Given > 0)
     {
-        UFortItemCollectedParams::SendItemCollected(PlayerController, Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(ItemEntry.ItemDefinition)), Given);
+        UFortItemCollectedParams::SendItemCollected(PlayerController, Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(ItemEntry.ItemDefinition)), Given, CountsForCollectionQuest(ItemEntry));
     }
     // As GivePickupToPlayer: the new item goes into the player's hands.
     if (bSwapped && GivenItem && AFortPlayerController::FindStaticFunction_ClientEquipItem())
@@ -1885,7 +1895,7 @@ void AFortPickup::GivePickupToPlayer(AFortPlayerController* PlayerController)
         }
         if (Given > 0)
         {
-            UFortItemCollectedParams::SendItemCollected(PlayerController, Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(Entry->ItemDefinition)), Given);
+            UFortItemCollectedParams::SendItemCollected(PlayerController, Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(Entry->ItemDefinition)), Given, CountsForCollectionQuest(*Entry));
         }
         // An empty item (CanBePickupWithCount) that found no slot goes back down like any other leftover.
         const UFortWorldItemDefinition* const EntryDefinition = Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(Entry->ItemDefinition));

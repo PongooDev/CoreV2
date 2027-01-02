@@ -9831,7 +9831,8 @@ bool Finder::ResolveInitCheatManager()
     // 0xFFFF80099D4930D7 call [rdx+3F0h], 21.40 0x151CFBA52 call [rax+440h]. UCheatManager's own entry there is its
     // InitCheatManager (12.61 0xFFFF80099D0A06D0, a jump to the ReceiveInitCheatManager thunk), never a stub.
     const std::vector<int32_t> Displacements = Finder::DecodedVirtualCallDisplacements(reinterpret_cast<uintptr_t>(Natives::APlayerController_AddCheats));
-    const int32_t Index = Displacements.size() >= 3 && Displacements.back() > 0 && Displacements.back() % static_cast<int32_t>(sizeof(void*)) == 0
+    // 16.30 (CL-16163563 0x13A5FA8) calls GetWorld directly, which leaves AllowCheats and InitCheatManager (slot 0x80).
+    const int32_t Index = Displacements.size() >= (Finder::HasColdPieces() ? 2 : 3) && Displacements.back() > 0 && Displacements.back() % static_cast<int32_t>(sizeof(void*)) == 0
         ? Displacements.back() / static_cast<int32_t>(sizeof(void*)) : -1;
     const uintptr_t Own = Index >= 0 ? VTableEntry(CdoVTable(L"/Script/Engine.CheatManager"), Index) : 0;
     if (!IsInText(Own) || Finder::IsStubFunction(Own))

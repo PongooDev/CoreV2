@@ -673,8 +673,9 @@ static void InstallHooks()
             AFortAthenaMutator_Rebirth::HookVTables();
             // 15.50's Mando's Bounty: its hunters, which come with the storm's circles (stripped; 15.30 has them).
             AFortAthenaMutator_SafeZoneStateBasedActorSpawner::HookVTables();
-            AFortAthenaMutator_ArsenicCore::HookVTables();
+            // 16.40's Impossible Escape (stripped). Before Midas' Revenge: it finds its slots by that class's own functions.
             AFortAthenaMutator_Daybreak::HookVTables();
+            AFortAthenaMutator_ArsenicCore::HookVTables();
             // 14.10's Marvel Knockout: the rounds and each round's powers (stripped).
             AFortAthenaMutator_CobaltHighTower::HookVTables();
             AFortAthenaMutator_InventoryOverride_CobaltHighTower::HookVTables();

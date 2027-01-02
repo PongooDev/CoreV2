@@ -35509,6 +35509,19 @@ static uintptr_t GameMemberThunkTo(uintptr_t Target, int32_t Owner)
             Natives::bGameMemberInfoTakesDeltaParams = true;
         }
     }
+    // 16.30 (CL-16163563 0x2F6CDC0) reads the two bytes with movzx: mov rax, rcx; lea r9, [rcx+10h]; mov rcx, [rdx+8]; movzx r8d, byte
+    // ptr [rax+0Dh]; mov rcx, [rcx+118h]; movzx edx, byte ptr [rax+0Ch]; jmp.
+    const std::initializer_list<int32_t> ZeroExtendedPattern = { 0x48, 0x8B, 0xC1, 0x4C, 0x8D, 0x49, -1, 0x48, 0x8B, 0x4A, 0x08, 0x44, 0x0F, 0xB6, 0x40, -1, 0x48, 0x8B, 0x89,
+        Owner & 0xFF, (Owner >> 8) & 0xFF, (Owner >> 16) & 0xFF, (Owner >> 24) & 0xFF, 0x0F, 0xB6, 0x50, -1, 0xE9 };
+    for (uintptr_t Site = Target && !Found && Finder::HasColdPieces() ? FindInstruction(Finder::TextBegin(), Finder::TextEnd(), ZeroExtendedPattern) : 0; Site;
+        Site = FindInstruction(Site + 1, Finder::TextEnd(), ZeroExtendedPattern))
+    {
+        if (Finder::RelativeTarget(Site + 0x1B, 1, 5) == Target)
+        {
+            Found = Site;
+            Natives::bGameMemberInfoTakesDeltaParams = true;
+        }
+    }
     return Found == UINTPTR_MAX ? 0 : Found;
 }
 

@@ -7,6 +7,7 @@
 #include "Engine/World.h"
 #include "Finder.h"
 #include "Hooks.h"
+#include "Natives.h"
 #include "ReflectionParams.h"
 
 FVector AFortSafeZoneIndicator::GetSafeZoneCenter() const
@@ -20,6 +21,11 @@ FVector AFortSafeZoneIndicator::GetSafeZoneCenter() const
     // moves the actor to the circle's centre as it sets Radius: LastCenter before the shrink, the lerp to NextCenter
     // during it, NextCenter after. 7.30's GetSafeZoneCenter (0xDD4EC0) likewise returns its mesh's location.
     return GetTransform().GetLocation();
+}
+
+TMulticastDelegate<uint8_t>* AFortSafeZoneIndicator::GetOnSafeZoneStateChangedDelegate()
+{
+    return Finder::ResolveSafeZoneStateChangedDelegateLive() ? static_cast<TMulticastDelegate<uint8_t>*>(Natives::AFortSafeZoneIndicator_OnSafeZoneStateChanged) : nullptr;
 }
 
 bool AFortSafeZoneIndicator::IsOceanActive() const

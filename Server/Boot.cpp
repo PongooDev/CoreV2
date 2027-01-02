@@ -176,6 +176,7 @@
 #include "Athena/Mutators/FortAthenaMutator_RespawnWave.h"
 #include "Athena/Mutators/FortAthenaMutator_MarkerUtilities.h"
 #include "Athena/Mutators/FortAthenaMutator_RoundHelper.h"
+#include "Athena/Mutators/FortAthenaMutator_SafeZoneStateBasedActorSpawner.h"
 #include "Athena/Mutators/FortAthenaMutator_SpecialEvent.h"
 #include "Athena/Mutators/RegisterWithMutatorComponent.h"
 #include "Pawns/FortPlayerPawn.h"
@@ -668,6 +669,8 @@ static void InstallHooks()
             // 16.20's Comeback: the better weapons, and a rarity for what a player picks up (stripped).
             AFortAthenaMutator_ItemPromotion::HookVTables();
             AFortAthenaMutator_Rebirth::HookVTables();
+            // 15.50's Mando's Bounty: its hunters, which come with the storm's circles (stripped; 15.30 has them).
+            AFortAthenaMutator_SafeZoneStateBasedActorSpawner::HookVTables();
             AFortAthenaMutator_ArsenicCore::HookVTables();
             // 14.10's Marvel Knockout: the rounds and each round's powers (stripped).
             AFortAthenaMutator_CobaltHighTower::HookVTables();

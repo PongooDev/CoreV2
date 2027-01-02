@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Delegates/Delegate.h"
 #include "GameFramework/Actor.h"
 
 class AFortSafeZoneIndicatorFuture;
@@ -73,4 +74,6 @@ public:
     static bool HasPausedForPreview() { return Member_bPausedForPreview.IsAvailable(); }
     // The storm circle's centre now (it moves while the circle shrinks); Radius is its radius now.
     FVector GetSafeZoneCenter() const;
+    // The static delegate every state the circle enters is broadcast through (its name is Core's). Null where it isn't found.
+    static TMulticastDelegate<uint8_t>* GetOnSafeZoneStateChangedDelegate();
 };

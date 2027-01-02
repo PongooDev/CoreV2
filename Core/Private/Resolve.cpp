@@ -17960,6 +17960,37 @@ bool Finder::ResolvePreGarbageCollectLive()
     return true;
 }
 
+bool Finder::ResolveSafeZoneStateChangedDelegateLive()
+{
+    // The storm circle's new state (15.50 CL-15526472 0x241FB30, 15.30 CL-15341163 0x2236280, 15.21 0x21F5300): the state kept,
+    // OnSafeZoneStateChange (the Blueprint's event), then the static delegate's broadcast, inlined:
+    //   movzx r14d, dl; mov [rcx+State], dl; call; mov ecx, [lock count]; xor bpl, bpl; mov edx, [count]; inc ecx
+    static bool bTried = false;
+    if (Natives::AFortSafeZoneIndicator_OnSafeZoneStateChanged || bTried)
+    {
+        return Natives::AFortSafeZoneIndicator_OnSafeZoneStateChanged != nullptr;
+    }
+    bTried = true;
+    std::vector<uintptr_t> Found;
+    const std::initializer_list<int32_t> Pattern = { 0x44, 0x0F, 0xB6, 0xF2, 0x88, 0x91, -1, -1, 0x00, 0x00, 0xE8, -1, -1, -1, -1, 0x8B, 0x0D, -1, -1, -1, -1, 0x40, 0x32, 0xED, 0x8B, 0x15, -1, -1, -1, -1, 0xFF, 0xC1 };
+    for (uintptr_t At = FindInstructionInRange(Finder::TextBegin(), Finder::TextEnd(), Pattern); At; At = FindInstructionInRange(At + 1, Finder::TextEnd(), Pattern))
+    {
+        const uintptr_t Delegate = Finder::RelativeTarget(At + 24, 2, 6) - 8;
+        if (Finder::RelativeTarget(At + 15, 2, 6) == Delegate + 0x14 && !IsInText(Delegate) && Finder::IsReadable(reinterpret_cast<const void*>(Delegate), 0x18))
+        {
+            Found.push_back(Delegate);
+        }
+    }
+    if (Found.size() != 1)
+    {
+        Log::Warning(L"Finder: the storm circle's state delegate not found ({} candidates)", Found.size());
+        return false;
+    }
+    Natives::AFortSafeZoneIndicator_OnSafeZoneStateChanged = reinterpret_cast<void*>(Found[0]);
+    Log::Info(L"Finder: the storm circle's state delegate is at 0x{:X}", Found[0] - Finder::ImageBase());
+    return true;
+}
+
 bool Finder::ResolveLoadMapDelegatesLive()
 {
     // UEngine::LoadMap broadcasts PreLoadMap first, inlined (14.10 CL-14312695 0x4F97DD0: the lock count at +0x14, the

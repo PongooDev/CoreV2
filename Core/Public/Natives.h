@@ -1804,6 +1804,9 @@ namespace Natives
     // 0x18EB920; 7.20 CL-4727874 0x55FCCF0 from 0x1AE9CD0 at 0x1A73F5A; 7.30 CL-4834550 0x565A430; 7.40 CL-5046157
     // 0x56D0320): Finder::ResolvePreGarbageCollectLive.
     inline void* FCoreUObjectDelegates_PreGarbageCollect = nullptr;
+    // The storm circle's static TMulticastDelegate<void(uint8)>, the new state its one parameter (15.50 CL-15526472 0x8FA59F8,
+    // 15.30 CL-15341163 0x8C880E8): Finder::ResolveSafeZoneStateChangedDelegateLive.
+    inline void* AFortSafeZoneIndicator_OnSafeZoneStateChanged = nullptr;
     // FCoreUObjectDelegates::PreLoadMap (TMulticastDelegate<void(const FString&)>) and PostLoadMapWithWorld
     // (TMulticastDelegate<void(UWorld*)>), the statics UEngine::LoadMap broadcasts (14.10 CL-14312695 0x89B8580, 0x89B8598;
     // 12.61 CL-13498980 0x7C3F5B0, 0x7C3F5C8): Finder::ResolveLoadMapDelegatesLive.

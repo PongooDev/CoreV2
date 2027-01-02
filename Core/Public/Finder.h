@@ -712,6 +712,9 @@ namespace Finder
     // the getter CollectGarbageInternal calls and broadcasts right after its "is flushing async loading" log. Checked on
     // UE 4.21 and 4.22 (6.21 to 7.40); false (logged once) where that shape isn't there.
     bool ResolvePreGarbageCollectLive();
+    // The static delegate the storm circle broadcasts its new state through (Natives::AFortSafeZoneIndicator_OnSafeZoneStateChanged).
+    // Checked on 15.21 to 15.50, UE 4.26's inlined broadcast; false (logged once) where that shape isn't there.
+    bool ResolveSafeZoneStateChangedDelegateLive();
     // FCoreUObjectDelegates::PreLoadMap and PostLoadMapWithWorld (Natives::FCoreUObjectDelegates_*), from UEngine::LoadMap's
     // broadcasts of them. Both or neither; false (logged once) where LoadMap hasn't that shape. Checked on 12.61 to 14.10.
     bool ResolveLoadMapDelegatesLive();

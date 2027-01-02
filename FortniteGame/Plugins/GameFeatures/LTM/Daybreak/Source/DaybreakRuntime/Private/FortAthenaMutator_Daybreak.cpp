@@ -958,8 +958,8 @@ static void HandlePawnSeat(UFunction* Function, UObject* Context, void* TheStack
 {
     Reflection::FParams Params(Function, true);
     Params.Step(TheStack);
-    // A TScriptInterface: its object.
-    UObject* const* const Vehicle = static_cast<UObject* const*>(Params.GetAddress(L"VehicleInterface"));
+    // A TScriptInterface by reference: its object.
+    UObject* const* const Vehicle = static_cast<UObject* const*>(Params.GetSteppedAddress(L"VehicleInterface"));
     static_cast<AFortAthenaMutator_Daybreak*>(Context)->HandlePawnInLevelExitVehicleChanged(Vehicle ? reinterpret_cast<AActor*>(*Vehicle) : nullptr, Params.Take<AFortPlayerPawn*>(L"PlayerPawn"), bEntered);
 }
 

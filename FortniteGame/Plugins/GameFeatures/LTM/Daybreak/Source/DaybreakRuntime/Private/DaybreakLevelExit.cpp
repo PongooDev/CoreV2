@@ -11,9 +11,10 @@
 DEFINE_LOG_CATEGORY_STATIC(LogDaybreakLevelExit, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogDaybreakLevelExit)
 
+// An event: the exit's own function, which its Blueprint has. The native class's answers nothing (16.40 0x19DD910).
 UPrimitiveComponent* ADaybreakLevelExit::GetLevelExitCollision()
 {
-    Reflection::FParams Params(StaticFunction_GetLevelExitCollision());
+    Reflection::FParams Params(reinterpret_cast<UObject*>(this)->FindFunction(StaticFunction_GetLevelExitCollision()->GetFName()));
     Params.Call(reinterpret_cast<UObject*>(this));
     return Cast<UPrimitiveComponent>(Params.Take<UObject*>(L"ReturnValue"));
 }

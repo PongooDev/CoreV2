@@ -149,7 +149,14 @@ bool FFortItemEntry::LoadFullClip()
     // ROLE_Authority, AmmoCount +0x9F0 = the world item's GetLoadedAmmo, slot 0x338), with no item-type check, so a
     // looted stack with LoadedAmmo 0 had no balloons (#431). A consumable is loaded only when its AmmoData is such a
     // separate ammo item; consumables that are their own ammo (bandages, shields) and every other type are unchanged.
-    UFortWeaponItemDefinition* WeaponDefinition = Cast<UFortWeaponItemDefinition>(static_cast<UFortItemDefinition*>(ItemDefinition));
+    //
+    // 16.30's Unstable Bow is a UFortWorldMultiItemDefinition: the magazine is that of the weapon it is (all four bows: 1).
+    UFortItemDefinition* LoadedDefinition = ItemDefinition;
+    if (const UFortWorldMultiItemDefinition* const MultiItem = Cast<UFortWorldMultiItemDefinition>(LoadedDefinition))
+    {
+        LoadedDefinition = MultiItem->GetDefaultActiveItemDefinition();
+    }
+    UFortWeaponItemDefinition* WeaponDefinition = Cast<UFortWeaponItemDefinition>(LoadedDefinition);
     if (!WeaponDefinition)
     {
         return false;
@@ -241,6 +248,16 @@ TArray<UObject*> UFortItem::GetActiveAlterations(int32_t PretendLevel) const
     Reflection::FParams Params(Function, true);
     Params.Set(L"PretendLevel", PretendLevel);
     return Params.Call(const_cast<UFortItem*>(this)) ? Params.Take<TArray<UObject*>>(L"ReturnValue") : TArray<UObject*>();
+}
+
+UFortWorldItemDefinition* UFortWorldMultiItemDefinition::GetDefaultActiveItemDefinition() const
+{
+    if (!Member_ValidItemsToBecome.IsAvailable())
+    {
+        return nullptr;
+    }
+    const TArray<TAssetPtr<UFortWorldItemDefinition>>& Items = ValidItemsToBecome;
+    return Items.Num() > 0 ? Items[0].LoadSynchronous() : nullptr;
 }
 
 const FFortBaseWeaponStats* UFortWeaponItemDefinition::GetBaseWeaponStats() const

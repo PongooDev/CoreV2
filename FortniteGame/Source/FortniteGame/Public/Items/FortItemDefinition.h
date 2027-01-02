@@ -400,6 +400,18 @@ class UFortBackpackItemDefinition : public UFortWorldItemDefinition
     DefineUnrealClass(UFortBackpackItemDefinition, FortniteGame)
 };
 
+// 16.30 on: an item that turns into another of its items after each use (WMID_Athena_UnstableBow, the Unstable Bow). Its item
+// type is its weapons' (WeaponRanged), but it is no weapon definition itself. StaticClass is null on a build without the class.
+class UFortWorldMultiItemDefinition : public UFortWorldItemDefinition
+{
+    DefineUnrealClass(UFortWorldMultiItemDefinition, FortniteGame)
+    DefineUProperty(TArray<TAssetPtr<UFortWorldItemDefinition>>, ValidItemsToBecome)
+
+public:
+    // The first of ValidItemsToBecome, as Epic's (16.30 0x2EDC010). Which one an item is now only its instance knows.
+    UFortWorldItemDefinition* GetDefaultActiveItemDefinition() const;
+};
+
 // An emote or a dance (an account item): the montage it plays (TSoftObjectPtr<UAnimMontage>).
 class UFortMontageItemDefinitionBase : public UFortItemDefinition
 {

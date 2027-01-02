@@ -4186,6 +4186,15 @@ void AFortAthenaAIBotController::BindPossessedPawnDied(AController* Controller, 
         }
         return;
     }
+    // 12.00 to 14.60: ahead of the build's own, which OnPossess has just bound (12.00 0x1527ABC, 14.60 0x1D6A04D) and which
+    // takes the bot out of the match (12.61 OnAgentDied 0x1692470, OnAgentGameOver 0x1A3B4A0, RemoveFromAliveBots 0x194D860)
+    // without who finished it (RemoveFromAliveBotsWithFinisher). 15.00's pawn calls the build's own after the broadcast, so
+    // this is the order from there on. 11.20 to 11.31 keep theirs: nothing hands the finisher on there.
+    if (Finder::ResolveRemoveFromAliveBotsLive())
+    {
+        OnDied.AddUniqueDynamicBefore(Bot, PossesedPawnDiedFunction->GetFName(), FName(L"OnPossesedPawnDied"));
+        return;
+    }
     OnDied.AddUniqueDynamic(Bot, PossesedPawnDiedFunction->GetFName());
 #endif
 }

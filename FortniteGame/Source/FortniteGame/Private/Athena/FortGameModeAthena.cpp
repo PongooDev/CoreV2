@@ -7295,9 +7295,8 @@ void AFortGameModeAthena::RemoveFromAliveBotsWithFinisher(AFortAthenaAIBotContro
     // So the removal that would end the match is made here, without its win check (bIsTeamSwitching), and the check gets
     // the finisher. The game's own removal follows (OnAgentGameOver): the bot is no longer in AliveBots, and the win
     // check does nothing outside the Aircraft and SafeZones phases.
-    // That order is 15.00's on: the pawn calls the bot's own death handler itself after OnDied (15.10 0x2B70560). Up to
-    // 14.60 OnPossess binds it to OnDied ahead of Core's, the bot is already removed here and nothing is done: the first
-    // team still has no slow motion there.
+    // From 15.00 the pawn calls the bot's own death handler itself after OnDied (15.10 0x2B70560). Up to 14.60 OnPossess
+    // binds it to OnDied, and BindPossessedPawnDied puts Core's ahead of it.
     AFortGameStateAthena* const GameState = AthenaGameStateOf(this);
     if (!GameState || !BotController || !FinisherPawn || GameState->TeamsLeft != 2 || !HasAliveBots() || !Finder::ResolveRemoveFromAliveBotsLive()
         || !static_cast<const TArray<AFortAthenaAIBotController*>&>(AliveBots).Contains(BotController))
@@ -7353,9 +7352,9 @@ void AFortGameModeAthena::OnTeamBotOut(AFortAthenaAIBotController* Bot, AFortPla
     }
     // The place its players would have got as the last of them went out (AFortPlayerControllerAthena::OnPawnDied): the
     // build's RemoveFromAliveBots (12.61 0x194D860) has no part for it. Epic likely placed the team there. It ran before
-    // this and took the team off TeamsLeft (12.61 OnAgentDied 0x1692470; 11.31 0x12A9720, from OnPossesedPawnDied
-    // 0x12AB760): OnPossess bound it to the pawn first. 11.00 binds a native handler instead, order unread: a bot still
-    // among the alive ones has its team still counted.
+    // this and took the team off TeamsLeft up to 11.31 (0x12A9720, from OnPossesedPawnDied 0x12AB760): OnPossess bound it
+    // to the pawn first. From 12.00 it runs after this (BindPossessedPawnDied). 11.00 binds a native handler instead, order
+    // unread: a bot still among the alive ones has its team still counted.
     const bool bStillCounted = HasAliveBots() && static_cast<const TArray<AFortAthenaAIBotController*>&>(AliveBots).Contains(Bot);
     const int32_t Place = GameState->TeamsLeft + (bStillCounted ? 0 : 1);
     bool bPlaced = false;

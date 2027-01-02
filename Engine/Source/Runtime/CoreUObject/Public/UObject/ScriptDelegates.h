@@ -222,6 +222,22 @@ public:
         AddUnique(NewDelegate);
     }
 
+    // Core's: AddUniqueDynamic ahead of the same object's InNextFunctionName, which the broadcast then calls after it. Last,
+    // as AddUniqueDynamic, where that one isn't bound.
+    void AddUniqueDynamicBefore(UObject* InUserObject, FName InFunctionName, FName InNextFunctionName)
+    {
+        CompactInvocationList();
+        const int32_t NextIndex = IndexOf(InUserObject, InNextFunctionName);
+        if (NextIndex < 0 || Contains(InUserObject, InFunctionName))
+        {
+            AddUniqueDynamic(InUserObject, InFunctionName);
+            return;
+        }
+        TScriptDelegate<TWeakPtr> NewDelegate;
+        NewDelegate.BindUFunction(InUserObject, InFunctionName);
+        InvocationList.Insert(NewDelegate, NextIndex);
+    }
+
     void RemoveDynamic(const UObject* InUserObject, FName InFunctionName)
     {
         Remove(InUserObject, InFunctionName);

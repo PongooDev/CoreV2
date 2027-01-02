@@ -3659,6 +3659,9 @@ static void (*ShouldDropOrDestroyItemNative)(AFortGameStateAthena* GameState, bo
 
 // The build's body still takes what is destroyed out of the inventory. What it had picked for the pickups is worked out again the
 // same way. Unused was the caller's array for the pickups; the build no longer sets it at every call, so it isn't written.
+// The mutators' say counts for a character too: Battle Lab's "Drop Items When Eliminated" at Off (PlaygroundMutator_ItemDropOverride,
+// DropAllItemsOverride ForceKeep) keeps a duel's weapon from dropping. Its answer (16.00 0x43D4744) leaves out AI that isn't one of
+// the match's players only with bRunForAthenaGameParticipantsOnly, which that mutator doesn't set (#1307).
 void AFortAthenaAIBotController::DropInventoryItemsOnDeathCall(AFortAthenaAIBotController* This, void* Unused, AFortPawn* DeadPawn)
 {
     DropInventoryItemsOnDeathNative(This, Unused, DeadPawn);
@@ -3671,6 +3674,7 @@ void AFortAthenaAIBotController::DropInventoryItemsOnDeathCall(AFortAthenaAIBotC
     UWorld* const World = This->GetWorld();
     AFortGameStateAthena* const GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
     TArray<UFortWorldItem*> ItemsToDrop;
+    int32_t Kept = 0;
     TArray<UFortWorldItem*>& Items = static_cast<FFortItemList&>(BotInventory->Inventory).ItemInstances;
     for (UFortWorldItem* const Item : Items)
     {
@@ -3680,7 +3684,8 @@ void AFortAthenaAIBotController::DropInventoryItemsOnDeathCall(AFortAthenaAIBotC
         {
             continue;
         }
-        bool bShouldDrop = Item->CanBeDropped();
+        const bool bCanBeDropped = Item->CanBeDropped();
+        bool bShouldDrop = bCanBeDropped;
         bool bShouldDestroy = false;
         if (GameState)
         {
@@ -3690,6 +3695,16 @@ void AFortAthenaAIBotController::DropInventoryItemsOnDeathCall(AFortAthenaAIBotC
         {
             ItemsToDrop.Add(Item);
         }
+        else if (bCanBeDropped && !bShouldDestroy)
+        {
+            ++Kept;
+        }
+    }
+    static int32_t Logged = 0;
+    if (Kept > 0 && Logged < 20)
+    {
+        ++Logged;
+        UE_LOG(LogAthenaBots, Log, TEXT("Phoebe: %s keeps %d item(s) on death, the game state's mutators say so"), *GetNameSafe(reinterpret_cast<UObject*>(This)), Kept);
     }
     AFortPlayerController::DropItemsAsPickups(ItemsToDrop, DeadPawn, BotInventory);
 #endif

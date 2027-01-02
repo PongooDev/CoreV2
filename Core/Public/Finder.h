@@ -626,6 +626,9 @@ namespace Finder
         // component had it). On those builds IsCurieParticipant and GetFirePropagationFuelCost take the entity's type and tag as one
         // struct, and the fire's data is looked up with (element container, tag, captures).
         void* FindOrCreateContainerHandle = nullptr;
+        // 16.30 (CL-16163563) on, 0 before: where an element container keeps its container's handle. Those builds know a fire's source
+        // and the interacts of what it spreads to by that handle instead of by actor.
+        int32_t ElementContainerHandleOffset = 0;
         // How UpdateFireNeighborData makes a neighbour's interact without magnitude: UCurieManager's slot, and the function
         // that sets the magnitude.
         int32_t CreateInteractParamsIndex = -1;

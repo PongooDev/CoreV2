@@ -16901,6 +16901,30 @@ bool Finder::ResolveFortCurieFirePropagationLive(FFortCurieFirePropagation& Out)
         }
     }
 
+    // 16.30 (CL-16163563, NotifyFireAttached 0x4907C7C) has the manager in r15 and the actor in rsi: lea rdx, [r15+1B0h]; ...; call
+    // (0x4907DBF); ...; lea r12, [r15+100h]; ...; mov r8, rsi; lea rdx, [rbp-40h]; mov rcx, r15; call (0x4907EC7); mov rax, [rsp+70h];
+    // mov rdx, [rax]; lea rcx, [rdx+24h]. What is left of NotifyBuildingBeganActorFireOverlap (0x2EA27B0) takes the fire's container:
+    // mov r9d, [r13+20h] (0x49080F9).
+    uintptr_t HandleIgnited = 0;
+    int32_t ElementContainerHandleOffset = 0;
+    if (const uintptr_t Tag = DataCall ? 0 : FindInstruction(Attached, AttachedEnd, { 0x49, 0x8D, 0x97, -1, -1, 0x00, 0x00 }))
+    {
+        const uintptr_t Call = FindInstruction(Tag, (std::min)(Tag + 0x40, AttachedEnd), { 0xE8, -1, -1, -1, -1, 0x48, 0x8B, 0x45, -1, 0x48, 0x85, 0xC0 });
+        const uintptr_t Bounds = Call ? FindInstruction(Call, AttachedEnd, { 0x4C, 0x8B, 0xC6, 0x48, 0x8D, 0x55, -1, 0x49, 0x8B, 0xCF, 0xE8, -1, -1, -1, -1, 0x48, 0x8B, 0x44, 0x24, -1, 0x48, 0x8B, 0x10, 0x48, 0x8D, 0x4A }) : 0;
+        DataCall = Bounds ? Call : 0;
+        BoundsCall = Bounds ? Bounds + 10 : 0;
+        HandleIgnited = Bounds ? FindInstruction(Call, Bounds, { 0x4D, 0x8D, 0xA7, -1, -1, 0x00, 0x00 }) : 0;
+        for (const auto& [Site, Target] : Bounds ? DecodedDirectCalls(Attached) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+        {
+            if (Site > Bounds && !Participant)
+            {
+                FindParticipant(Target, Target);
+                const uintptr_t Handle = Participant ? FindInstruction(Site - 0x20, Site, { 0x45, 0x8B, 0x4D, -1 }) : 0;
+                ElementContainerHandleOffset = Handle ? Byte(Handle + 3) : 0;
+            }
+        }
+    }
+
     // mov rcx, (manager); call UpdateFireNeighborData; cmp al, 3 (0x27F7E8D).
     const std::vector<uintptr_t> UpdateCalls = CallsTo(Update, false);
     const bool bUpdateChecked = UpdateCalls.size() == 1 && FunctionStart(UpdateCalls[0]) == Ended && Byte(UpdateCalls[0] + 5) == 0x3C && Byte(UpdateCalls[0] + 6) == 0x03;
@@ -16932,6 +16956,8 @@ bool Finder::ResolveFortCurieFirePropagationLive(FFortCurieFirePropagation& Out)
         NeighborData = NeighborData ? NeighborData : FindInstruction(Update, UpdateEnd, { 0x49, 0x8D, 0xB5, -1, -1, 0x00, 0x00 });
         // 16.10 (UpdateFireNeighborData 0x46DD118, the interact's function 0x46C74CC) takes both into r14.
         NeighborData = NeighborData ? NeighborData : FindInstruction(Update, UpdateEnd, { 0x4D, 0x8D, 0xB5, -1, -1, 0x00, 0x00 });
+        // 16.30 (UpdateFireNeighborData 0x2EA3370, the interact's function 0x49000F8): lea rsi, [r14+0B0h].
+        NeighborData = NeighborData || !HandleIgnited ? NeighborData : FindInstruction(Update, UpdateEnd, { 0x49, 0x8D, 0xB6, -1, -1, 0x00, 0x00 });
         for (const auto& [Site, Function] : DecodedDirectCalls(Update))
         {
             const uintptr_t End = FunctionEnd(Function);
@@ -16947,7 +16973,8 @@ bool Finder::ResolveFortCurieFirePropagationLive(FFortCurieFirePropagation& Out)
                     Pending = Interacts;
                     ++Found;
                     // 16.20 (0x48343B8): mov r8, r12 (the neighbour); lea rdx, [rbp-40h]; mov rcx, rbx; call (0x48344B6); cmp [rbp-40h], esi.
-                    const uintptr_t Handle = LaterIgnited ? FindInstruction(Function, Lea, { 0x4D, 0x8B, 0xC4, 0x48, 0x8D, 0x55, -1, 0x48, 0x8B, 0xCB, 0xE8, -1, -1, -1, -1, 0x39, 0x75, -1, 0x0F, 0x84 }) : 0;
+                    // 16.30 (0x49001F6) has the same.
+                    const uintptr_t Handle = LaterIgnited || HandleIgnited ? FindInstruction(Function, Lea, { 0x4D, 0x8B, 0xC4, 0x48, 0x8D, 0x55, -1, 0x48, 0x8B, 0xCB, 0xE8, -1, -1, -1, -1, 0x39, 0x75, -1, 0x0F, 0x84 }) : 0;
                     FindOrCreateHandle = Handle ? RelativeTarget(Handle + 10, 1, 5) : 0;
                 }
             }
@@ -16956,10 +16983,17 @@ bool Finder::ResolveFortCurieFirePropagationLive(FFortCurieFirePropagation& Out)
     }
 
     const std::vector<uintptr_t> AddCalls = CallsTo(AddArea, false);
-    const std::vector<uintptr_t> RemoveCalls = CallsTo(RemoveArea, false);
+    std::vector<uintptr_t> RemoveCalls = CallsTo(RemoveArea, false);
+    if (RemoveCalls.size() == 1)
+    {
+        // 16.30: ExtinguishGrassInBounds (0x490337F) gets there through a function of the spatial manager's that only adds the grid's
+        // offset (0x490A904: add rcx, 2A8h; jmp).
+        RemoveCalls = CallsTo(RemoveArea, true);
+    }
     const auto Offset = [](uintptr_t Lea) { return Lea ? static_cast<ptrdiff_t>(*reinterpret_cast<const int32_t*>(Lea + 3)) : 0; };
-    const ptrdiff_t IgnitedOffset = LaterIgnited ? *reinterpret_cast<const int32_t*>(LaterIgnited + 4) : Offset(Ignited);
-    if (!DataCall || !BoundsCall || !IsInText(Participant) || !Pending || AddCalls.size() != 1 || RemoveCalls.size() != 2 || Offset(NeighborData) <= 0 || (LaterIgnited && !IsInText(FindOrCreateHandle))
+    const ptrdiff_t IgnitedOffset = LaterIgnited ? *reinterpret_cast<const int32_t*>(LaterIgnited + 4) : Offset(HandleIgnited ? HandleIgnited : Ignited);
+    if (!DataCall || !BoundsCall || !IsInText(Participant) || !Pending || AddCalls.size() != 1 || RemoveCalls.size() != 2 || Offset(NeighborData) <= 0 || ((LaterIgnited || HandleIgnited) && !IsInText(FindOrCreateHandle))
+        || (HandleIgnited && !ElementContainerHandleOffset)
         || IgnitedOffset != Offset(NeighborData) + static_cast<ptrdiff_t>(sizeof(TMap<int32_t, int32_t>)) || Offset(Pending) <= IgnitedOffset)
     {
         Log::Error(L"Finder: the fire propagation manager's parts are not all found (propagation data {}, fire bounds {}, IsCurieParticipant {}, {} new areas (1 expected), {} removed (2), {} interacts without "
@@ -16980,6 +17014,7 @@ bool Finder::ResolveFortCurieFirePropagationLive(FFortCurieFirePropagation& Out)
     Out.NeighborDataOffset = Offset(NeighborData);
     Out.IgnitedNeighborsOffset = IgnitedOffset;
     Out.FindOrCreateContainerHandle = reinterpret_cast<void*>(FindOrCreateHandle);
+    Out.ElementContainerHandleOffset = ElementContainerHandleOffset;
     Out.PendingInteractsOffset = Offset(Pending);
     Log::Info(L"Finder: UFortCurieFirePropagationManager::NotifyFireAttached 0x{:X} looks its fire up at 0x{:X} and its bounds at 0x{:X}, UpdateFireNeighborData is 0x{:X} (interact slot 0x{:X}), IsCurieParticipant 0x{:X}, "
         L"GetFirePropagationFuelCost 0x{:X}; burning grass starts at 0x{:X} and ends at 0x{:X} and 0x{:X}; members +0x{:X}, +0x{:X}, +0x{:X}", Attached - ImageBase(), DataCall - ImageBase(),

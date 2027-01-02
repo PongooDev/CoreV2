@@ -35,11 +35,16 @@ public:
     float LastPropagationTime = 0.0f;
     TSet<FObjectKey> PropagatedNeighbors;
     TSet<FObjectKey> ExtinguishedNeighbors;
+    // 16.30 on: a TMap<int32_t, int32_t> by the neighbour's container handle (TakeInteractHandle).
     TMap<FObjectKey, int32_t> NeighborToInteractHandleMap;
     TSharedPtr<FFortCurieFirePropagationData> PropagationData;
     TArray<AActor*> AvailablePropagationNeighbors;
+
+    // The interact the fire began with the neighbour, no longer in the map; 0 when there is none. Core's.
+    int32_t TakeInteractHandle(const FObjectKey& Neighbor, int32_t NeighborContainerHandle);
 };
 static_assert(sizeof(FFortCurieActorFireEntry) == 0x118);
+static_assert(sizeof(TMap<FObjectKey, int32_t>) == sizeof(TMap<int32_t, int32_t>));
 
 struct FFortCurieFirePropagationManagerTickFunction : public FTickFunction
 {
@@ -67,7 +72,8 @@ public:
     static bool OwnsGrass();
     static void HookCalls();
     TArray<FFortCurieActorFireEntry>& GetActiveActorFires();
-    void NotifyBuildingBeganActorFireOverlap(ABuildingActor* Building, AActor* ElementSource, const TSharedPtr<FFortCurieFirePropagationData>& PropagationData);
+    // SourceContainerHandle: 16.30 on (0x2EA27B0 takes it before the fire's data), 0 before.
+    void NotifyBuildingBeganActorFireOverlap(ABuildingActor* Building, AActor* ElementSource, int32_t SourceContainerHandle, const TSharedPtr<FFortCurieFirePropagationData>& PropagationData);
     void NotifyBuildingBeganLandscapeFireOverlap(ABuildingActor* Building, int32_t ElementSource, const FGameplayTag& FireTag, const TSharedPtr<FFortCurieFirePropagationData>& PropagationData);
     void NotifyBuildingEndedLandscapeFireOverlap(ABuildingActor* Building, int32_t ElementSource, const FGameplayTag& FireTag);
 

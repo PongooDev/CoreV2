@@ -139,13 +139,36 @@ TArray<FFortCurieActorFireEntry>& UFortCurieFirePropagationManager::GetActiveAct
     return *reinterpret_cast<TArray<FFortCurieActorFireEntry>*>(reinterpret_cast<uint8_t*>(this) + Offset);
 }
 
+int32_t FFortCurieActorFireEntry::TakeInteractHandle(const FObjectKey& Neighbor, int32_t NeighborContainerHandle)
+{
+    int32_t TakenHandle = 0;
+    const auto Take = [&TakenHandle](auto& HandleMap, const auto& Key)
+    {
+        if (const int32_t* const InteractHandle = HandleMap.Find(Key))
+        {
+            TakenHandle = *InteractHandle;
+            HandleMap.Remove(Key);
+        }
+    };
+    if (FirePropagation.ElementContainerHandleOffset)
+    {
+        Take(reinterpret_cast<TMap<int32_t, int32_t>&>(NeighborToInteractHandleMap), NeighborContainerHandle);
+    }
+    else
+    {
+        Take(NeighborToInteractHandleMap, Neighbor);
+    }
+    return TakenHandle;
+}
+
 bool UFortCurieFirePropagationManager::DoesActorRegisterWithStructuralGrid(const AActor* Actor)
 {
     const ABuildingSMActor* const Building = Cast<ABuildingSMActor>(const_cast<AActor*>(Actor));
     return Building && Building->bRegisterWithStructuralGrid && !Building->bIsForPreviewing;
 }
 
-void UFortCurieFirePropagationManager::NotifyBuildingBeganActorFireOverlap(ABuildingActor* Building, AActor* ElementSource, const TSharedPtr<FFortCurieFirePropagationData>& PropagationData)
+void UFortCurieFirePropagationManager::NotifyBuildingBeganActorFireOverlap(ABuildingActor* Building, AActor* ElementSource, int32_t SourceContainerHandle,
+    const TSharedPtr<FFortCurieFirePropagationData>& PropagationData)
 {
 #if WITH_SERVER_CODE
     uint8_t EntityType = 0;
@@ -156,8 +179,13 @@ void UFortCurieFirePropagationManager::NotifyBuildingBeganActorFireOverlap(ABuil
         return;
     }
     using FUpdateFireNeighborData = uint8_t (*)(UFortCurieFirePropagationManager*, AActor*, AActor*, bool, bool);
+    // 16.30 on (0x2EA3370): the source's container too, which the neighbour's entry keeps instead of the actor.
+    using FUpdateContainerFireNeighborData = uint8_t (*)(UFortCurieFirePropagationManager*, AActor*, AActor*, int32_t, bool, bool);
     const bool bStructural = DoesActorRegisterWithStructuralGrid(ElementSource) && DoesActorRegisterWithStructuralGrid(Building);
-    if (!reinterpret_cast<FUpdateFireNeighborData>(FirePropagation.UpdateFireNeighborData)(this, Building, ElementSource, true, bStructural))
+    const uint8_t Update = FirePropagation.ElementContainerHandleOffset
+        ? reinterpret_cast<FUpdateContainerFireNeighborData>(FirePropagation.UpdateFireNeighborData)(this, Building, ElementSource, SourceContainerHandle, true, bStructural)
+        : reinterpret_cast<FUpdateFireNeighborData>(FirePropagation.UpdateFireNeighborData)(this, Building, ElementSource, true, bStructural);
+    if (!Update)
     {
         return;
     }
@@ -332,16 +360,15 @@ void UFortCurieFirePropagationManager::NotifyBuildingEndedLandscapeFireOverlap(A
         return;
     }
     const float FuelCost = GetFirePropagationFuelCost(this, EntityType, EntityTag);
+    const int32_t ContainerHandle = FirePropagation.ElementContainerHandleOffset ? FindOrCreateContainerHandle(GetFortCurieManager(this), Building) : 0;
     for (int32_t Index = 0; Index < GetActiveActorFires().Num(); ++Index)
     {
         FFortCurieActorFireEntry& Fire = GetActiveActorFires()[Index];
-        const int32_t* const InteractHandle = Fire.PropagatedNeighbors.Contains(BuildingKey) && !Fire.ExtinguishedNeighbors.Contains(BuildingKey) ? Fire.NeighborToInteractHandleMap.Find(BuildingKey) : nullptr;
-        if (!InteractHandle)
+        const int32_t EndedHandle = Fire.PropagatedNeighbors.Contains(BuildingKey) && !Fire.ExtinguishedNeighbors.Contains(BuildingKey) ? Fire.TakeInteractHandle(BuildingKey, ContainerHandle) : 0;
+        if (!EndedHandle)
         {
             continue;
         }
-        const int32_t EndedHandle = *InteractHandle;
-        Fire.NeighborToInteractHandleMap.Remove(BuildingKey);
         Fire.PropagatedNeighbors.Remove(BuildingKey);
         if (Fire.PropagationData.IsValid())
         {
@@ -355,7 +382,8 @@ void UFortCurieFirePropagationManager::NotifyBuildingEndedLandscapeFireOverlap(A
 #if WITH_SERVER_CODE
 // The end of 21.40's NotifyCurieElementAttached: what is attached to the burning actor, then every building in its fire's
 // bounds, each once.
-static void NotifyBuildingsAroundFire(UFortCurieFirePropagationManager* Manager, AActor* ElementSource, const FBox& FireBounds, const TSharedPtr<FFortCurieFirePropagationData>& PropagationData)
+static void NotifyBuildingsAroundFire(UFortCurieFirePropagationManager* Manager, AActor* ElementSource, int32_t SourceContainerHandle, const FBox& FireBounds,
+    const TSharedPtr<FFortCurieFirePropagationData>& PropagationData)
 {
     TArray<AActor*> NeighboringBuildings;
     if (const ABuildingSMActor* const Building = Cast<ABuildingSMActor>(ElementSource))
@@ -372,12 +400,14 @@ static void NotifyBuildingsAroundFire(UFortCurieFirePropagationManager* Manager,
     }
     for (AActor* const Neighbor : NeighboringBuildings)
     {
-        Manager->NotifyBuildingBeganActorFireOverlap(Cast<ABuildingActor>(Neighbor), ElementSource, PropagationData);
+        Manager->NotifyBuildingBeganActorFireOverlap(Cast<ABuildingActor>(Neighbor), ElementSource, SourceContainerHandle, PropagationData);
     }
 }
 
 // The data NotifyFireAttached looked up, until it asks for the bounds of the actor that burns with it.
 static TSharedPtr<FFortCurieFirePropagationData> AttachedPropagationData;
+// 16.30 on: the container of that fire.
+static int32_t AttachedContainerHandle = 0;
 #endif
 
 void UFortCurieFirePropagationManager::HookCalls()
@@ -446,6 +476,8 @@ void UFortCurieFirePropagationManager::HookCalls()
     {
         reinterpret_cast<FGetContainerPropagationDataFunction>(GetPropagationData)(ElementContainer, FireTag, Captures);
         AttachedPropagationData = *Captures->PropagationData;
+        AttachedContainerHandle = FirePropagation.ElementContainerHandleOffset
+            ? *reinterpret_cast<const int32_t*>(reinterpret_cast<const uint8_t*>(ElementContainer) + FirePropagation.ElementContainerHandleOffset) : 0;
     };
     const auto GetFireBoundsCall = +[](UFortCurieFirePropagationManager* Manager, FBox* OutBounds, AActor* Actor)
     {
@@ -454,7 +486,7 @@ void UFortCurieFirePropagationManager::HookCalls()
         const TSharedPtr<FFortCurieFirePropagationData> PropagationData = MoveTemp(AttachedPropagationData);
         AttachedPropagationData = nullptr;
         const FBox FireBounds = *OutBounds;
-        NotifyBuildingsAroundFire(Manager, Actor, FireBounds, PropagationData);
+        NotifyBuildingsAroundFire(Manager, Actor, AttachedContainerHandle, FireBounds, PropagationData);
         return Result;
     };
     // IgniteGrassGridCell: 21.40 asks for the buildings in the area right after it.

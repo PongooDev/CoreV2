@@ -11112,7 +11112,10 @@ bool Finder::ResolveZoneEndLive(ptrdiff_t MissionInfoOffset, ptrdiff_t ZoneFinis
     int32_t GameStateIndex = -1;
     for (const auto* Patterns : { &WithState, &OnRepOnly })
     {
-        for (void** VTable : { GameStateVTable, BaseGameStateVTable })
+        // 16.30 (CL-16163563): the zone override (slot 0xF9, 0x4996D58) has no such call and the search ran past the zone's table, into
+        // the next class's 0xF9 (taken as 0x26F, 0x4996C44). The base class's own is asked first there.
+        const bool bBaseFirst = Finder::HasColdPieces();
+        for (void** VTable : { bBaseFirst ? BaseGameStateVTable : GameStateVTable, bBaseFirst ? GameStateVTable : BaseGameStateVTable })
         {
             GameStateIndex = OnRepIndex >= 0 && GameStateIndex < 0 ? FirstEntryContaining(VTable, *Patterns, Contains, AnyEntry) : GameStateIndex;
         }

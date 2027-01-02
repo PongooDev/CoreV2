@@ -16906,14 +16906,30 @@ static void WPQuests(UWorld* World, const wchar_t* When)
 }
 #include "FortAthenaMutator_Daybreak.h"
 #include "DaybreakLevelExit.h"
+#include "DaybreakPlayerComponent.h"
+#include "Athena/Mutators/FortAthenaMutator_AdHocSquads.h"
 #include "Player/FortControllerComponent_InventoryService.h"
 #include "Items/FortPickup.h"
 #include "DaybreakVehiclePartReplacementComponent.h"
 static FString DBLoc(const AActor* A) { const FVector V = A->GetTransform().Translation; return FString::Printf(L"%.0f %.0f %.0f", V.X, V.Y, V.Z); }
 static FString DBList(const TArray<AActor*>& L, int32_t Max = 3) { FString S = FString::Printf(L"%d", L.Num()); for (int32_t I = 0; I < L.Num() && I < Max; ++I) S += L[I] ? FString::Printf(L" [%s %s]", *NameOf(reinterpret_cast<UObject*>(L[I])), *DBLoc(L[I])) : FString(L" null"); return S; }
 static bool DBBool(AActor* Actor, const wchar_t* Name) { UProperty* const P = reinterpret_cast<UObject*>(Actor)->GetClass()->FindPropertyByName(FName(Name, FNAME_Find)); return P && *(reinterpret_cast<const uint8_t*>(Actor) + P->GetOffset_ForInternal()); }
+static void DBSquads(UWorld* World, AFortPlayerControllerAthena* PA, AFortPlayerControllerAthena* PB, int32_t What)
+{
+    const TArray<AActor*> Ms = UGameplayStatics::GetAllActorsOfClass(World, AFortAthenaMutator_AdHocSquads::StaticClass()); AFortPlayerStateAthena* const SA = SM1StateOf(PA); AFortPlayerStateAthena* const SB = SM1StateOf(PB);
+    if (!Ms.Num() || !SA || !SB) { SM1LOG("DB squads %d: %d mutators, players %d %d", What, Ms.Num(), SA ? 1 : 0, SB ? 1 : 0); return; }
+    UObject* const O = reinterpret_cast<UObject*>(Ms[0]);
+    if (What == 1) { Reflection::FParams P(O->FindFunction(FName(L"PlayerInitiatedSquadInvite"))); P.Set(L"InFortPlayerPawn", reinterpret_cast<AFortPlayerPawn*>(SM1PawnOf(PA))); P.Call(O); SM1LOG("DB invite: %d", P.Take<bool>(L"ReturnValue") ? 1 : 0); }
+    if (What == 2) { Reflection::FParams P(O->FindFunction(FName(L"SquadUpPlayers"))); P.Set(L"SquadUpInstigatorPlayerController", reinterpret_cast<AController*>(PA)); P.Set(L"SquadUpFollowerPlayerController", reinterpret_cast<AController*>(PB)); P.Call(O); SM1LOG("DB squad up: %d, result %d, squad %d", P.Take<bool>(L"ReturnValue") ? 1 : 0, P.Take<uint8_t>(L"OutSquadUpResult"), P.Take<uint8_t>(L"OutNewSharedSquad")); }
+    if (What == 3) { Reflection::FParams P(O->FindFunction(FName(L"PlayerSquadInviteEnded"))); P.Set(L"PlayerStateInviting", SA); P.Set(L"InviteEndedReason", static_cast<uint8_t>(2)); P.Call(O); }
+    if (What == 4) { Reflection::FParams P(O->FindFunction(FName(L"HavePlayerLeaveAdHocSquad"))); P.Set(L"LeavingPlayerController", PB); P.Set(L"LeaveReason", static_cast<uint8_t>(0)); P.Call(O); }
+    TStructArray<FAdHocSquad_InviteData>& Invites = reinterpret_cast<AFortAthenaMutator_AdHocSquads*>(Ms[0])->InviteDataArray.Entries;
+    SM1LOG("DB squads %d: A team %d squad %d, B team %d squad %d; %d invites, the first %d; pawns %d %d", What, static_cast<int32_t>(static_cast<uint8_t>(SA->TeamIndex)), static_cast<int32_t>(static_cast<uint8_t>(SA->SquadId)), static_cast<int32_t>(static_cast<uint8_t>(SB->TeamIndex)),
+        static_cast<int32_t>(static_cast<uint8_t>(SB->SquadId)), Invites.Num(), Invites.Num() ? static_cast<int32_t>(static_cast<uint8_t>(Invites[0].InviteStatus)) : -1, SM1PawnOf(PA) ? 1 : 0, SM1PawnOf(PB) ? 1 : 0);
+}
 static void WPTick(UWorld* World)
 {
+    static int32_t BStep = 0, Squads = 0;
     static int32_t T = 0, Step = 0, Next = 0, Shots = 0, Part = 0; static FWeakObjectPtr Heli, Altar;
     AFortGameModeAthena* const GameMode = Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(World->GetAuthGameMode()));
     AFortGameStateAthena* const GameState = Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState()));
@@ -16927,8 +16943,17 @@ static void WPTick(UWorld* World)
             Pawn && Pawn->GetVehicleActor() ? L" in a vehicle" : L"", State ? static_cast<int32_t>(State->Place) : -1, State ? static_cast<int32_t>(static_cast<uint8_t>(State->TeamIndex)) : -1, static_cast<const TArray<AFortPlayerControllerAthena*>&>(GameMode->AlivePlayers).Num());
         if (M && T % 60 == 0) for (int32_t Type = 0; Type < 10; ++Type) SM1LOG("DB  type %d: %s", Type, *DBList(M->GetGameplayActors(static_cast<EDaybreakGameplayActorType>(Type)), 2));
     }
+    FSM1Account& B = SM1Accounts[1]; AFortPlayerControllerAthena* const PB = SM1ControllerOf(B); if (PB && PB->IsDisconnecting()) PB->bIsDisconnecting = false; AFortPlayerPawnAthena* const PawnB = SM1PawnOf(PB);
+    if (BStep == 0 && Step == 2) { const wchar_t* const Found = wcsstr(GetCommandLineW(), B.Option); B.Id = Found ? FString(Found + wcslen(B.Option)).Left(32) : FString(); SM1Login(World, GameMode, B); BStep = 1; }
+    else if (BStep == 1 && PB && T % 6 == 0) { SM1Rpc(reinterpret_cast<UObject*>(PB), L"ServerSetClientHasFinishedLoading", [](Reflection::FParams& P) { return P.Set(L"bInHasFinishedLoading", true); }); SM1Rpc(reinterpret_cast<UObject*>(PB), L"ServerLoadingScreenDropped", NCAny); SM1Rpc(reinterpret_cast<UObject*>(PB), L"ServerReadyToStartMatch", NCAny); BStep = 2; }
+    else if (BStep == 2 && PawnB) { SM1Rpc(reinterpret_cast<UObject*>(PB), L"ServerAcknowledgePossession", [&](Reflection::FParams& Q) { return Q.Set(L"P", reinterpret_cast<APawn*>(PawnB)); }); SM1Rpc(reinterpret_cast<UObject*>(PB), L"ServerClientPawnLoaded", [](Reflection::FParams& Q) { return Q.Set(L"bIsPawnLoaded", true); }); NCWalk(PawnB); BStep = 3; }
     switch (Step)
     {
+    case 9:
+        if (!M || static_cast<uint8_t>(M->DaybreakPhase) != 2 || !Pawn) return;
+        if (++Shots < 40) return;
+        if (UDaybreakPlayerComponent* const C = Squads == 0 ? UDaybreakPlayerComponent::FindFor(reinterpret_cast<AController*>(PA)) : nullptr) { SM1LOG("DB intro: fail-safe timer %d", C->IntroEndFailSafeTimerHandle.IsValid() ? 1 : 0); SM1Rpc(reinterpret_cast<UObject*>(C), L"ServerOnIntroFinished", NCAny); SM1LOG("DB intro finished: fail-safe timer %d", C->IntroEndFailSafeTimerHandle.IsValid() ? 1 : 0); }
+        DBSquads(World, PA, PB, Squads); Next = T + 4; if (++Squads > 5) { Step = 10; Shots = 0; } return;
     case 0:
         if (T < 10 || !GameState->GetCurrentPlaylist() || (AFortGameStateAthena::HasPlaylistDataLoadState() && !GameState->bPlaylistDataIsLoaded)) return;
         { const wchar_t* const Found = wcsstr(GetCommandLineW(), A.Option); A.Id = Found ? FString(Found + wcslen(A.Option)).Left(32) : FString(); SM1Login(World, GameMode, A); } Step = 1; Next = T + 6; return;
@@ -16938,7 +16963,7 @@ static void WPTick(UWorld* World)
     case 2:
         if (!Pawn) { if (T > 400) { SM1LOG("DB no pawn"); Step = 99; } return; }
         SM1Rpc(reinterpret_cast<UObject*>(PA), L"ServerAcknowledgePossession", [&](Reflection::FParams& Q) { return Q.Set(L"P", reinterpret_cast<APawn*>(Pawn)); }); SM1Rpc(reinterpret_cast<UObject*>(PA), L"ServerClientPawnLoaded", [](Reflection::FParams& Q) { return Q.Set(L"bIsPawnLoaded", true); }); NCWalk(Pawn); Next = T + 6;
-        SM1LOG("DB playlist %s at %s", *NameOf(reinterpret_cast<UObject*>(GameState->GetCurrentPlaylist())), *NCAt(FWeakObjectPtr(reinterpret_cast<UObject*>(Pawn)))); Step = NameOf(reinterpret_cast<UObject*>(GameState->GetCurrentPlaylist())).Contains(L"Daybreak") ? 10 : 50; return;
+        SM1LOG("DB playlist %s at %s", *NameOf(reinterpret_cast<UObject*>(GameState->GetCurrentPlaylist())), *NCAt(FWeakObjectPtr(reinterpret_cast<UObject*>(Pawn)))); Step = NameOf(reinterpret_cast<UObject*>(GameState->GetCurrentPlaylist())).Contains(L"Daybreak") ? 9 : 50; return;
     case 10:
     {
         if (!M || static_cast<uint8_t>(M->DaybreakPhase) != 2 || !Pawn) return;

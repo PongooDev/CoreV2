@@ -3092,7 +3092,14 @@ void AFortMinigame::HookClassSlotNatives()
             FindSetDefault(Target);
         }
     }
+    // 16.30 (CL-16163563 0x4AB14D3) calls it through a jump (0x4AA2170), the respawn (0x4AAFBAD) doesn't.
+    const uintptr_t DefaultJump = SetDefault && Finder::HasColdPieces() && *reinterpret_cast<const uint8_t*>(SetDefault) == 0xE9 ? SetDefault : 0;
+    SetDefault = DefaultJump ? Finder::RelativeTarget(DefaultJump, 1, 5) : SetDefault;
     auto DefaultCalls = SetDefault ? Finder::CallsTo(SetDefault, false) : decltype(Finder::CallsTo(0, false))();
+    for (const uintptr_t Call : DefaultJump ? Finder::CallsTo(DefaultJump, false) : decltype(Finder::CallsTo(0, false))())
+    {
+        DefaultCalls.push_back(Call);
+    }
     // 16.00 (CL-15685441) folds GetDefaultClassSlot into it (0x47AC134): that exec (0x4DCEFE4) calls it for the slot and keeps the build's.
     if (Finder::HasColdPieces())
     {

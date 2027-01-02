@@ -12,6 +12,7 @@
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortPlaylistAthena.h"
 #include "Athena/Mutators/FortAthenaMutator_BasicLimitedLives.h"
+#include "Athena/Mutators/FortAthenaMutator_AdHocSquads.h"
 #include "Athena/Mutators/FortAthenaMutator_ExternalEmote.h"
 #include "Athena/Mutators/FortAthenaMutator_PerkSystemMutator.h"
 #include "Athena/Mutators/FortAthenaMutator_RespawnAndSpectateSelect.h"
@@ -892,7 +893,7 @@ APlayerController* AFortGameModeZone::Login(UPlayer* NewPlayer, ENetRole InRemot
     // its emote component (12.41); Joy Ride's and Rags to Riches' mutators their own (13.40), Marvel Standoff's their lives (14.10),
     // Marvel Takeover's respawn choice its component and option (14.20), Midas' Revenge's
     // its status and pickup components (14.40), Mando's Bounty its component and marks (15.30), Bodyguard its component (15.50),
-    // Comeback its rarity (16.20).
+    // Comeback its rarity (16.20), the squads made during a match their component (16.40).
     if (FortPlayerController && Cast<AFortGameModeAthena>(reinterpret_cast<UObject*>(this)))
     {
         AFortAthenaMutator_PerkSystemMutator::HandleInitNewPlayerForAll(FortPlayerController);
@@ -901,6 +902,7 @@ APlayerController* AFortGameModeZone::Login(UPlayer* NewPlayer, ENetRole InRemot
         AFortAthenaMutator_Titanium::HandleInitNewPlayerForAll(FortPlayerController);
         AFortAthenaMutator_ArsenicCore::HandleInitNewPlayerForAll(FortPlayerController);
         AFortAthenaMutator_Daybreak::HandleInitNewPlayerForAll(FortPlayerController);
+        AFortAthenaMutator_AdHocSquads::HandleInitNewPlayerForAll(FortPlayerController);
         AFortAthenaMutator_Vendetta::HandleInitNewPlayerForAll(FortPlayerController);
         AFortAthenaMutator_Bodyguard::HandleInitNewPlayerForAll(FortPlayerController);
         AFortAthenaMutator_Rebirth::HandleInitNewPlayerForAll(FortPlayerController);

@@ -103,6 +103,7 @@ public:
     DefineUProperty(uint8_t, DaybreakPhase)
     DefineUStructProperty(FFortSquadStartSearchParamData, SpawnLocationsSearchParam)
     DefineUStructProperty(FScalableFloat, bAllowDBNORevivalByAnyPlayer)
+    DefineUStructProperty(FScalableFloat, bShouldPlayIntro)
     DefineUProperty(bool, bAllowDBNORevivalByAnyPlayerRuntime)
     DefineUProperty(FGameplayTag, PrimaryEQSActorSpawnerMutatorTag)
     DefineUProperty(FName, FinalStartupEQSGameplayActorSpawnPhaseNameId)
@@ -110,6 +111,7 @@ public:
     DefineUProperty(FScriptMap, GameplayActorTypeIdentifyingTagMap)
     DefineUStructArrayProperty(FDaybreakEQSActorSpawnerData, EQSActorSpawnerDataInOrder)
     DefineUProperty(UClass*, LevelExitVehiclePartsItemDefinitionClass)
+    DefineUProperty(FGameplayTag, AccoladeTagPlayerJoinedAnAdHocSquad)
     DefineUProperty(FGameplayTag, AccoladeTagLevelExitVehiclePartInstalled)
     DefineUProperty(FGameplayTag, AccoladeTagWonGameByExitingLevel)
     DefineUProperty(AActor*, EQSActorSpawnerMutator)
@@ -143,6 +145,9 @@ public:
     void HandleLevelExitVehiclePartAdded(UObject* PartReplacementComponent, AActor* PlayerStateThatAddedPart, UObject* ItemDefinitionPartAdded, UClass* ActorClassPartAdded, int32_t NumberOfPartsStillNeeded);
     void HandlePawnInLevelExitVehicleChanged(AActor* Vehicle, AFortPlayerPawn* PlayerPawn, bool bEntered);
     ADaybreakLevelExit* ActivateDistantLevelExit(const FVector& Location);
+    void HandlePlayerJoinedAdHocSquad(AFortPlayerStateAthena* PlayerState, uint8_t PreviousSquadId, uint8_t NewSquadId);
+    // Core's.
+    bool ShouldPlayIntro() const;
     // Core's name: Vehicle has reached LevelExit, and everyone in it has escaped.
     void HandleLevelExitVehicleEscaped(AActor* Vehicle, ADaybreakLevelExit* LevelExit);
 

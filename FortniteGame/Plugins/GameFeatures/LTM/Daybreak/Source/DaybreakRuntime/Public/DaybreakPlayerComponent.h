@@ -1,8 +1,11 @@
 #pragma once
 
+#include "Engine/EngineTypes.h"
+#include "GameplayEffect.h"
 #include "Internationalization/Text.h"
 #include "Player/FortControllerComponent_Aircraft.h"
 #include "Reflection.h"
+#include "UObject/Stack.h"
 
 class AController;
 class AFortAthenaMutator_Daybreak;
@@ -16,6 +19,10 @@ class UDaybreakPlayerComponent : public UFortControllerComponent
 {
     DefineUnrealClass(UDaybreakPlayerComponent, DaybreakRuntime)
     DefineUFunction(ClientArrivedAtStartingLocation)
+    DefineUFunction(ClientHideHud)
+    DefineUFunction(ClientPlayIntroMontage)
+    DefineUFunction(ClientSpawnIntroCamera)
+    DefineUFunction(ServerOnIntroFinished)
 
 public:
     DefineUProperty(FText, TeleportHUDReasonText)
@@ -24,6 +31,8 @@ public:
     DefineUProperty(bool, bTeleportingToSpawnLocation)
     // Replicated: when the player escaped, 0 before.
     DefineUProperty(float, PlayerExitReachedTime)
+    DefineUProperty(FTimerHandle, IntroEndFailSafeTimerHandle)
+    DefineUStructProperty(FScalableFloat, MaxTimeAlottedForIntro)
 
     static bool IsAvailable()
     {
@@ -37,4 +46,16 @@ public:
     void TeleportToSpawnLocation(const FVector& Location, const FRotator& Rotation);
     void OnArrivedAtSpawnLocation(const FVector& Location, const FRotator& Rotation);
     void SetPlayerExitReachedTime(float CurrentMatchTime);
+
+    void ClientHideHud(bool bInHideHud);
+    void ClientPlayIntroMontage(bool bInPlayMontage);
+    void ServerOnIntroFinished_Implementation();
+    void OnMaxTimeForIntroExpired();
+    static void HookNatives();
+
+private:
+    DECLARE_FUNCTION(execServerOnIntroFinished);
+    static bool HasIntro();
+    // Core's.
+    void StartIntro();
 };

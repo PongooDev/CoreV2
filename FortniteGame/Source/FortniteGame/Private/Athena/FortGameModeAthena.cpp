@@ -144,6 +144,7 @@
 #include "FortAthenaMutator_Bodyguard.h"
 #include "FortAthenaMutator_CobaltHighTower.h"
 #include "FortAthenaMutator_Daybreak.h"
+#include "Athena/Mutators/FortAthenaMutator_AdHocSquads.h"
 #endif
 
 #if WITH_SERVER_CODE
@@ -5185,7 +5186,9 @@ static void CheckTeamSwitches(AFortGameModeAthena* GameMode)
         }
 #if WITH_SERVER_CODE
         // 14.40's Midas' Revenge: a Shadow changes teams and stays in its squad, which is placed and wins together.
-        if (UArsenicCorePlayerComponent::FindFor(Cast<AController>(reinterpret_cast<UObject*>(State->GetOwner()))))
+        // 16.40's ad hoc squads give the player its team and squad together.
+        AController* const StateController = Cast<AController>(reinterpret_cast<UObject*>(State->GetOwner()));
+        if (UArsenicCorePlayerComponent::FindFor(StateController) || UFortControllerComponent_AdHocSquads::FindFor(StateController))
         {
             continue;
         }

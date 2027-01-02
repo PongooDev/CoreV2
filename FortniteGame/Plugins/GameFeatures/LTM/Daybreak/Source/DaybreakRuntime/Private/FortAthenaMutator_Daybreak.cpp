@@ -15,6 +15,7 @@
 #include "EnvironmentQuery/EnvQueryInstanceBlueprintWrapper.h"
 #include "EnvQueryContext_Daybreak.h"
 #include "Finder.h"
+#include "Athena/Mutators/FortAthenaMutator_AdHocSquads.h"
 #include "FortAthenaMutator_ArsenicCore.h"
 #include "GameFramework/Controller.h"
 #include "GameFramework/GameStateBase.h"
@@ -600,6 +601,7 @@ void AFortAthenaMutator_Daybreak::HandleLevelExitVehicleDestroyed(AActor* InVehi
             Params.Call(this);
         }
     }
+    CheckMatchEnd();
 #endif
 }
 
@@ -656,6 +658,23 @@ void AFortAthenaMutator_Daybreak::HandlePawnInLevelExitVehicleChanged(AActor* Ve
     }
     LevelExitVehicleDataList.MarkItemDirty(*Data);
     ForceNetUpdate();
+#endif
+}
+
+bool AFortAthenaMutator_Daybreak::ShouldPlayIntro() const
+{
+    return Member_bShouldPlayIntro.IsAvailable() && bShouldPlayIntro.GetValueAtLevel(0.0f) > 0.0f;
+}
+
+// 16.40's UFunction of this name is empty and nothing calls it: the mutator of the squads does, directly.
+void AFortAthenaMutator_Daybreak::HandlePlayerJoinedAdHocSquad(AFortPlayerStateAthena* PlayerState, uint8_t PreviousSquadId, uint8_t NewSquadId)
+{
+#if WITH_SERVER_CODE
+    AFortPlayerController* const Controller = PlayerState ? Cast<AFortPlayerController>(reinterpret_cast<UObject*>(PlayerState->GetOwner())) : nullptr;
+    if (Controller && Member_AccoladeTagPlayerJoinedAnAdHocSquad.IsAvailable())
+    {
+        UFortAthenaMutatorUtilities::GrantAccoladeToPlayer(this, AccoladeTagPlayerJoinedAnAdHocSquad, Controller);
+    }
 #endif
 }
 
@@ -766,7 +785,8 @@ void AFortAthenaMutator_Daybreak::RemoveEscapedVehicle(TWeakObjectPtr<AActor> Ve
 #endif
 }
 
-// The match is won one helicopter at a time, and over once nobody is left who could fly one.
+// The match is won one helicopter at a time, and over once nobody is left (EDaybreakMatchEndReason::LastPlayerExited and
+// LastPlayerDied) or no helicopter is (StrandedLastLevelExitVehicleExited and StrandedLastLevelExitVehicleDestroyed).
 void AFortAthenaMutator_Daybreak::CheckMatchEnd()
 {
 #if WITH_SERVER_CODE
@@ -776,9 +796,19 @@ void AFortAthenaMutator_Daybreak::CheckMatchEnd()
         return;
     }
     const TArray<AFortPlayerControllerAthena*>& Alive = GameMode->AlivePlayers;
-    if (Alive.Num() == 0 && MatchOf(this).PlayersAtStart.Num() > 0)
+    const FDaybreakMatch& State = MatchOf(this);
+    TStructArray<FDaybreakLevelExitVehicleData>& Vehicles = LevelExitVehicleDataList.Entries;
+    int32_t VehiclesLeft = 0;
+    for (int32_t Index = 0; Index < Vehicles.Num(); ++Index)
     {
-        UE_LOG(LogDaybreak, Log, TEXT("Impossible Escape: nobody is left on the island, the match is over"));
+        const UObject* const VehicleObject = reinterpret_cast<const UObject*>(static_cast<AActor*>(Vehicles[Index].LevelExitVehicle));
+        VehiclesLeft += VehicleObject && !State.EscapedVehicles.ContainsByPredicate([VehicleObject](const FWeakObjectPtr& Escaped) { return Escaped.Get() == VehicleObject; }) ? 1 : 0;
+    }
+    // None was ever placed: the set-up failed, the players aren't put out for it.
+    const bool bStranded = State.NextVehicleId > 0 && VehiclesLeft == 0;
+    if (State.PlayersAtStart.Num() > 0 && (Alive.Num() == 0 || bStranded))
+    {
+        UE_LOG(LogDaybreak, Log, TEXT("Impossible Escape: %d players and %d helicopters are left on the island, the match is over"), Alive.Num(), VehiclesLeft);
         GameMode->EndMatchForTeams(TArray<uint8_t>());
     }
 #endif
@@ -979,6 +1009,7 @@ void AFortAthenaMutator_Daybreak::HookVTables()
     FindStaticFunction_HandlePawnExitedLevelExitVehicle()->SetNativeFunc(&execHandlePawnExitedLevelExitVehicle);
     FindStaticFunction_ActivateDistantLevelExit()->SetNativeFunc(&execActivateDistantLevelExit);
     ADaybreakLevelExit::HookNatives();
+    UDaybreakPlayerComponent::HookNatives();
     const bool bContexts = UEnvQueryContext_DaybreakGameplayActors::HookVTables();
     const bool bParts = UDaybreakVehiclePartReplacementComponent::HookVTables();
     // The playlists' mutators are Blueprint children, which share the native class's vtable.
@@ -987,5 +1018,6 @@ void AFortAthenaMutator_Daybreak::HookVTables()
     Hooks::SwapVTable(L"AFortAthenaMutator_Daybreak::FortGameModeAthena_CheckWinConditionOnPlayerRemoval", VTable, WinIndex, reinterpret_cast<void*>(&CheckWinConditionOnPlayerRemovalHK), reinterpret_cast<void**>(&DaybreakCheckWinCondition));
     UE_LOG(LogDaybreak, Log, TEXT("Finder: AFortAthenaMutator_Daybreak's server half is stripped, restored (phase slot 0x%X, restart 0x%X, win check 0x%X, spawn locations +0x%X, the actors' context %d, the parts %d)"),
         PhaseIndex, RestartIndex, WinIndex, SpawnTransformsOffset, bContexts ? 1 : 0, bParts ? 1 : 0);
+    AFortAthenaMutator_AdHocSquads::HookVTables(RestartIndex);
 #endif
 }

@@ -2,6 +2,7 @@
 #include "DaybreakPlayerComponent.h"
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/FortPlayerPawnAthena.h"
+#include "Engine/World.h"
 #include "FortAthenaMutator_Daybreak.h"
 #include "GameFramework/Controller.h"
 #include "GameFramework/PlayerController.h"
@@ -10,6 +11,7 @@
 #include "Math/Vector.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
+#include "TimerManager.h"
 #include "UObject/Class.h"
 #include "UObject/WeakObjectPtr.h"
 
@@ -61,11 +63,86 @@ void UDaybreakPlayerComponent::OnArrivedAtSpawnLocation(const FVector& Location,
     {
         // The owning client would learn of the teleport only from its next move's correction.
         PlayerController->ClientSetLocation(Location, Rotation);
-        // Best guess, by its name. Best guess at the intro too (ClientSpawnIntroCamera, ClientPlayIntroMontage,
-        // ClientHideHud): not restored, the player is free to go at once.
+        // Best guess, by its name.
         Reflection::FParams(StaticFunction_ClientArrivedAtStartingLocation()).Call(this);
+        StartIntro();
     }
     UE_LOG(LogDaybreakPlayer, Log, TEXT("Impossible Escape: %s starts at %.0f %.0f %.0f"), *reinterpret_cast<UObject*>(Controller)->GetName(), Location.X, Location.Y, Location.Z);
+#endif
+}
+
+bool UDaybreakPlayerComponent::HasIntro()
+{
+    return Member_IntroEndFailSafeTimerHandle.IsAvailable() && Member_MaxTimeAlottedForIntro.IsAvailable() && FindStaticFunction_ClientHideHud() && FindStaticFunction_ClientPlayIntroMontage()
+        && FindStaticFunction_ClientSpawnIntroCamera() && FindStaticFunction_ServerOnIntroFinished();
+}
+
+void UDaybreakPlayerComponent::ClientHideHud(bool bInHideHud)
+{
+    Reflection::FParams Params(StaticFunction_ClientHideHud());
+    Params.Set(L"bInHideHud", bInHideHud);
+    Params.Call(this);
+}
+
+void UDaybreakPlayerComponent::ClientPlayIntroMontage(bool bInPlayMontage)
+{
+    Reflection::FParams Params(StaticFunction_ClientPlayIntroMontage());
+    Params.Set(L"bInPlayMontage", bInPlayMontage);
+    Params.Call(this);
+}
+
+// The client needs it: with bShouldPlayIntro its camera stays off after a respawn until ClientSpawnIntroCamera has come
+// (16.40 0x3CA31A4, FortGameStateAthena_IsSafeToTurnOnCameraAfterRespawn). The order is a best guess: the montage clears
+// the client's HasIntroCompleted, which the camera's Blueprint sets before its ServerOnIntroFinished.
+void UDaybreakPlayerComponent::StartIntro()
+{
+#if WITH_SERVER_CODE
+    AFortAthenaMutator_Daybreak* const Mutator = AFortAthenaMutator_Daybreak::GetCurrent();
+    if (!HasIntro() || !Mutator || !Mutator->ShouldPlayIntro())
+    {
+        return;
+    }
+    ClientHideHud(true);
+    ClientPlayIntroMontage(true);
+    Reflection::FParams(StaticFunction_ClientSpawnIntroCamera()).Call(this);
+    const float MaxTime = MaxTimeAlottedForIntro.GetValueAtLevel(0.0f);
+    if (MaxTime > 0.0f)
+    {
+        GetWorld()->GetTimerManager().SetTimer(IntroEndFailSafeTimerHandle, FTimerDelegate::CreateUObject(this, &UDaybreakPlayerComponent::OnMaxTimeForIntroExpired), MaxTime, false);
+    }
+#endif
+}
+
+void UDaybreakPlayerComponent::ServerOnIntroFinished_Implementation()
+{
+#if WITH_SERVER_CODE
+    GetWorld()->GetTimerManager().ClearTimer(IntroEndFailSafeTimerHandle);
+    ClientHideHud(false);
+#endif
+}
+
+void UDaybreakPlayerComponent::OnMaxTimeForIntroExpired()
+{
+#if WITH_SERVER_CODE
+    UE_LOG(LogDaybreakPlayer, Log, TEXT("Impossible Escape: %s's intro took too long, it is stopped"), *reinterpret_cast<UObject*>(GetOwner())->GetName());
+    ClientPlayIntroMontage(false);
+    ClientHideHud(false);
+#endif
+}
+
+DEFINE_FUNCTION(UDaybreakPlayerComponent::execServerOnIntroFinished)
+{
+    P_FINISH;
+    static_cast<UDaybreakPlayerComponent*>(Context)->ServerOnIntroFinished_Implementation();
+}
+
+void UDaybreakPlayerComponent::HookNatives()
+{
+#if WITH_SERVER_CODE
+    if (HasIntro())
+    {
+        FindStaticFunction_ServerOnIntroFinished()->SetNativeFunc(&execServerOnIntroFinished);
+    }
 #endif
 }
 

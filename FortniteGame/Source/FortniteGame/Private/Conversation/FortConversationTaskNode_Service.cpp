@@ -32,6 +32,7 @@
 #include "Math/UnrealMathUtility.h"
 #include "Pawns/FortPawn.h"
 #include "Pawns/FortPawnComponent_Convert.h"
+#include "Pawns/FortPawnComponent_Disguise.h"
 #include "Pawns/FortPlayerPawn.h"
 #include "Player/FortControllerComponent_InventoryService.h"
 #include "Player/FortControllerComponent_TransientQuests.h"
@@ -396,6 +397,19 @@ FConversationTaskResult UFortConversationTaskNode_HireNPC::ExecuteTaskNode_Imple
     ModifyCurrency(Player, -Price.GetValue());
     UE_LOG(LogFortConversation, Log, TEXT("%s hires %s for %d bars"), *Player->GetName(), *Character->GetName(), Price.GetValue());
     SendServiceStatEvent(Player, L"Athena.Quests.TandemService.Hire");
+    return AdvanceConversation();
+}
+
+FConversationTaskResult UFortConversationTaskNode_RevealDisguise::ExecuteTaskNode_Implementation(const FConversationContext& Context) const
+{
+    const AFortPawn* const Character = Cast<AFortPawn>(reinterpret_cast<UObject*>(UFortConversationContextLibrary::GetParticipantActorNPC(Context)));
+    UFortPawnComponent_Disguise* const Disguise = UFortPawnComponent_Disguise::Get(Character);
+    if (!Disguise || !Disguise->CanBeRevealed())
+    {
+        return ReturnToCurrentClientChoice();
+    }
+    Disguise->RevealDisguise();
+    UE_LOG(LogFortConversation, Log, TEXT("%s is revealed: %d"), *Character->GetName(), !Disguise->CanBeRevealed());
     return AdvanceConversation();
 }
 

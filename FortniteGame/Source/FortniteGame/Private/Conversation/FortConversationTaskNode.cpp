@@ -178,6 +178,7 @@ void UFortConversationTaskNode::HookVTables()
     {
         RestoreExecuteTaskNode<UFortConversationTaskNode_ShowFutureStormCircle>(L"UFortConversationTaskNode_ShowFutureStormCircle::ExecuteTaskNode_Implementation", ExecuteIndex);
     }
+    RestoreExecuteTaskNode<UFortConversationTaskNode_RevealDisguise>(L"UFortConversationTaskNode_RevealDisguise::ExecuteTaskNode_Implementation", ExecuteIndex);
     if (UFortNPCConversationParticipantComponent::HasGifts() && UFortControllerEffect::StaticClass() && FConversationGiftTypeDefinition::StaticStruct())
     {
         RestoreExecuteTaskNode<UFortConversationTaskNode_GiveGift>(L"UFortConversationTaskNode_GiveGift::ExecuteTaskNode_Implementation", ExecuteIndex);

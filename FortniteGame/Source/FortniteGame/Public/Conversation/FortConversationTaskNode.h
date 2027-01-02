@@ -142,6 +142,15 @@ public:
     FConversationTaskResult ExecuteTaskNode_Implementation(const FConversationContext& Context) const;
 };
 
+// Makes a disguised character show who it is (16.30). No price: the requirement (intact, 0x2E96710) and CashPricing have none.
+class UFortConversationTaskNode_RevealDisguise : public UFortConversationTaskNode_Service
+{
+    DefineUnrealClass(UFortConversationTaskNode_RevealDisguise, FortniteGame)
+
+public:
+    FConversationTaskResult ExecuteTaskNode_Implementation(const FConversationContext& Context) const;
+};
+
 class UFortConversationTaskNode_DuelNPC : public UFortConversationTaskNode_Service
 {
     DefineUnrealClass(UFortConversationTaskNode_DuelNPC, FortniteGame)

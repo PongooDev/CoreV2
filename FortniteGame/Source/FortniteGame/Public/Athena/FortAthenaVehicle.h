@@ -131,6 +131,9 @@ public:
     static bool HasMetalOnHit() { return StaticClass() && Member_MetalOnHit.IsAvailable(); }
     static int32_t MetalOnHitOffset() { return Member_MetalOnHit.GetOffsetChecked(); }
     static int32_t ImpactDamagePerImpulseOffset() { return Member_ImpactDamagePerImpulse.GetOffsetChecked(); }
+    DefineUProperty(float, LateralFriction)
+    static bool HasLateralFriction() { return StaticClass() && Member_LateralFriction.IsAvailable(); }
+    static int32_t LateralFrictionOffset() { return Member_LateralFriction.GetOffsetChecked(); }
 };
 
 // The impacts of one direction, which deal damage once (13.00's reflected layout; HookImpactDamage checks its size).
@@ -242,6 +245,8 @@ public:
     void SetupToggleableShapeCollision();
     // Core's name, for a step of 21.40's BeginPlay: the Choppa's ServerCriticalHealth, if nothing has set it. Nothing for other vehicles.
     void InitServerCriticalHealth();
+    // Core's name. 12.00 to 12.61: OnVehicleHit hears the vehicle's hits from now on. Nothing on the builds that bind it from BeginPlay.
+    void BindVehicleHit();
     // 13.40+: 21.40's name and signature. Takes what the struck part absorbs off Damage.
     void AbsorbDamageIntoDamagablePart(float& Damage, const FGameplayTagContainer& InTags, const FGameplayEffectContextHandle& EffectContext, AController* EventInstigator, AActor* DamageCauser,
         AFortPlayerPawn* FortPlayerPawn);
@@ -330,6 +335,8 @@ private:
     void OnVehicleHit(AActor* OtherActor, const FVector& NormalImpulse, const FHitResult& Hit);
     DECLARE_FUNCTION(execOnVehicleHit);
     static inline UFunction* OnVehicleHitFunction = nullptr;
+    // FortPhysicsVehicleConfigs (21.40's name), which no build reflects; 0 when not found. Only looked for on 12.00 to 12.61.
+    static inline int32_t FortPhysicsVehicleConfigsOffset = 0;
     // OnHandleOutOfHealthDelegate's.
     void OnVehicleOutOfHealth(AController* EventInstigator);
     DECLARE_FUNCTION(execOnVehicleOutOfHealth);

@@ -473,6 +473,8 @@ namespace Finder
     // AFortAthenaVehicle::GetImpactDamagePerImpulse's slot, from the reflected offset of the config's ImpactDamagePerImpulse.
     // -1 when not found.
     int32_t VehicleGetImpactDamagePerImpulseSlot(ptrdiff_t ImpactDamagePerImpulseOffset);
+    // AFortAthenaVehicle::FortPhysicsVehicleConfigs' offset, from the reflected offset of the configs' LateralFriction. 0 when not found.
+    int32_t VehiclePhysicsConfigsOffset(ptrdiff_t LateralFrictionOffset);
     // AFortAthenaVehicle::ApplyImpactDamage's slot, from the vtable of a vehicle class that overrides it (the Choppa). -1
     // when the class doesn't.
     int32_t VehicleApplyImpactDamageSlot(void** ClassVTable);

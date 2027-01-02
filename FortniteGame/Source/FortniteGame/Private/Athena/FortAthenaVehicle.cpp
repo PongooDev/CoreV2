@@ -294,6 +294,7 @@ void AFortAthenaVehicle::ServerUpdatePhysicsParams_Implementation(const FReplica
     {
         InitServerCriticalHealth();
     }
+    BindVehicleHit();
 #endif
 }
 
@@ -556,7 +557,12 @@ UFortVehicleConfigs* AFortAthenaVehicle::GetVehicleConfigs() const
 {
     if (Natives::IFortVehicleInterface_GetVehicleConfigsIndex < 0)
     {
-        // Found for 13.00+ only. Before it the plane alone takes impacts, and it keeps its configs itself.
+        // Found for 13.00+ only. 12.00 to 12.61 have the member the vehicle's own getters read.
+        if (FortPhysicsVehicleConfigsOffset > 0)
+        {
+            return *reinterpret_cast<UFortVehicleConfigs* const*>(reinterpret_cast<const uint8_t*>(this) + FortPhysicsVehicleConfigsOffset);
+        }
+        // Before them the plane alone takes impacts, and it keeps its configs itself.
         const AFortAthenaFerretVehicle* const Plane = Cast<AFortAthenaFerretVehicle>(reinterpret_cast<UObject*>(const_cast<AFortAthenaVehicle*>(this)));
         return Plane ? Plane->FortFerretVehicleConfigs : nullptr;
     }
@@ -817,7 +823,7 @@ void AFortAthenaVehicle::ApplyImpactDamage(const FVehicleImpactBucket& Impact, f
         return;
     }
     // The Choppa's own is 0 on the ground, and DamagePerImpulseWhileCritical for the first impact of its fall. The slot
-    // is found for 13.00+ only; the plane has no override.
+    // is found for 12.20+ only; the plane has no override.
     const float DamagePerImpulse = GetImpactDamagePerImpulseIndex >= 0 ? CallVirtual<float>(this, GetImpactDamagePerImpulseIndex) : Configs->ImpactDamagePerImpulse;
     const float Reduction = FMath::Min(TransverseSpeed / CmsPerKmh * Configs->ImpactReductionPerTransverseVelocity, Configs->MaxImpactDamageReduction);
     const float Damage = FMath::Min(Impact.CurrentImpact * DamagePerImpulse, Configs->MaxImpactDamage) - Reduction;
@@ -995,11 +1001,30 @@ DEFINE_FUNCTION(AFortAthenaVehicle::execOnVehicleHit)
     P_NATIVE_END;
 }
 
+// 12.00 to 12.61's BeginPlay (12.61 0x18FC8C0) has no emptied call left to bind from, as InitServerCriticalHealth says: the placed
+// vehicles are bound as they are rolled, any other from its driver's first state.
+void AFortAthenaVehicle::BindVehicleHit()
+{
+#if WITH_SERVER_CODE
+    // The vehicles bound so far. The states come many times a second.
+    static TSet<FObjectKey> Bound;
+    const FObjectKey Vehicle(reinterpret_cast<const UObject*>(this));
+    if (!OnVehicleHitFunction || SetupToggleableShapeCollisionOG || Role != ROLE_Authority || Bound.Contains(Vehicle))
+    {
+        return;
+    }
+    Bound.Add(Vehicle);
+    OnActorHit.AddUniqueDynamic(this, OnVehicleHitFunction->GetFName());
+#endif
+}
+
 void AFortAthenaVehicle::HookImpactDamage()
 {
 #if WITH_SERVER_CODE
-    // Its vehicles are bound from the BeginPlay step HookDamageableParts restores.
-    const UScriptStruct* const BucketStruct = SetupToggleableShapeCollisionOG ? FindObject<UScriptStruct>(nullptr, L"/Script/FortniteGame.VehicleImpactBucket") : nullptr;
+    // Its vehicles are bound from the BeginPlay step HookDamageableParts restores. 12.00 (CL-11556442) to 12.61 have no damageable
+    // parts, but the same stripped impact: ApplyImpactDamage (12.61 slot 0x166, 12.21 0x164) is empty and nothing calls it.
+    const bool bBoundLater = !SetupToggleableShapeCollisionOG && Packed::Changelist() >= 11556442 && UFortPhysicsVehicleConfigs::HasLateralFriction();
+    const UScriptStruct* const BucketStruct = SetupToggleableShapeCollisionOG || bBoundLater ? FindObject<UScriptStruct>(nullptr, L"/Script/FortniteGame.VehicleImpactBucket") : nullptr;
     if (!BucketStruct || BucketStruct->GetPropertiesSize() != sizeof(FVehicleImpactBucket) || !UFortPhysicsVehicleConfigs::HasImpactDamage() || !UFortGameData::HasVehicleImpactDamageTemplateGE()
         || !Member_bIgnoreAllFallingDamage.IsAvailable() || !Member_bIgnoreNextFallingDamage.IsAvailable() || !Member_bCanPassengerPawnsTakeDamage.IsAvailable()
         || !FindStaticFunction_GetAllPassengers() || !FindStaticFunction_OnImpactDamageApplied()
@@ -1014,8 +1039,11 @@ void AFortAthenaVehicle::HookImpactDamage()
         ApplyImpactDamageIndex = ClassDefault ? Finder::VehicleApplyImpactDamageSlot(*reinterpret_cast<void***>(ClassDefault)) : -1;
     }
     PreviousLinearVelocityOffset = Finder::VehiclePreviousLinearVelocityOffset();
+    FortPhysicsVehicleConfigsOffset = bBoundLater ? Finder::VehiclePhysicsConfigsOffset(UFortPhysicsVehicleConfigs::LateralFrictionOffset()) : 0;
+    // 12.00 has no Choppa, and no GetImpactDamagePerImpulse of its own: ApplyImpactDamage reads the configs.
+    const bool bHasConfigs = bBoundLater ? FortPhysicsVehicleConfigsOffset > 0 : GetImpactDamagePerImpulseIndex >= 0;
     // OnDestroyed's binding sites are the ones that find the sparse delegates' storage; nothing in the image binds OnActorHit.
-    const UFunction* const Signature = GetImpactDamagePerImpulseIndex >= 0 && PreviousLinearVelocityOffset > 0 && HasOnDestroyed() && HasOnActorHit() ? AActor::StaticClass()->FindDelegateSignature(L"OnActorHit") : nullptr;
+    const UFunction* const Signature = bHasConfigs && PreviousLinearVelocityOffset > 0 && HasOnDestroyed() && HasOnActorHit() ? AActor::StaticClass()->FindDelegateSignature(L"OnActorHit") : nullptr;
     OnVehicleHitFunction = Signature ? StaticClass()->AddNativeFunction(L"OnVehicleHit", &AFortAthenaVehicle::execOnVehicleHit, Signature) : nullptr;
     UE_LOG(LogFortVehicle, Log, TEXT("Finder: the vehicles' impact damage is %s (GetImpactDamagePerImpulse slot 0x%X, ApplyImpactDamage slot 0x%X, PreviousLinearVelocity 0x%X, OnActorHit %s)"),
         OnVehicleHitFunction ? TEXT("restored") : TEXT("not restored"), GetImpactDamagePerImpulseIndex, ApplyImpactDamageIndex, PreviousLinearVelocityOffset, Signature ? TEXT("found") : TEXT("not found"));

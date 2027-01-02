@@ -29349,6 +29349,19 @@ int32_t Finder::VehicleGetImpactDamagePerImpulseSlot(ptrdiff_t ImpactDamagePerIm
     });
 }
 
+int32_t Finder::VehiclePhysicsConfigsOffset(ptrdiff_t LateralFrictionOffset)
+{
+    // The friction's getter: mov rax, [rcx+FortPhysicsVehicleConfigs]; movss xmm0, [rax+LateralFriction]; ret (12.00 slot 0x178
+    // 0x1731420: +0x718, 12.21 slot 0x17D 0x60DD90: +0x720, 12.61 slot 0x180 0x84BC10: +0x738).
+    void** const VTable = CdoVTable(L"/Script/FortniteGame.FortAthenaVehicle");
+    const int32_t Index = FirstVTableIndexWhere(VTable, [LateralFrictionOffset](uintptr_t Entry)
+    {
+        return FindInstruction(Entry, Entry + 16, { 0x48, 0x8B, 0x81, -1, -1, -1, -1, 0xF3, 0x0F, 0x10, 0x80, -1, -1, -1, -1, 0xC3 }) == Entry
+            && *reinterpret_cast<const int32_t*>(Entry + 11) == LateralFrictionOffset;
+    });
+    return Index >= 0 ? *reinterpret_cast<const int32_t*>(VTableEntry(VTable, Index) + 3) : 0;
+}
+
 int32_t Finder::VehicleApplyImpactDamageSlot(void** ClassVTable)
 {
     // AFortHoagieVehicle's (13.00 slot 0x16C, 0xD34F90) calls the empty Super first, then, with its health critical, sets
@@ -29372,10 +29385,10 @@ int32_t Finder::VehiclePreviousLinearVelocityOffset()
 {
     // PutToSleep (13.00 slot 0x126, 0x1D10EF0): or byte ptr [rbx+disp32], 40h (asleep), then, at its end, PreviousLinearVelocity =
     // FVector::ZeroVector: movsd xmm0, [ZeroVector]; movsd [rbx+Offset], xmm0; mov eax, [ZeroVector.Z]; mov [rbx+Offset+8], eax.
-    // 13.30 (0x1DF3820) keeps the asleep flag in bit 01h, 16.20 (CL-15987165 0x156AA38) in bit 02h.
+    // 13.30 (0x1DF3820) keeps the asleep flag in bit 01h, 16.20 (CL-15987165 0x156AA38) in bit 02h, 12.00 (0x1775C10) in bit 20h.
     int32_t Offset = -1;
     void** const VTable = CdoVTable(L"/Script/FortniteGame.FortAthenaVehicle");
-    for (const int AsleepBit : { 0x40, 0x01, 0x02 })
+    for (const int AsleepBit : { 0x40, 0x01, 0x02, 0x20 })
     {
         FirstVTableIndexWhere(VTable, [&Offset, AsleepBit](uintptr_t Entry)
         {

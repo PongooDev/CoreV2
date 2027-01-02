@@ -39033,23 +39033,30 @@ uint8_t* Finder::InlinedBotPlayerNameSite(ptrdiff_t CachedBotManagerOffset, ptrd
     const uintptr_t Step = Finder::HasColdPieces() && CachedBotManagerOffset > 0 && BotPlayerNameOffset > 0 ? BotNameSettingsStep(Steps) : 0;
     const int32_t Name = static_cast<int32_t>(BotPlayerNameOffset);
     const int32_t Manager = static_cast<int32_t>(CachedBotManagerOffset);
-    const uintptr_t Found = Steps == 1 ? FindInstruction(Step, Finder::FunctionEnd(Step), { 0x48, 0x8D, 0x4C, 0x24, -1, 0xE8, -1, -1, -1, -1,
+    uintptr_t Found = Steps == 1 ? FindInstruction(Step, Finder::FunctionEnd(Step), { 0x48, 0x8D, 0x4C, 0x24, -1, 0xE8, -1, -1, -1, -1,
         0x48, 0x8D, 0xB7, Name & 0xFF, (Name >> 8) & 0xFF, (Name >> 16) & 0xFF, (Name >> 24) & 0xFF,
         0x44, 0x89, 0x6E, 0x08, 0x44, 0x39, 0x6E, 0x0C, 0x74, 0x0A, 0x33, 0xD2, 0x48, 0x8B, 0xCE, 0xE8, -1, -1, -1, -1,
         0x41, 0x8B, 0xDD, 0x89, 0x5C, 0x24, -1, 0x44, 0x39, 0x6C, 0x24, -1, 0x74, 0x10, 0x33, 0xD2, 0x48, 0x8D, 0x4C, 0x24, -1, 0xE8, -1, -1, -1, -1,
         0x8B, 0x5C, 0x24, -1, 0x48, 0x8B, 0x8F, Manager & 0xFF, (Manager >> 8) & 0xFF, (Manager >> 16) & 0xFF, (Manager >> 24) & 0xFF }) : 0;
+    // 16.40 (CL-16218553 0x4301E67) has the name in r14 in place of rsi; every instruction is as long.
+    const bool bNameInR14 = Steps == 1 && !Found;
+    Found = bNameInR14 ? FindInstruction(Step, Finder::FunctionEnd(Step), { 0x48, 0x8D, 0x4C, 0x24, -1, 0xE8, -1, -1, -1, -1,
+        0x4C, 0x8D, 0xB7, Name & 0xFF, (Name >> 8) & 0xFF, (Name >> 16) & 0xFF, (Name >> 24) & 0xFF,
+        0x45, 0x89, 0x6E, 0x08, 0x45, 0x39, 0x6E, 0x0C, 0x74, 0x0A, 0x33, 0xD2, 0x49, 0x8B, 0xCE, 0xE8, -1, -1, -1, -1,
+        0x41, 0x8B, 0xDD, 0x89, 0x5C, 0x24, -1, 0x44, 0x39, 0x6C, 0x24, -1, 0x74, 0x10, 0x33, 0xD2, 0x48, 0x8D, 0x4C, 0x24, -1, 0xE8, -1, -1, -1, -1,
+        0x8B, 0x5C, 0x24, -1, 0x48, 0x8B, 0x8F, Manager & 0xFF, (Manager >> 8) & 0xFF, (Manager >> 16) & 0xFF, (Manager >> 24) & 0xFF }) : Found;
     if (!Found)
     {
         Log::Info(L"Finder: the bot controller's name step (0x{:X}, {} candidate(s)) has no inlined name pick, bot names stay as the build sets them", Step ? Step - Finder::ImageBase() : 0, Steps);
         return nullptr;
     }
-    // mov rcx, [rdi+CachedBotManager]; mov rdx, rsi; lea r8, [rsp+the id].
+    // mov rcx, [rdi+CachedBotManager]; mov rdx, rsi (r14 on 16.40); lea r8, [rsp+the id].
     const uintptr_t ManagerLoad = Found + 67;
     for (int32_t Index = 0; Index < 7; ++Index)
     {
         OutArguments[Index] = Byte(ManagerLoad + Index);
     }
-    const uint8_t NameAndId[8] = { 0x48, 0x8B, 0xD6, 0x4C, 0x8D, 0x44, 0x24, Byte(Found + 4) };
+    const uint8_t NameAndId[8] = { static_cast<uint8_t>(bNameInR14 ? 0x49 : 0x48), 0x8B, 0xD6, 0x4C, 0x8D, 0x44, 0x24, Byte(Found + 4) };
     std::memcpy(OutArguments + 7, NameAndId, sizeof(NameAndId));
     OutReturn = reinterpret_cast<uint8_t*>(Found + 63);
     Log::Info(L"Finder: the bot controller's name step 0x{:X} has the bot manager's name pick inlined (stripped: it only empties the name and the account id) at 0x{:X}", Step - Finder::ImageBase(),

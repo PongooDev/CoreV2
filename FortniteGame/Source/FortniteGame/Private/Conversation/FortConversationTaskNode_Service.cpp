@@ -2,6 +2,7 @@
 #include "Conversation/FortConversationTaskNode.h"
 #include "Abilities/FortAbilitySystemComponent.h"
 #include "Abilities/FortGameplayAbility.h"
+#include "Abilities/FortGameplayAbility_ObserveDuels.h"
 #include "Abilities/GameplayAbilityTypes.h"
 #include "AbilitySystemBlueprintLibrary.h"
 #include "AbilitySystemComponent.h"
@@ -31,6 +32,7 @@
 #include "Math/UnrealMathUtility.h"
 #include "Pawns/FortPawn.h"
 #include "Pawns/FortPawnComponent_Convert.h"
+#include "Pawns/FortPlayerPawn.h"
 #include "Player/FortControllerComponent_InventoryService.h"
 #include "Player/FortControllerComponent_TransientQuests.h"
 #include "Quests/FortQuestItemDefinition.h"
@@ -573,6 +575,42 @@ FConversationTaskResult UFortConversationTaskNode_GiveGift::ExecuteTaskNode_Impl
     return AdvanceConversation();
 }
 
+// The challenger's banner for the duel, and for who won it. Best guess at the place: the ability is whole in the build, waits for
+// Event.Tandem.Duel.Started (Instigator the challenger, Target the character) and nothing left in 16.00 CL-15685441 or 16.10
+// CL-15913292, code or Blueprint, gives it or reads that native tag to send it.
+static void ObserveDuel(AFortPlayerPawn* Challenger, AFortPlayerPawn* Character, UClass* AbilityClass)
+{
+    UAbilitySystemComponent* const AbilitySystem = Challenger ? static_cast<UAbilitySystemComponent*>(Challenger->AbilitySystemComponent) : nullptr;
+    if (!AbilitySystem || !Character || !AbilityClass)
+    {
+        return;
+    }
+    FGameplayAbilitySpec* const Spec = AbilitySystem->FindAbilitySpecFromClass(AbilityClass);
+    if (Spec && Spec->ActiveCount > 0)
+    {
+        // One instance sees to all of a player's duels; running, it isn't started a second time.
+        const TArray<UGameplayAbility*>& Instances = Spec->ReplicatedInstances;
+        for (UGameplayAbility* const Instance : Instances)
+        {
+            if (UFortGameplayAbility_ObserveDuels* const Observer = Cast<UFortGameplayAbility_ObserveDuels>(Instance))
+            {
+                Observer->AddDuel(Challenger, Character);
+                return;
+            }
+        }
+    }
+    if (!Spec && !GiveServiceAbility(Challenger, AbilityClass, 1, nullptr, false))
+    {
+        UE_LOG(LogFortConversation, Warning, TEXT("%s can't be given %s, so the duel has no banner"), *Challenger->GetName(), *AbilityClass->GetName());
+        return;
+    }
+    UAbilitySystemBlueprintLibrary::SendGameplayEventToActor(reinterpret_cast<AActor*>(Challenger), FGameplayTag{ FName(L"Event.Tandem.Duel.Started", FNAME_Find) }, [&](FGameplayEventData& Payload)
+    {
+        Payload.Instigator = reinterpret_cast<AActor*>(Challenger);
+        Payload.Target = reinterpret_cast<AActor*>(Character);
+    });
+}
+
 // ChallengeNPC_C has told the character's Blueprint who challenges it (SetChallenger: the duel's effect, its prize) and calls
 // this. Best guess of what is left to do: they are enemies from now on.
 FConversationTaskResult UFortConversationTaskNode_DuelNPC::ExecuteTaskNode_Implementation(const FConversationContext& Context) const
@@ -595,6 +633,10 @@ FConversationTaskResult UFortConversationTaskNode_DuelNPC::ExecuteTaskNode_Imple
         Payload.Instigator = Character;
         Payload.Target = reinterpret_cast<AActor*>(Challenger);
     });
+    if (Member_DuelObserverAbility.IsAvailable() && UFortGameplayAbility_ObserveDuels::StaticClass())
+    {
+        ObserveDuel(Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(Challenger)), Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(Character)), DuelObserverAbility.LoadSynchronous());
+    }
     SendServiceStatEvent(Player, L"Athena.Quests.TandemService.Duel");
     return AdvanceConversation();
 }

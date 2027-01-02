@@ -147,6 +147,9 @@ class UFortConversationTaskNode_DuelNPC : public UFortConversationTaskNode_Servi
     DefineUnrealClass(UFortConversationTaskNode_DuelNPC, FortniteGame)
 
 public:
+    // From 16.00: a TSoftClassPtr<UFortGameplayAbility_ObserveDuels> (GA_DuelObserver_C), the duel's banner.
+    DefineUProperty(TAssetSubclassOf<UClass>, DuelObserverAbility)
+
     FConversationTaskResult ExecuteTaskNode_Implementation(const FConversationContext& Context) const;
 };
 

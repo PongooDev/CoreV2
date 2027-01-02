@@ -626,6 +626,22 @@ static void ResolveObjectGlobals()
         const std::vector<uintptr_t> Checks = Finder::CallsTo(Finder::FunctionStart(Refs.front()), false);
         Refs = Checks.empty() ? Refs : Checks;
     }
+    else if (Refs.size() > 1 && Refs.size() <= 4 && Finder::HasColdPieces())
+    {
+        // 16.30 (CL-16163563): one NewObject (0x15C119C) also loads the text itself and passes it to the check (0xF7D56C), so
+        // the check is the function of these that is called far more often (948 calls against 1).
+        std::vector<uintptr_t> Checks;
+        for (const uintptr_t TextRef : Refs)
+        {
+            const uintptr_t Function = Finder::FunctionStart(TextRef);
+            std::vector<uintptr_t> Calls = Function ? Finder::CallsTo(Function, false) : std::vector<uintptr_t>();
+            if (Calls.size() > Checks.size())
+            {
+                Checks = std::move(Calls);
+            }
+        }
+        Refs = Checks.size() > Refs.size() ? Checks : Refs;
+    }
     const uintptr_t Ref = First(Refs);
     if (StaticAllocate && Ref)
     {

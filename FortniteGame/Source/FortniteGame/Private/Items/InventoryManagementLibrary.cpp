@@ -20,6 +20,7 @@
 #include "Natives.h"
 #include "Pawns/FortAIPawn.h"
 #include "Pawns/FortPlayerPawn.h"
+#include "Player/FortControllerComponent_InventoryService.h"
 #include "Player/FortPlayerController.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
@@ -254,7 +255,24 @@ bool UInventoryManagementLibrary::RemoveItem(TScriptInterface<IFortInventoryOwne
 {
 #if WITH_SERVER_CODE
     AFortPlayerController* const PlayerController = Cast<AFortPlayerController>(InventoryOwner.GetObject());
-    return PlayerController && UFortKismetLibrary::K2_RemoveItemFromPlayerByGuid(PlayerController, ItemGuid, Count, false) > 0;
+    AFortInventory* const Inventory = PlayerController ? static_cast<AFortInventory*>(PlayerController->WorldInventory) : nullptr;
+    UFortWorldItem* const Item = Inventory ? Inventory->FindWorldItem(ItemGuid) : nullptr;
+    if (!Item)
+    {
+        return false;
+    }
+    // 15.00+: bars are paid, off the account too. Taken as any item, they are the account's again on the next tick
+    // (UFortControllerComponent_InventoryService::OnInventoryUpdated). 16.40's Golden altar
+    // (BP_Athena_PropQuestActor_Tribute) takes its 750 here. Best guess at the place: Epic's item manager told the service.
+    const FFortItemEntry& Entry = Item->ItemEntry;
+    UFortControllerComponent_InventoryService* const InventoryService = UFortControllerComponent_InventoryService::GetInventoryServiceComponent(PlayerController);
+    if (InventoryService && static_cast<UFortItemDefinition*>(Entry.ItemDefinition) == UFortControllerComponent_InventoryService::GetDefaultGlobalCurrencyItemDefinition())
+    {
+        const int32_t Held = Entry.Count;
+        const int32_t Paid = Count < 0 ? Held : FMath::Min(Count, Held);
+        return Paid > 0 && InventoryService->ModifyGlobalCurrency(-Paid);
+    }
+    return UFortKismetLibrary::K2_RemoveItemFromPlayerByGuid(PlayerController, ItemGuid, Count, false) > 0;
 #else
     return false;
 #endif

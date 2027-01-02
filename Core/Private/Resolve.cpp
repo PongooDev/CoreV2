@@ -41564,6 +41564,9 @@ bool Finder::ResolveAlwaysRelevantPastActorsLive()
             const uintptr_t DispAt = Address + (bSib ? 3 : 2);
             bFlagAfter = Byte(Address) == 0x80 && (ModRM & 0xF8) == 0xB8 && (!bSib || Byte(Address + 2) == 0x24)
                 && *reinterpret_cast<const int32_t*>(DispAt) == FlagDisp && Byte(DispAt + 4) == 0x00;
+            // 16.40 (CL-16218553 0x4BCE5A6) compares it with a zeroed register: cmp byte ptr [rax+280h], r10b.
+            bFlagAfter = bFlagAfter || (Finder::HasColdPieces() && (Byte(Address) & 0xFA) == 0x40 && Byte(Address + 1) == 0x38 && (Byte(Address + 2) & 0xC0) == 0x80
+                && (Byte(Address + 2) & 7) != 4 && *reinterpret_cast<const int32_t*>(Address + 3) == FlagDisp);
         }
     }
     if (!bFlagAfter)

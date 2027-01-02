@@ -36285,7 +36285,12 @@ int32_t Finder::StrippedAthenaPawnDiedIndex(ptrdiff_t MarkerComponentOffset, ptr
     if (Finder::HasColdPieces() && !MapCursorRemoval && !ServerRemoveMapCursor && !MarkerRemoval && Remove && MarkerComponentOffset > 0
         && AthenaEnd > Athena && AthenaEnd - Athena <= 0x140 && FTimerManager::ResolveNatives())
     {
-        const std::vector<std::pair<uintptr_t, uintptr_t>> Calls = Finder::DecodedDirectCalls(Athena);
+        std::vector<std::pair<uintptr_t, uintptr_t>> Calls = Finder::DecodedDirectCalls(Athena);
+        // 16.30 (CL-16163563 0x4663604) calls AActor::GetWorld directly before it.
+        if (Calls.size() >= 2 && Calls[1].second == Zone)
+        {
+            Calls.erase(Calls.begin());
+        }
         const uintptr_t ZoneSite = !Calls.empty() && Calls.front().second == Zone ? Calls.front().first : 0;
         const uintptr_t TimerSite = ZoneSite && Calls.size() >= 2 ? Calls.back().first : 0;
         // The controller's own virtual, its vtable loaded from the register the call passes: mov rax, [reg]; mov rcx, reg.

@@ -126,11 +126,17 @@ bool UFortCurieFirePropagationManager::OwnsGrass()
     return bOwnsGrass;
 }
 
-// Not a DefineUProperty: an entry's sets can't be copied, which its setter does.
-TArray<FFortCurieFireEntry>& UFortCurieFirePropagationManager::GetActiveFires()
+UProperty* UFortCurieFirePropagationManager::FindActiveActorFiresProperty()
 {
-    static const int32_t Offset = StaticClass()->FindPropertyByName(FName(L"ActiveFires", FNAME_Find))->GetOffset_ForInternal();
-    return *reinterpret_cast<TArray<FFortCurieFireEntry>*>(reinterpret_cast<uint8_t*>(this) + Offset);
+    UProperty* const Property = StaticClass()->FindPropertyByName(FName(L"ActiveActorFires", FNAME_Find));
+    return Property ? Property : StaticClass()->FindPropertyByName(FName(L"ActiveFires", FNAME_Find));
+}
+
+// Not a DefineUProperty: an entry's sets can't be copied, which its setter does.
+TArray<FFortCurieActorFireEntry>& UFortCurieFirePropagationManager::GetActiveActorFires()
+{
+    static const int32_t Offset = FindActiveActorFiresProperty()->GetOffset_ForInternal();
+    return *reinterpret_cast<TArray<FFortCurieActorFireEntry>*>(reinterpret_cast<uint8_t*>(this) + Offset);
 }
 
 bool UFortCurieFirePropagationManager::DoesActorRegisterWithStructuralGrid(const AActor* Actor)
@@ -158,9 +164,9 @@ void UFortCurieFirePropagationManager::NotifyBuildingBeganActorFireOverlap(ABuil
     const FObjectKey SourceKey(ElementSource);
     GetUnreflectedMember<TMap<FObjectKey, TSet<FObjectKey>>>(this, FirePropagation.IgnitedNeighborsOffset).FindOrAdd(SourceKey).Add(FObjectKey(Building));
 
-    TArray<FFortCurieFireEntry>& Fires = GetActiveFires();
+    TArray<FFortCurieActorFireEntry>& Fires = GetActiveActorFires();
     bool bKnownFire = false;
-    for (FFortCurieFireEntry& Fire : Fires)
+    for (FFortCurieActorFireEntry& Fire : Fires)
     {
         if (Fire.PropagationData.Get() == PropagationData.Get() || Fire.PropagatedNeighbors.Contains(SourceKey))
         {
@@ -171,7 +177,7 @@ void UFortCurieFirePropagationManager::NotifyBuildingBeganActorFireOverlap(ABuil
     }
     if (!bKnownFire)
     {
-        FFortCurieFireEntry& Fire = Fires[Fires.AddDefaulted()];
+        FFortCurieActorFireEntry& Fire = Fires[Fires.AddDefaulted()];
         Fire.LastPropagationTime = World->GetTimeSeconds();
         Fire.PropagationData = PropagationData;
         Fire.PropagatedNeighbors.Add(SourceKey);
@@ -262,8 +268,8 @@ void UFortCurieFirePropagationManager::NotifyBuildingBeganLandscapeFireOverlap(A
     {
         return;
     }
-    TArray<FFortCurieFireEntry>& Fires = GetActiveFires();
-    FFortCurieFireEntry* Fire = Fires.FindByPredicate([&PropagationData](const FFortCurieFireEntry& Entry) { return Entry.PropagationData.Get() == PropagationData.Get(); });
+    TArray<FFortCurieActorFireEntry>& Fires = GetActiveActorFires();
+    FFortCurieActorFireEntry* Fire = Fires.FindByPredicate([&PropagationData](const FFortCurieActorFireEntry& Entry) { return Entry.PropagationData.Get() == PropagationData.Get(); });
     if (!Fire)
     {
         Fire = &Fires[Fires.AddDefaulted()];
@@ -326,9 +332,9 @@ void UFortCurieFirePropagationManager::NotifyBuildingEndedLandscapeFireOverlap(A
         return;
     }
     const float FuelCost = GetFirePropagationFuelCost(this, EntityType, EntityTag);
-    for (int32_t Index = 0; Index < GetActiveFires().Num(); ++Index)
+    for (int32_t Index = 0; Index < GetActiveActorFires().Num(); ++Index)
     {
-        FFortCurieFireEntry& Fire = GetActiveFires()[Index];
+        FFortCurieActorFireEntry& Fire = GetActiveActorFires()[Index];
         const int32_t* const InteractHandle = Fire.PropagatedNeighbors.Contains(BuildingKey) && !Fire.ExtinguishedNeighbors.Contains(BuildingKey) ? Fire.NeighborToInteractHandleMap.Find(BuildingKey) : nullptr;
         if (!InteractHandle)
         {
@@ -387,13 +393,13 @@ void UFortCurieFirePropagationManager::HookCalls()
     {
         return;
     }
-    const UScriptStruct* const EntryStruct = FFortCurieFireEntry::StaticStruct();
+    const UScriptStruct* const EntryStruct = FFortCurieActorFireEntry::StaticStruct();
     const int32_t EntrySize = EntryStruct ? EntryStruct->GetPropertiesSize() : 0;
-    const bool bMembers = StaticClass()->FindPropertyByName(FName(L"ActiveFires", FNAME_Find)) && Member_PrimaryTickFunction.IsAvailable();
+    const bool bMembers = FindActiveActorFiresProperty() && Member_PrimaryTickFunction.IsAvailable();
     const bool bManagers = UFortCurieManager::HasFireManagers();
     const bool bConfig = FFortCurieFirePropagationManagerConfig::HasSpreadConfig();
     const bool bTick = FTickFunction::ResolveNatives();
-    if (EntrySize != static_cast<int32_t>(sizeof(FFortCurieFireEntry)) || !bMembers || !bManagers || !bConfig || !bTick)
+    if (EntrySize != static_cast<int32_t>(sizeof(FFortCurieActorFireEntry)) || !bMembers || !bManagers || !bConfig || !bTick)
     {
         Log::Error(L"Fire: the fire propagation manager isn't the one Core knows (a fire is 0x{:X} bytes, members {}, managers {}, settings {}, tick function {}), fire doesn't spread", EntrySize, bMembers, bManagers,
             bConfig, bTick);

@@ -25,11 +25,11 @@ struct FFortCurieFirePropagationData
 };
 static_assert(offsetof(FFortCurieFirePropagationData, PropagationFuel) == 0x20);
 
-// 15.50+: one fire among buildings (21.40's FFortCurieActorFireEntry, with its names for the members reflection doesn't
-// have; 21.40 keys them by container instead of by actor).
-struct FFortCurieFireEntry
+// 15.50+: one fire among buildings, FFortCurieFireEntry up to 16.20 (21.40's names for the members reflection doesn't have;
+// 21.40 keys them by container instead of by actor).
+struct FFortCurieActorFireEntry
 {
-    DefineUnrealStruct(FFortCurieFireEntry, FortniteGame)
+    DefineRenamedUnrealStruct(FFortCurieActorFireEntry, FFortCurieFireEntry, FortniteGame)
 
 public:
     float LastPropagationTime = 0.0f;
@@ -39,7 +39,7 @@ public:
     TSharedPtr<FFortCurieFirePropagationData> PropagationData;
     TArray<AActor*> AvailablePropagationNeighbors;
 };
-static_assert(sizeof(FFortCurieFireEntry) == 0x118);
+static_assert(sizeof(FFortCurieActorFireEntry) == 0x118);
 
 struct FFortCurieFirePropagationManagerTickFunction : public FTickFunction
 {
@@ -66,12 +66,14 @@ public:
     // 15.50+.
     static bool OwnsGrass();
     static void HookCalls();
-    TArray<FFortCurieFireEntry>& GetActiveFires();
+    TArray<FFortCurieActorFireEntry>& GetActiveActorFires();
     void NotifyBuildingBeganActorFireOverlap(ABuildingActor* Building, AActor* ElementSource, const TSharedPtr<FFortCurieFirePropagationData>& PropagationData);
     void NotifyBuildingBeganLandscapeFireOverlap(ABuildingActor* Building, int32_t ElementSource, const FGameplayTag& FireTag, const TSharedPtr<FFortCurieFirePropagationData>& PropagationData);
     void NotifyBuildingEndedLandscapeFireOverlap(ABuildingActor* Building, int32_t ElementSource, const FGameplayTag& FireTag);
 
 private:
+    // ActiveFires up to 16.20, ActiveActorFires from 16.30 (CL-16163563).
+    static UProperty* FindActiveActorFiresProperty();
     static bool DoesActorRegisterWithStructuralGrid(const AActor* Actor);
     // The neighbour's entry for a burning area of grass, and whether it is a new one.
     bool AddLandscapeFireNeighbor(AActor* Neighbor, int32_t ElementSource, const FGameplayTag& FireTag, const TSharedPtr<FFortCurieFirePropagationData>& PropagationData);

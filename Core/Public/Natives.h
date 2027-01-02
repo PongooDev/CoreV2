@@ -1448,6 +1448,8 @@ namespace Natives
     // 16.00 (CL 15685441, 0x4BF7080) inlined the empty function away; the call that asks the vehicle whether it may attach to
     // the component stays, its answer unused if it's yes.
     inline uint8_t* AFortOctopusTowhookAttachableProjectile_OnRep_ReplicatedAttachedInfo_CanAttachCall = nullptr;
+    // 16.30's has neither: its Super call, which the attach follows.
+    inline uint8_t* AFortOctopusTowhookAttachableProjectile_OnRep_ReplicatedAttachedInfo_SuperCall = nullptr;
     inline int32_t UPrimitiveComponent_GetBodyInstanceIndex = -1;
     inline FTransform* (*FBodyInstance_GetUnrealWorldTransform)(const void* This, FTransform* Result, bool bWithProjection, bool bForceGlobalPose) = nullptr;
     inline int32_t AFortGameMode_ScoreBuildingConstructionIndex = -1;

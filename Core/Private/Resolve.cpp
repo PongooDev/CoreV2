@@ -25982,7 +25982,8 @@ bool Finder::ResolveOctopusTowhookLive()
     if (Natives::AFortOctopusTowhookAttachableProjectile_OnRep_ReplicatedAttachedInfo_SetTowhookAttachStateCall || bSearched)
     {
         return Natives::AFortOctopusTowhookAttachableProjectile_OnRep_ReplicatedAttachedInfo_SetTowhookAttachStateCall != nullptr
-            || Natives::AFortOctopusTowhookAttachableProjectile_OnRep_ReplicatedAttachedInfo_CanAttachCall != nullptr;
+            || Natives::AFortOctopusTowhookAttachableProjectile_OnRep_ReplicatedAttachedInfo_CanAttachCall != nullptr
+            || Natives::AFortOctopusTowhookAttachableProjectile_OnRep_ReplicatedAttachedInfo_SuperCall != nullptr;
     }
     bSearched = true;
 
@@ -26046,6 +26047,22 @@ bool Finder::ResolveOctopusTowhookLive()
             Natives::FBodyInstance_GetUnrealWorldTransform = reinterpret_cast<decltype(Natives::FBodyInstance_GetUnrealWorldTransform)>(GetUnrealWorldTransform);
             Log::Info(L"Finder: AFortOctopusTowhookAttachableProjectile::OnRep_ReplicatedAttachedInfo (slot 0x{:X}, 0x{:X}) lost its attach of the vehicle behind the check at 0x{:X}; GetBodyInstance slot 0x{:X}, GetUnrealWorldTransform 0x{:X}",
                 Index, Override - Finder::ImageBase(), Site - Finder::ImageBase(), BodyInstanceIndex, GetUnrealWorldTransform - Finder::ImageBase());
+            return true;
+        }
+    }
+
+    // 16.30 (CL-16163563 0x4E9BC68): the vehicle's check is inlined (a hit component that is there) and nothing is left behind it, so
+    // the attach follows the projectile's Super call (0x4E9BCD8), the last direct one.
+    if (StubCalls.empty() && Finder::HasColdPieces() && Base && Override && Override != Base && BodyInstanceIndex >= 0 && GetUnrealWorldTransform)
+    {
+        const auto Calls = Finder::DecodedDirectCalls(Override);
+        if (!Calls.empty() && Calls.back().second == Base)
+        {
+            Natives::AFortOctopusTowhookAttachableProjectile_OnRep_ReplicatedAttachedInfo_SuperCall = reinterpret_cast<uint8_t*>(Calls.back().first);
+            Natives::UPrimitiveComponent_GetBodyInstanceIndex = BodyInstanceIndex;
+            Natives::FBodyInstance_GetUnrealWorldTransform = reinterpret_cast<decltype(Natives::FBodyInstance_GetUnrealWorldTransform)>(GetUnrealWorldTransform);
+            Log::Info(L"Finder: AFortOctopusTowhookAttachableProjectile::OnRep_ReplicatedAttachedInfo (slot 0x{:X}, 0x{:X}) lost its attach of the vehicle, restored behind its Super call at 0x{:X}; GetBodyInstance slot 0x{:X}, GetUnrealWorldTransform 0x{:X}",
+                Index, Override - Finder::ImageBase(), Calls.back().first - Finder::ImageBase(), BodyInstanceIndex, GetUnrealWorldTransform - Finder::ImageBase());
             return true;
         }
     }

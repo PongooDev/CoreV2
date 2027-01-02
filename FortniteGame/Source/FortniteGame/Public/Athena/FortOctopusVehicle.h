@@ -81,4 +81,5 @@ private:
     // 16.00: the check before the attach, which is gone.
     static void HookTowhookCheck();
     static bool CanAttachTowhookCall(AFortOctopusVehicle* This, UPrimitiveComponent* Component);
+    static void TowhookOnRepSuperCall(void* Projectile);
 };

@@ -261,7 +261,7 @@ void AFortOctopusVehicle::HookCallSites()
     }
     if (Finder::ResolveOctopusTowhookLive())
     {
-        if (Natives::AFortOctopusTowhookAttachableProjectile_OnRep_ReplicatedAttachedInfo_CanAttachCall)
+        if (Natives::AFortOctopusTowhookAttachableProjectile_OnRep_ReplicatedAttachedInfo_CanAttachCall || Natives::AFortOctopusTowhookAttachableProjectile_OnRep_ReplicatedAttachedInfo_SuperCall)
         {
             HookTowhookCheck();
             return;
@@ -277,6 +277,7 @@ void AFortOctopusVehicle::HookCallSites()
 static struct FTowhookProjectileOffsets
 {
     ptrdiff_t OwningVehicle = -1;
+    ptrdiff_t Component = -1;
     ptrdiff_t Location = -1;
     ptrdiff_t Normal = -1;
 } TowhookProjectileOffsets;
@@ -300,6 +301,21 @@ bool AFortOctopusVehicle::CanAttachTowhookCall(AFortOctopusVehicle* This, UPrimi
     return bCanAttach;
 }
 
+// 16.30's projectile after its Super, where the build keeps only the check of the vehicle and the hit component.
+static void (*TowhookOnRepSuperOG)(void* Projectile) = nullptr;
+
+void AFortOctopusVehicle::TowhookOnRepSuperCall(void* Projectile)
+{
+    TowhookOnRepSuperOG(Projectile);
+    const uint8_t* const Data = static_cast<const uint8_t*>(Projectile);
+    AFortOctopusVehicle* const Vehicle = *reinterpret_cast<AFortOctopusVehicle* const*>(Data + TowhookProjectileOffsets.OwningVehicle);
+    const TWeakObjectPtr<UPrimitiveComponent>& Component = *reinterpret_cast<const TWeakObjectPtr<UPrimitiveComponent>*>(Data + TowhookProjectileOffsets.Component);
+    if (Vehicle && Component.Get())
+    {
+        Vehicle->SetTowhookAttachState(Component, *reinterpret_cast<const FVector*>(Data + TowhookProjectileOffsets.Location), *reinterpret_cast<const FVector*>(Data + TowhookProjectileOffsets.Normal));
+    }
+}
+
 void AFortOctopusVehicle::HookTowhookCheck()
 {
     UClass* const ProjectileClass = FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortOctopusTowhookAttachableProjectile");
@@ -313,13 +329,21 @@ void AFortOctopusVehicle::HookTowhookCheck()
     const UStructProperty* const Hit = AttachedInfo ? StructMember(AttachedInfo->Struct, L"Hit") : nullptr;
     const UStructProperty* const Location = Hit ? StructMember(Hit->Struct, L"Location") : nullptr;
     const UStructProperty* const Normal = Hit ? StructMember(Hit->Struct, L"Normal") : nullptr;
-    if (!OwningVehicle || !Location || !Normal)
+    const UProperty* const Component = Hit ? Hit->Struct->FindPropertyByName(FName(L"Component", FNAME_Find)) : nullptr;
+    if (!OwningVehicle || !Component || !Location || !Normal)
     {
         UE_LOG(LogFortVehicle, Error, TEXT("Finder: AFortOctopusTowhookAttachableProjectile's AttachedInfo or OwningVehicle not found, the Baller's grapple attach is not restored"));
         return;
     }
     const ptrdiff_t HitOffset = AttachedInfo->GetOffset_ForInternal() + Hit->GetOffset_ForInternal();
-    TowhookProjectileOffsets = { OwningVehicle->GetOffset_ForInternal(), HitOffset + Location->GetOffset_ForInternal(), HitOffset + Normal->GetOffset_ForInternal() };
+    TowhookProjectileOffsets = { OwningVehicle->GetOffset_ForInternal(), HitOffset + Component->GetOffset_ForInternal(), HitOffset + Location->GetOffset_ForInternal(), HitOffset + Normal->GetOffset_ForInternal() };
+    if (uint8_t* const SuperCall = Natives::AFortOctopusTowhookAttachableProjectile_OnRep_ReplicatedAttachedInfo_SuperCall)
+    {
+        TowhookOnRepSuperOG = reinterpret_cast<decltype(TowhookOnRepSuperOG)>(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(SuperCall), 1, 5));
+        Hooks::RedirectCall(L"AFortOctopusTowhookAttachableProjectile::OnRep_ReplicatedAttachedInfo -> AFortOctopusVehicle::SetTowhookAttachState (behind its Super)", SuperCall,
+            reinterpret_cast<void*>(&TowhookOnRepSuperCall));
+        return;
+    }
     uint8_t* const Site = Natives::AFortOctopusTowhookAttachableProjectile_OnRep_ReplicatedAttachedInfo_CanAttachCall;
     CanAttachTowhookOG = reinterpret_cast<decltype(CanAttachTowhookOG)>(Finder::RelativeTarget(reinterpret_cast<uintptr_t>(Site), 1, 5));
     Hooks::RedirectCall(L"AFortOctopusTowhookAttachableProjectile::OnRep_ReplicatedAttachedInfo -> AFortOctopusVehicle::SetTowhookAttachState (behind its check)", Site,

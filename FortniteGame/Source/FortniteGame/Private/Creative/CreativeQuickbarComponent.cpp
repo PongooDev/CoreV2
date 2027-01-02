@@ -18,6 +18,7 @@
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
+#include "UObject/WeakObjectPtr.h"
 #include "Templates/UnrealTemplate.h"
 
 #include <format>
@@ -27,6 +28,16 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogCreativeQuickbarComponent, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogCreativeQuickbarComponent)
+
+// The menu's prefabs and props given to slots. Which item a slot holds is the client's alone, so one it moves to another slot still counts
+// for the slot it was given to.
+struct FQuickbarSlotItem
+{
+    TWeakObjectPtr<UCreativeQuickbarComponent> Component;
+    int32_t SlotIndex;
+    FGuid ItemGuid;
+};
+static TArray<FQuickbarSlotItem> QuickbarSlotItems;
 
 bool UCreativeQuickbarComponent::GiveSlotItem(AFortPlayerControllerAthena* FortPC, UFortCreativeUserPrefabItemDefinition* Definition, FGuid& OutItemGuid)
 {
@@ -170,6 +181,15 @@ const wchar_t* UCreativeQuickbarComponent::GivePlaysetItem(const UFortItemDefini
             Manager->SetContent(Slots[SlotIndex]->UserSaveContentName, nullptr);
         }
         OutItemGuid = static_cast<FFortItemEntry&>(Added->ItemEntry).ItemGuid;
+        for (int32_t Index = QuickbarSlotItems.Num() - 1; Index >= 0; --Index)
+        {
+            const UCreativeQuickbarComponent* const Component = QuickbarSlotItems[Index].Component.Get();
+            if (!Component || (Component == this && QuickbarSlotItems[Index].SlotIndex == SlotIndex))
+            {
+                QuickbarSlotItems.RemoveAtSwap(Index);
+            }
+        }
+        QuickbarSlotItems.Add(FQuickbarSlotItem{ TWeakObjectPtr<UCreativeQuickbarComponent>(this), SlotIndex, OutItemGuid });
         return nullptr;
     }
     return L"the item wasn't given";
@@ -190,6 +210,37 @@ void UCreativeQuickbarComponent::ServerAddItemToQuickBar_Implementation(const UF
         *GetNameSafe(reinterpret_cast<const UObject*>(ItemDefinition)), DesiredSlotIndex, bUseVolumeToSpawn ? L" (spawned with a volume)" : L"", Refusal ? L": refused, " : L"",
         Refusal ? Refusal : L"");
     ClientAddToQuickBarComplete(Refusal ? -1 : DesiredSlotIndex, ItemGuid, Refusal ? nullptr : ItemDefinition, !Refusal && bUseVolumeToSpawn);
+}
+
+void UCreativeQuickbarComponent::GiveItemToFreeSlot(const UFortItemDefinition* ItemDefinition)
+{
+#if WITH_SERVER_CODE
+    AFortPlayerControllerAthena* const FortPC = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(GetOwner()));
+    AFortInventory* const Inventory = FortPC ? static_cast<AFortInventory*>(FortPC->WorldInventory) : nullptr;
+    UCreativeUserContentManager* const Manager = FortPC ? FortPC->GetCreativeUserContentManager() : nullptr;
+    const TArray<UFortCreativeUserPrefabItemDefinition*>& Slots = QuickbarSlotItemDefinitions;
+    // Slot 0 is the phone's own, without a definition.
+    int32_t FirstSlot = 0;
+    while (FirstSlot < Slots.Num() && !Slots[FirstSlot])
+    {
+        ++FirstSlot;
+    }
+    int32_t FreeSlot = FirstSlot;
+    for (int32_t SlotIndex = FirstSlot; Inventory && SlotIndex < Slots.Num(); ++SlotIndex)
+    {
+        bool bUsed = Manager && Slots[SlotIndex] && Manager->FindContent(Slots[SlotIndex]->UserSaveContentName);
+        for (const FQuickbarSlotItem& Item : QuickbarSlotItems)
+        {
+            bUsed = bUsed || (Item.Component.Get() == this && Item.SlotIndex == SlotIndex && Inventory->FindWorldItem(Item.ItemGuid));
+        }
+        if (!bUsed)
+        {
+            FreeSlot = SlotIndex;
+            break;
+        }
+    }
+    ServerAddItemToQuickBar_Implementation(ItemDefinition, FreeSlot, FGuid(), false);
+#endif
 }
 
 void UCreativeQuickbarComponent::ServerAddItemToQuickBar_ImplementationHK(UCreativeQuickbarComponent* This, const UFortItemDefinition* ItemDefinition, int32_t DesiredSlotIndex, const FGuid& PreviousItemGuid,

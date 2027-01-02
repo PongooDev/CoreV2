@@ -2087,6 +2087,21 @@ void AFortPlayerControllerAthena::ServerGiveCreativeItem_Implementation(const FF
 #if WITH_SERVER_CODE
     // The Creative inventory's pick (UFortCreativeItemListMenu): the item goes into the player's inventory and their
     // quick bar moves to it (ClientCycleQuickBarToCreativeItem). Only in a Creative match.
+    // 16.30 (CL-16163563) has no grenades left that place a playset, and the menu's Equip (0x6546F8C) sends the playset itself, which is no
+    // world item: what holds one is the Creative quickbar's own item.
+    // 🟡 Epic's body for it is stripped; the menu's other request for the quickbar names the slot.
+    UFortItemDefinition* const MenuItem = CreativeItem.ItemDefinition;
+    UClass* const PlaysetClass = UFortPlaysetItemDefinition::StaticClass();
+    UClass* const PropClass = UFortPlaysetPropItemDefinition::StaticClass();
+    UObject* const MenuObject = reinterpret_cast<UObject*>(MenuItem);
+    if (MenuObject && ((PlaysetClass && MenuObject->IsA(PlaysetClass)) || (PropClass && MenuObject->IsA(PropClass))) && IsCreativeMatch(this))
+    {
+        if (UCreativeQuickbarComponent* const Quickbar = UCreativeQuickbarComponent::HasItemRequests() ? GetCreativeQuickbarComponent(this) : nullptr)
+        {
+            Quickbar->GiveItemToFreeSlot(MenuItem);
+            return;
+        }
+    }
     UFortWorldItemDefinition* Definition = Cast<UFortWorldItemDefinition>(static_cast<UFortItemDefinition*>(CreativeItem.ItemDefinition));
     AFortInventory* Inventory = WorldInventory;
     if (!Definition || !Inventory || !IsCreativeMatch(this))

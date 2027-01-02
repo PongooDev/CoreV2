@@ -33,6 +33,8 @@ public:
     void ServerAddToQuickBar_Implementation(const TArray<AActor*>& Actors, int32_t DesiredSlotIndex);
     // 11.20+; bUseVolumeToSpawn from 12.50 (the menu's prefab tab), false before.
     void ServerAddItemToQuickBar_Implementation(const UFortItemDefinition* ItemDefinition, int32_t DesiredSlotIndex, const FGuid& PreviousItemGuid, bool bUseVolumeToSpawn);
+    // Core's: a prefab or prop of the menu into the first slot that holds nothing of the server's, or the first slot.
+    void GiveItemToFreeSlot(const UFortItemDefinition* ItemDefinition);
 
     // 9.40+: swaps the stub for the restored body. Nothing happens on builds without the component.
     static void RestoreStrippedServerFunctions();

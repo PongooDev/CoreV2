@@ -281,9 +281,10 @@ bool AFortAthenaMutator_AdHocSquads::PutOnIndividualTeam(AController* Controller
     // A player the login gave no team. AddToAlivePlayers (16.40 0x45477A0) takes only those with one, so PostLogin and the pawn's
     // FinishRestartPlayer (0x45513D8) both left the player out, and the team change (0x4567284) adds only who had a team before.
     AFortPlayerPawnAthena* const Pawn = Cast<AFortPlayerPawnAthena>(reinterpret_cast<UObject*>(static_cast<APawn*>(Controller->Pawn)));
-    if (!Controller->bMarkedAlive && Pawn && !Pawn->IsDead() && Finder::ResolveAddToAlivePlayersLive())
+    AFortPlayerControllerAthena* const PlayerController = Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(Controller));
+    if (PlayerController && !PlayerController->bMarkedAlive && Pawn && !Pawn->IsDead() && Finder::ResolveAddToAlivePlayersLive())
     {
-        Natives::AFortGameModeAthena_AddToAlivePlayers(AFortGameModeAthena::GetCurrent(this), Controller);
+        Natives::AFortGameModeAthena_AddToAlivePlayers(AFortGameModeAthena::GetCurrent(this), PlayerController);
     }
     UE_LOG(LogFortAdHocSquads, Log, TEXT("AdHocSquads: %s is alone on team %d, squad %d"), *PlayerState->GetPlayerName(), static_cast<int32_t>(Team), static_cast<int32_t>(Squad));
     return true;
@@ -564,12 +565,8 @@ void AFortAthenaMutator_AdHocSquads::HavePlayerLeaveAdHocSquad(AFortPlayerContro
     AFortPlayerStateAthena* const PlayerState = PlayerStateOf(reinterpret_cast<AController*>(LeavingPlayerController));
     UFortControllerComponent_AdHocSquads* const Component = ComponentOf(PlayerState);
     const TArray<AFortPlayerStateAthena*> Members = Component ? GetSquadMembers(PlayerState->SquadId) : TArray<AFortPlayerStateAthena*>();
-<<<<<<< HEAD
-    if (Members.Num() <= 1 || !PutOnIndividualTeam(reinterpret_cast<AController*>(LeavingPlayerController)))
-=======
     // Who is out stays in the squad: the game's team change would count them alive again.
-    if (Members.Num() <= 1 || !LeavingPlayerController->bMarkedAlive || !PutOnIndividualTeam(LeavingPlayerController))
->>>>>>> ce487dd5b (16.40: Impossible Escape counts its players alive and gets them to a start)
+    if (Members.Num() <= 1 || !LeavingPlayerController->bMarkedAlive || !PutOnIndividualTeam(reinterpret_cast<AController*>(LeavingPlayerController)))
     {
         return;
     }

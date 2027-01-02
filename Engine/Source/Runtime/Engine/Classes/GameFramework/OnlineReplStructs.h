@@ -23,6 +23,11 @@ struct FUniqueNetIdWrapper
         return IsValid() ? UniqueNetId->ToString() : FString(L"INVALID");
     }
 
+    const TSharedPtr<const FUniqueNetId>& GetUniqueNetId() const
+    {
+        return UniqueNetId;
+    }
+
 protected:
     TSharedPtr<const FUniqueNetId> UniqueNetId;
 };

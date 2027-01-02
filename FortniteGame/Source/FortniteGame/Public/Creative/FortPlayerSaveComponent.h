@@ -6,17 +6,64 @@
 #include "Delegates/Delegate.h"
 #include "GameFramework/OnlineReplStructs.h"
 #include "Templates/SharedPointer.h"
+#include "UObject/WeakObjectPtr.h"
 
 class AFortMinigame;
 class AFortVolume;
 class FJsonObject;
-class UVkPersistence;
+class FInventory;
+class UFortPersistence;
+class UFortPlayerSaveComponent;
+struct FOnlineError;
+
+// A player's two inventories of one project: the system's and the application's. Nothing of it is reflected, its members are in
+// FortPlayerSaveComponent.cpp. Whole up to 16.20; 16.30 (CL-16163563) keeps the reads and the log-out, and no checkout.
+class UVkPersistence : public UObject
+{
+    DefineUnrealClass(UVkPersistence, VkPersistence)
+
+public:
+    // Checks both inventories out. Requester gets the answer once (UFortPersistence::HandlePersistenceReady): this, or null.
+    void Initialize(const TSharedPtr<const FUniqueNetId>& InAccountId, UFortPersistence* Requester);
+    bool IsReady() const;
+    // Whether an inventory of it is still on its way from or to the backend.
+    bool IsBusy() const;
+
+private:
+    void CheckoutInventory(int32_t Category, UFortPersistence* Requester);
+    void HandleCheckoutComplete(const FOnlineError& Result, const TSharedPtr<FInventory>& Inventory, int32_t Category, TWeakObjectPtr<UFortPersistence> Requester);
+};
 
 // The players' saves on one project (a Creative island), 16.10's (CL-15913292). Whole in the build but for who makes one and sets
 // it up: nothing of it is reflected, its members are UVkPersistenceManager's in FortPlayerSaveComponent.cpp.
 class UVkPersistenceManager : public UObject
 {
     DefineUnrealClass(UVkPersistenceManager, VkPersistence)
+
+public:
+    // Stripped from 16.30: the player's persistence, made and checked out when there is none.
+    void GetPersistence(const TSharedPtr<const FUniqueNetId>& AccountId, UFortPersistence* Requester);
+};
+
+// 16.30 (CL-16163563) on: a player's persistence as the component keeps it. Its log-out (0x2ED4630) is whole; what asks for the
+// persistence is stripped. Only Persistence is reflected, the other members are in FortPlayerSaveComponent.cpp.
+class UFortPersistence : public UObject
+{
+    DefineUnrealClass(UFortPersistence, FortniteGame)
+    DefineUProperty(UVkPersistence*, Persistence)
+
+public:
+    // Whether the build keeps the players' saves this way, with all Core needs to ask for them.
+    static bool IsAvailable();
+    static bool HasPersistence() { return Member_Persistence.IsAvailable(); }
+
+    void Initialize(UVkPersistenceManager* Manager, const TSharedPtr<const FUniqueNetId>& InAccountId);
+    void HandlePersistenceReady(UVkPersistence* InPersistence);
+    void LogOutImpl();
+
+    bool IsInitializing() const;
+    // Never asked for, logged out again, or failed.
+    bool CanInitialize() const;
 };
 
 // What an island volume keeps of its players (16.10 on): each one's persistence, loaded before they may play on an island with a
@@ -51,6 +98,8 @@ public:
     bool LetGoOfLateSave(const FUniqueNetIdWrapper& PlayerId);
     // Core's: the player starts or joins a game, which waits for their save again.
     void ExpectPlayer(const FUniqueNetIdRepl& PlayerId);
+    // UFortPersistence's answer, from 16.30 on.
+    void OnPersistenceLoaded(const UFortPersistence* Persistence);
 
 private:
     // As the build sets it: 2 with the player's entry (0x469F76C), 1 or 3 with the answer, 4 while it writes a leaving player's save.
@@ -70,6 +119,10 @@ private:
     };
 
     FPlayerPersistence* FindPlayer(const FString& PlayerId) const;
+    // The map's value from 16.30 on.
+    UFortPersistence* FindPersistence(const FString& PlayerId) const;
+    uint8_t* FindPair(const FString& PlayerId, int32_t ValueSize) const;
+    void RequireVolumeInventoryForPlayer(const FUniqueNetIdRepl& PlayerId);
     // Epic's (21.40), inlined into nothing in RequireVolumeInventoryForPlayer (0x46BA5F0 only sets its "done" flag): the manager for
     // the island loaded on the volume.
     bool LazyInitPersistenceManager();

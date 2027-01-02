@@ -17023,6 +17023,47 @@ bool Finder::ResolveFortCurieFirePropagationLive(FFortCurieFirePropagation& Out)
     return true;
 }
 
+bool Finder::ResolveFortPersistence(FFortPersistenceFunctions& Out)
+{
+    // The RVAs are 16.30's (CL-16163563).
+    const uintptr_t LogOut = FunctionOf(L"UFortPersistence::LogOut"); // 0x2ED4630
+    const uintptr_t VkLogOut = FunctionOf(L"Logging out %s"); // 0x6365138
+    const uintptr_t GetFeature = FunctionOf(L"Requested feature %s:%s not registered in project %s"); // 0x6364BD0
+    const uintptr_t Checkout = FunctionOf(L"Checkout initiated for %s"); // 0x38E39E8
+    // LogOut ends with jmp LogOutImpl (0x2ED46B3), which calls UVkPersistence::LogOut (0x2ED471E).
+    const auto LogOutBranches = LogOut ? DecodedDirectBranches(LogOut) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+    const std::vector<uintptr_t> VkLogOutCalls = VkLogOut ? CallsTo(VkLogOut, false) : std::vector<uintptr_t>();
+    const uintptr_t LogOutImpl = VkLogOutCalls.size() == 1 && !LogOutBranches.empty() && LogOutBranches.back().second == FunctionStart(VkLogOutCalls[0]) ? LogOutBranches.back().second : 0;
+    // UVkPersistence::LogOut ends with CheckinInventory(0, false) and CheckinInventory(1, false) (0x636519B, 0x63651AF).
+    const auto VkBranches = VkLogOut ? DecodedDirectBranches(VkLogOut) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+    const size_t NumVk = VkBranches.size();
+    const uintptr_t Checkin = NumVk >= 2 && VkBranches[NumVk - 1].second == VkBranches[NumVk - 2].second ? VkBranches[NumVk - 1].second : 0;
+    // The component's read (0x48CE368): lea rdi, [rcx+0E0h] (the players); call FindId; ...; lea r8, [rsi+150h] (the feature); mov rdx, rbx;
+    // call GetFeature. FindId (0x2E9B200) hashes the key first.
+    const std::vector<uintptr_t> FeatureCalls = GetFeature ? CallsTo(GetFeature, false) : std::vector<uintptr_t>();
+    const uintptr_t Read = FeatureCalls.size() == 1 ? FunctionStart(FeatureCalls[0]) : 0;
+    const uintptr_t Players = Read ? FindInstruction(Read, FeatureCalls[0], { 0x48, 0x8D, 0xB9, -1, -1, 0x00, 0x00 }) : 0;
+    const uintptr_t Feature = Players ? FindInstruction(FeatureCalls[0] - 0x10, FeatureCalls[0], { 0x4C, 0x8D, 0x86, -1, -1, 0x00, 0x00 }) : 0;
+    const auto ReadCalls = Feature ? DecodedDirectCalls(Read) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+    const auto FindIdCalls = ReadCalls.size() == 2 ? DecodedDirectCalls(ReadCalls[0].second) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+    const uintptr_t Hash = FindIdCalls.size() == 2 ? FindIdCalls[0].second : 0;
+    if (!LogOutImpl || !Checkin || !Checkout || !Hash)
+    {
+        Log::Error(L"Finder: the players' persistence is not all found (UFortPersistence::LogOutImpl {}, UVkPersistence::CheckinInventory {}, USidecarInventorySys::Checkout {}, the component's read {}, "
+            L"the players' hash {}): Creative islands keep no player saves", LogOutImpl != 0, Checkin != 0, Checkout != 0, Feature != 0, Hash != 0);
+        return false;
+    }
+    Out.LogOutImpl = reinterpret_cast<void*>(LogOutImpl);
+    Out.CheckinInventory = reinterpret_cast<void*>(Checkin);
+    Out.Checkout = reinterpret_cast<void*>(Checkout);
+    Out.GetTypeHashOfUniqueNetIdWrapper = reinterpret_cast<void*>(Hash);
+    Out.PlayersOffset = *reinterpret_cast<const int32_t*>(Players + 3);
+    Out.FeatureOffset = *reinterpret_cast<const int32_t*>(Feature + 3);
+    Log::Info(L"Finder: UFortPersistence::LogOutImpl 0x{:X}, UVkPersistence::CheckinInventory 0x{:X}, USidecarInventorySys::Checkout 0x{:X}, GetTypeHash(FUniqueNetIdWrapper) 0x{:X}, the component's players "
+        L"+0x{:X} and feature +0x{:X}", LogOutImpl - ImageBase(), Checkin - ImageBase(), Checkout - ImageBase(), Hash - ImageBase(), Out.PlayersOffset, Out.FeatureOffset);
+    return true;
+}
+
 bool Finder::ResolveAthenaAIPerceptionLive()
 {
     // 6.x's UAthenaAISystem::StartPlay (6.20 CL-4497486 0xAABEA0) runs UAISystem's, then, when the world's game mode is

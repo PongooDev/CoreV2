@@ -640,6 +640,21 @@ namespace Finder
         ptrdiff_t PendingInteractsOffset = 0;
     };
     bool ResolveFortCurieFirePropagationLive(FFortCurieFirePropagation& Out);
+    // From 16.30 (CL-16163563): what is left of the players' saves around the stripped request for one (UFortPersistence::Initialize).
+    // False, with an error, when a part isn't found.
+    struct FFortPersistenceFunctions
+    {
+        // UFortPersistence::LogOutImpl, UVkPersistence::CheckinInventory, USidecarInventorySys::Checkout.
+        void* LogOutImpl = nullptr;
+        void* CheckinInventory = nullptr;
+        void* Checkout = nullptr;
+        // GetTypeHash(FUniqueNetIdWrapper), which both maps of the players are looked up with.
+        void* GetTypeHashOfUniqueNetIdWrapper = nullptr;
+        // UFortPlayerSaveComponent's map of the players and the feature it keeps their saves in.
+        ptrdiff_t PlayersOffset = 0;
+        ptrdiff_t FeatureOffset = 0;
+    };
+    bool ResolveFortPersistence(FFortPersistenceFunctions& Out);
     // From 13.20: every call the build left of AFortSafeZoneIndicator's three stripped members, all of the shared empty
     // function (13.20: 16 sites in 6 functions). Both offsets are the members holding the indicator (the game mode's and
     // the game state's SafeZoneIndicator). False, with an error, when either of the two setters has no call.

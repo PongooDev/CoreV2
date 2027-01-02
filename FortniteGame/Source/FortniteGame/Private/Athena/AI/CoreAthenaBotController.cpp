@@ -16942,7 +16942,7 @@ static void EscRide(UWorld* World, AFortPlayerControllerAthena* PA, AFortAthenaM
     static int32_t S = 0, Since = 0; static TWeakObjectPtr<AFortAthenaAIBotController> Mate; static FWeakObjectPtr Heli;
     AFortPlayerPawnAthena* const Pawn = SM1PawnOf(PA); AFortPlayerStateAthena* const SA = SM1StateOf(PA);
     if (!M || static_cast<uint8_t>(M->DaybreakPhase) != 2) return;
-    static bool bSpawned = false; if (!bSpawned && !M->GetGameplayActors(EDaybreakGameplayActorType::LevelExitVehicle).Num())
+    static int32_t PhaseTicks = 0; static bool bSpawned = false; if (++PhaseTicks > 10 && !bSpawned && !M->GetGameplayActors(EDaybreakGameplayActorType::LevelExitVehicle).Num())
     {
         bSpawned = true; UClass* const HeliClass = FindObject<UClass>(reinterpret_cast<UObject*>(static_cast<intptr_t>(-1)), L"Daybreak_HoagieVehicle_Repairable_C"); int32_t N = 0;
         for (AActor* const G : M->GetGameplayActors(EDaybreakGameplayActorType::LevelExitVehicleGuardNPC))
@@ -16959,6 +16959,7 @@ static void EscRide(UWorld* World, AFortPlayerControllerAthena* PA, AFortAthenaM
         for (AActor* const H : M->GetGameplayActors(EDaybreakGameplayActorType::LevelExitVehicle)) { UDaybreakVehiclePartReplacementComponent* const C = UDaybreakVehiclePartReplacementComponent::FindFor(H); L += FString::Printf(L" {%s needs %d}", *DBLoc(H), C ? C->GetTotalPartsNeeded() : -1); }
         SM1LOG("RIDE t %d stage %d: %d bots, %d alive, %d with parts;%s", T / 2, S, Bots.Num(), Alive, With, *L);
     }
+    if (Pawn && AActor::CanBeDamagedOffset() > 0) reinterpret_cast<uint8_t*>(Pawn)[AActor::CanBeDamagedOffset()] &= ~AActor::CanBeDamagedMask();
     if (!Pawn || !SA || !Bots.Num()) return; if (!Since) Since = T; const int32_t For = T - Since; const auto Go = [&](int32_t To) { S = To; Since = T; };
     AFortAthenaAIBotController* const Bot = Mate.Get(); AFortPlayerPawnAthena* const BP = ERPawn(Bot); if (S > 0 && S < 9) { ERHeal(Pawn); if (BP && !BP->IsDead()) ERHeal(BP); }
     AActor* const H = reinterpret_cast<AActor*>(Heli.Get()); UDaybreakVehiclePartReplacementComponent* const C = H ? UDaybreakVehiclePartReplacementComponent::FindFor(H) : nullptr;

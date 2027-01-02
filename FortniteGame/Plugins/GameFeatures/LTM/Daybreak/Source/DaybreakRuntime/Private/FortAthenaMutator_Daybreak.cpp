@@ -42,6 +42,7 @@ DEFINE_LOG_CATEGORY_STATIC(LogDaybreak, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogDaybreak)
 
 static void (*DaybreakOnGamePhaseChanged)(AFortAthenaMutator_Daybreak* This, uint8_t NewPhase) = nullptr;
+static uint8_t (*DaybreakIsRespawningAllowed)(AFortAthenaMutator_Daybreak* This, bool& bOutAllowed, AFortPlayerStateAthena* PlayerState) = nullptr;
 static uint8_t (*DaybreakOnFinishRestartPlayer)(AFortAthenaMutator_Daybreak* This, AController* RestartedPlayer) = nullptr;
 static uint8_t (*DaybreakCheckWinCondition)(AFortAthenaMutator_Daybreak* This, void* Player, void* KillerPlayerState, void* FinisherPawn, void* FinishingWeapon, void* Param5, uintptr_t DeathCause, uintptr_t Param7) = nullptr;
 
@@ -60,6 +61,8 @@ struct FDaybreakMatch
     TArray<FWeakObjectPtr> UntaggedActors;
     TArray<FWeakObjectPtr> EscapedVehicles;
     TArray<FWeakObjectPtr> PlayersAtStart;
+    // The player states that have had their pawn (IsRespawningAllowed).
+    TArray<FWeakObjectPtr> PlayersWithPawn;
 };
 static FDaybreakMatch Match;
 // The mutator's TArray<FTransform> the spawn queries' context reads (UEnvQueryContext_DaybreakPlayerSpawnLocations).
@@ -847,8 +850,27 @@ void AFortAthenaMutator_Daybreak::OnGamePhaseChangedHK(AFortAthenaMutator_Daybre
 uint8_t AFortAthenaMutator_Daybreak::OnFinishRestartPlayerHK(AFortAthenaMutator_Daybreak* This, AController* RestartedPlayer)
 {
     const uint8_t Result = DaybreakOnFinishRestartPlayer(This, RestartedPlayer);
+    if (RestartedPlayer && static_cast<APlayerState*>(RestartedPlayer->PlayerState))
+    {
+        MatchOf(This).PlayersWithPawn.AddUnique(FWeakObjectPtr(reinterpret_cast<UObject*>(static_cast<APlayerState*>(RestartedPlayer->PlayerState))));
+    }
     This->TeleportPlayerToSpawnLocation(RestartedPlayer);
     return Result;
+}
+
+// The playlist skips the warmup and the bus, so SkipAircraft (16.40 0x457E67C) starts the safe zones and then restarts the players,
+// and from that phase on PlayerCanRestart (0x4566808) goes by the respawn rule. The playlist has no RespawnType: the game state
+// (0x1D35BB8) says no to everyone but for a mutator's yes, and no player got a pawn. Who has had one goes by the playlist,
+// and so do the guards: their controllers ask this at their death (FortAthenaAIBotController.cpp).
+uint8_t AFortAthenaMutator_Daybreak::IsRespawningAllowedHK(AFortAthenaMutator_Daybreak* This, bool& bOutAllowed, AFortPlayerStateAthena* PlayerState)
+{
+    const UObject* const State = reinterpret_cast<const UObject*>(PlayerState);
+    if (State && Cast<AFortPlayerControllerAthena>(PlayerState->GetOwner()) && !MatchOf(This).PlayersWithPawn.ContainsByPredicate([State](const FWeakObjectPtr& Player) { return Player.Get() == State; }))
+    {
+        bOutAllowed = true;
+        return 2;
+    }
+    return DaybreakIsRespawningAllowed(This, bOutAllowed, PlayerState);
 }
 
 // The removal is still under way: the check waits for the next tick.
@@ -977,6 +999,22 @@ static int32_t FindSlotByString(void** VTable, const wchar_t* Text, int32_t NumS
 }
 #endif
 
+#if WITH_SERVER_CODE
+// The mutators' slot AFortGameStateAthena::IsRespawningAllowed asks (21.40's FortGameStateAthena_IsRespawningAllowed), 2 being an
+// answer. 16.40 0x35A5BB2, in its cold half:
+//   mov [rbp+Allowed], bl; lea rdx, [rbp+Allowed]; mov rax, [rcx]; mov r8, rdi; call [rax+8F8h]; lea rcx, [Iterator]; cmp al, 2
+static int32_t FindIsRespawningAllowedSlot()
+{
+    const int32_t Pattern[] = { 0x88, 0x5D, -1, 0x48, 0x8D, 0x55, -1, 0x48, 0x8B, 0x01, 0x4C, 0x8B, 0xC7, 0xFF, 0x90, -1, -1, 0x00, 0x00, 0x48, 0x8D, 0x4D, -1, 0x3C, 0x02 };
+    const uintptr_t Found = Finder::FindBytes(Finder::TextBegin(), Finder::TextEnd(), Pattern, std::size(Pattern));
+    if (!Found || Finder::FindBytes(Found + 1, Finder::TextEnd(), Pattern, std::size(Pattern)))
+    {
+        return -1;
+    }
+    return *reinterpret_cast<const int32_t*>(Found + 15) / static_cast<int32_t>(sizeof(void*));
+}
+#endif
+
 void AFortAthenaMutator_Daybreak::HookVTables()
 {
 #if WITH_SERVER_CODE
@@ -1031,6 +1069,15 @@ void AFortAthenaMutator_Daybreak::HookVTables()
     Hooks::SwapVTable(L"AFortAthenaMutator_Daybreak::FortGameModeAthena_CheckWinConditionOnPlayerRemoval", VTable, WinIndex, reinterpret_cast<void*>(&CheckWinConditionOnPlayerRemovalHK), reinterpret_cast<void**>(&DaybreakCheckWinCondition));
     UE_LOG(LogDaybreak, Log, TEXT("Finder: AFortAthenaMutator_Daybreak's server half is stripped, restored (phase slot 0x%X, restart 0x%X, win check 0x%X, spawn locations +0x%X, the actors' context %d, the parts %d)"),
         PhaseIndex, RestartIndex, WinIndex, SpawnTransformsOffset, bContexts ? 1 : 0, bParts ? 1 : 0);
+    const int32_t RespawningIndex = FindIsRespawningAllowedSlot();
+    if (RespawningIndex > 0 && RespawningIndex < PhaseIndex)
+    {
+        Hooks::SwapVTable(L"AFortAthenaMutator_Daybreak::FortGameStateAthena_IsRespawningAllowed", VTable, RespawningIndex, reinterpret_cast<void*>(&IsRespawningAllowedHK), reinterpret_cast<void**>(&DaybreakIsRespawningAllowed));
+    }
+    else
+    {
+        UE_LOG(LogDaybreak, Warning, TEXT("Finder: the mutators' IsRespawningAllowed slot not found, Impossible Escape's players get no pawn"));
+    }
     AFortAthenaMutator_AdHocSquads::HookVTables(RestartIndex);
     // Only here, where its one tested user is: 16.00 to 16.30 lost the same.
     AFortAthenaMutator_EQSActorSpawner::HookVTables();

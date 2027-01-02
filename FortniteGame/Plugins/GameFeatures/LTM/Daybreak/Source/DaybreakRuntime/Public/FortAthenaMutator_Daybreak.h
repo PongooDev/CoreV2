@@ -182,5 +182,6 @@ private:
 
     static void OnGamePhaseChangedHK(AFortAthenaMutator_Daybreak* This, uint8_t NewPhase);
     static uint8_t OnFinishRestartPlayerHK(AFortAthenaMutator_Daybreak* This, AController* RestartedPlayer);
+    static uint8_t IsRespawningAllowedHK(AFortAthenaMutator_Daybreak* This, bool& bOutAllowed, AFortPlayerStateAthena* PlayerState);
     static uint8_t CheckWinConditionOnPlayerRemovalHK(AFortAthenaMutator_Daybreak* This, void* Player, void* KillerPlayerState, void* FinisherPawn, void* FinishingWeapon, void* Param5, uintptr_t DeathCause, uintptr_t Param7);
 };

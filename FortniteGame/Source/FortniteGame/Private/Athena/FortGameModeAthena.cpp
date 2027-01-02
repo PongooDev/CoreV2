@@ -4783,7 +4783,14 @@ void AFortGameModeAthena::ApplyPlaylistDataTables()
         FeatureData->ApplyPlaylistBaseTables(PlaylistTags);
     }
     UpdateNestedGameData(this);
-    Natives::AFortGameModeAthena_ApplyPlaylistDataTables(this);
+    if (!Natives::bApplyPlaylistDataTablesOnGameState)
+    {
+        Natives::AFortGameModeAthena_ApplyPlaylistDataTables(this);
+    }
+    else if (AFortGameStateAthena* const AthenaGameState = AthenaGameStateOf(this))
+    {
+        reinterpret_cast<void (*)(AFortGameStateAthena*)>(Natives::AFortGameModeAthena_ApplyPlaylistDataTables)(AthenaGameState);
+    }
     if (!PluginManager)
     {
         return;

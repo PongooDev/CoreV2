@@ -1301,6 +1301,8 @@ namespace Natives
     inline int32_t AFortGameMode_RedirectLootTierGroupIndex = -1;
     // From 1.11 (Finder::ResolvePlaylistDataTablesLive).
     inline void (*AFortGameModeAthena_ApplyPlaylistDataTables)(AFortGameModeAthena* This) = nullptr;
+    // 16.30 on it is AFortGameStateAthena's, and takes that.
+    inline bool bApplyPlaylistDataTablesOnGameState = false;
     // Found with it. Returns Result, which it constructs.
     inline TArray<FString>* (*UCurveTable_CreateTableFromOtherTable)(UCurveTable* This, TArray<FString>* Result, const UCurveTable* InTable) = nullptr;
     // Found with it, UDataTable's of the same text.

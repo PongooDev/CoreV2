@@ -21049,7 +21049,10 @@ bool Finder::ResolvePlaylistDataTablesLive()
     }
 
     Natives::AFortGameModeAthena_ApplyPlaylistDataTables = reinterpret_cast<decltype(Natives::AFortGameModeAthena_ApplyPlaylistDataTables)>(Apply);
-    Log::Info(L"Finder: AFortGameModeAthena::ApplyPlaylistDataTables at 0x{:X}", Apply - Finder::ImageBase());
+    // 16.30 (CL-16163563 0x2E4F470) has it on the game state, as 21.40: it reads CurrentPlaylistInfo's two playlists from its this.
+    const int32_t GameStateSlot = Finder::HasColdPieces() ? FirstVTableIndexWhere(CdoVTable(L"/Script/FortniteGame.FortGameStateAthena"), [Apply](uintptr_t Function) { return Function == Apply; }) : -1;
+    Natives::bApplyPlaylistDataTablesOnGameState = GameStateSlot >= 0;
+    Log::Info(L"Finder: {}::ApplyPlaylistDataTables at 0x{:X}", GameStateSlot >= 0 ? std::format(L"AFortGameStateAthena (slot 0x{:X})", GameStateSlot) : std::wstring(L"AFortGameModeAthena"), Apply - Finder::ImageBase());
 
     // UCurveTable::CreateTableFromOtherTable (14.00 0x4A28B20): the last call before the log of the playlist's GameData that
     // goes to a function with "No input table provided" (UDataTable's has the same text; the ranged weapons' call of it comes

@@ -449,7 +449,7 @@ void AFortDagwoodVehicle::HookInteract()
 #endif
 }
 
-// 16.20 (CL-15995294) gave it EventInstigator and EFortQuestObjectiveStatEvent its AthenaVehicleMod. The body (0x3A24E8C, 16.30
+// 16.20 (CL-15987165) gave it EventInstigator and EFortQuestObjectiveStatEvent its AthenaVehicleMod. The body (0x3A24E8C, 16.30
 // 0x3CAB3C8) puts the tyres on, then, for an instigator, puts the tag into a container (0x3A2509C, 16.30 0x3CAB5A9) and drops
 // it: the stat event that took it is stripped. Only this native passes an instigator.
 DEFINE_FUNCTION(AFortDagwoodVehicle::execApplyTireMod)

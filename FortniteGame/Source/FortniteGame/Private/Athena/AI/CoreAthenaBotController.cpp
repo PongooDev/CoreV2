@@ -16927,6 +16927,8 @@ static void DBSquads(UWorld* World, AFortPlayerControllerAthena* PA, AFortPlayer
     SM1LOG("DB squads %d: A team %d squad %d, B team %d squad %d; %d invites, the first %d; pawns %d %d", What, static_cast<int32_t>(static_cast<uint8_t>(SA->TeamIndex)), static_cast<int32_t>(static_cast<uint8_t>(SA->SquadId)), static_cast<int32_t>(static_cast<uint8_t>(SB->TeamIndex)),
         static_cast<int32_t>(static_cast<uint8_t>(SB->SquadId)), Invites.Num(), Invites.Num() ? static_cast<int32_t>(static_cast<uint8_t>(Invites[0].InviteStatus)) : -1, SM1PawnOf(PA) ? 1 : 0, SM1PawnOf(PB) ? 1 : 0);
 }
+static int32_t DBPlayers = 0;
+bool DBPlayersReady() { return !wcsstr(GetCommandLineW(), L"-WPTEST") || DBPlayers > 0; }
 static void WPTick(UWorld* World)
 {
     static int32_t BStep = 0, Squads = 0;
@@ -16943,6 +16945,7 @@ static void WPTick(UWorld* World)
             Pawn && Pawn->GetVehicleActor() ? L" in a vehicle" : L"", State ? static_cast<int32_t>(State->Place) : -1, State ? static_cast<int32_t>(static_cast<uint8_t>(State->TeamIndex)) : -1, static_cast<const TArray<AFortPlayerControllerAthena*>&>(GameMode->AlivePlayers).Num());
         if (M && T % 60 == 0) for (int32_t Type = 0; Type < 10; ++Type) SM1LOG("DB  type %d: %s", Type, *DBList(M->GetGameplayActors(static_cast<EDaybreakGameplayActorType>(Type)), 2));
     }
+    if ((BStep >= 2 || T > 120) && !DBPlayers) { DBPlayers = 1; SM1LOG("DB the match may start, B step %d", BStep); }
     FSM1Account& B = SM1Accounts[1]; AFortPlayerControllerAthena* const PB = SM1ControllerOf(B); if (PB && PB->IsDisconnecting()) PB->bIsDisconnecting = false; AFortPlayerPawnAthena* const PawnB = SM1PawnOf(PB);
     if (BStep == 0 && Step == 2) { const wchar_t* const Found = wcsstr(GetCommandLineW(), B.Option); B.Id = Found ? FString(Found + wcslen(B.Option)).Left(32) : FString(); SM1Login(World, GameMode, B); BStep = 1; }
     else if (BStep == 1 && PB && T % 6 == 0) { SM1Rpc(reinterpret_cast<UObject*>(PB), L"ServerSetClientHasFinishedLoading", [](Reflection::FParams& P) { return P.Set(L"bInHasFinishedLoading", true); }); SM1Rpc(reinterpret_cast<UObject*>(PB), L"ServerLoadingScreenDropped", NCAny); SM1Rpc(reinterpret_cast<UObject*>(PB), L"ServerReadyToStartMatch", NCAny); BStep = 2; }

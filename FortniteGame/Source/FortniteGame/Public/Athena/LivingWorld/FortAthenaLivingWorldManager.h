@@ -109,8 +109,9 @@ public:
     // From 15.00, in place of the one query when there are any.
     DefineUStructArrayProperty(FPointProviderFilterEntry, ProviderFiltersEntries)
     static bool HasProviderFiltersEntries() { return Member_ProviderFiltersEntries.IsAvailable(); }
-    // From 14.00: the phases of the day (a bit for each EFortDayPhase) and the water levels it may come in, -1 for any.
-    DefineOptionalUProperty(uint8_t, TimeOfDayFilters)
+    // From 14.00: the phases of the day (a 32-bit mask, a bit for each EFortDayPhase, 0x7FFFFFFF by default: 14.60 0x13119C0)
+    // and the water levels it may come in, -1 for any.
+    DefineOptionalUProperty(int32_t, TimeOfDayFilters)
     DefineOptionalUProperty(float, WaterLevelIndexMin)
     DefineOptionalUProperty(float, WaterLevelIndexMax)
     static bool HasWorldFilters() { return Member_TimeOfDayFilters.IsAvailable() && Member_WaterLevelIndexMin.IsAvailable() && Member_WaterLevelIndexMax.IsAvailable(); }

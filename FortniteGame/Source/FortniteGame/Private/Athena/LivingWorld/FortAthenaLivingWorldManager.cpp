@@ -635,7 +635,7 @@ bool UFortAthenaLivingWorldManager::IsEventActive(const FFortAthenaLivingWorldEv
     if (UFortAthenaLivingWorldEventData::HasWorldFilters())
     {
         const AFortTimeOfDayManager* const TimeOfDayManager = AFortTimeOfDayManager::HasCurrentDayNightPhase() ? static_cast<AFortTimeOfDayManager*>(GameState->FortTimeOfDayManager) : nullptr;
-        const uint8_t TimeOfDayFilters = EventData->TimeOfDayFilters;
+        const int32_t TimeOfDayFilters = EventData->TimeOfDayFilters;
         // No phase at all would mean never: taken as no filter.
         if (TimeOfDayManager && TimeOfDayFilters != 0 && (TimeOfDayFilters & (1 << TimeOfDayManager->CurrentDayNightPhase)) == 0)
         {

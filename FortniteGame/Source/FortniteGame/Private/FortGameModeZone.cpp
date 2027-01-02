@@ -53,6 +53,7 @@
 #include "Missions/FortNewPlayerHasBegunPlayParams.h"
 #include "Missions/FortPlayerReconnectedParams.h"
 #include "STW/FortGameModeEndless.h"
+#include "STW/FortGameModeStarlight.h"
 #include "FortWorldManager.h"
 #include "GameThread.h"
 #include "Logging/LogMacros.h"
@@ -949,6 +950,8 @@ static int32_t KnownPlayerUniqueNetIdsOffset = -1;
 // filled for; nothing clears them on an abandon.
 static TWeakObjectPtr<AFortGameModeZone> KnownPlayersGameMode;
 static TArray<FString> KnownPlayerUniqueNetIds;
+// The dungeons' players who have loaded in but have no pawn yet (AddKnownPlayer).
+static TArray<TWeakObjectPtr<APlayerController>> NewPlayersWithoutPawn;
 
 // RemoveKnownPlayer's "(INVALID!)" log is followed by lea rcx, [this+X] for the array's Contains and the same lea for its
 // RemoveAll (11.31, 12.00, 12.61 +0x668; 7.40 +0x708). Elements are the build's FUniqueNetIdRepl (40 bytes from 1.11,
@@ -1010,6 +1013,18 @@ void AFortGameModeZone::AddKnownPlayer(const FUniqueNetIdRepl& NetId, APlayerCon
 #if WITH_SERVER_CODE
     if (!NewPlayer || Role != ROLE_Authority)
     {
+        return;
+    }
+    // The dungeons' Mission_Starlight answers NewPlayerHasBegunPlay with the starting inventory, and takes the weapons from
+    // the class tags of the player's pawn (GiveStartingInventoryToPlayers: GetPlayerPawn, Class.IsNinja, IsCommando,
+    // IsOutlander, IsConstructor): without a pawn it gives the ammo and materials only (#1312). So Epic's caller ran with
+    // the pawn there. Core's runs as the player finishes loading; the pawn comes after that, with the client's
+    // ServerReadyToStartMatch, so the player is added as it is possessed. The other zones' handlers don't ask for it.
+    if (!static_cast<APawn*>(NewPlayer->Pawn) && Cast<AFortGameModeStarlight>(reinterpret_cast<UObject*>(this)))
+    {
+        NewPlayersWithoutPawn.RemoveAll([](const TWeakObjectPtr<APlayerController>& Player) { return !Player.Get(); });
+        NewPlayersWithoutPawn.AddUnique(TWeakObjectPtr<APlayerController>(NewPlayer));
+        UE_LOG(LogGameMode, Log, TEXT("AFortGameModeZone::AddKnownPlayer() %s has no pawn yet: added once it has"), *NewPlayer->GetName());
         return;
     }
     // Epic's returns at once for an invalid id ("called, but with an invalid or fake player!"). Core's players have one by
@@ -1086,6 +1101,18 @@ void AFortGameModeZone::AddKnownPlayer(const FUniqueNetIdRepl& NetId, APlayerCon
 #endif
 }
 
+void AFortGameModeZone::OnNewPlayerPawnPossessed(APlayerController* NewPlayer)
+{
+#if WITH_SERVER_CODE
+    APlayerState* PlayerState = NewPlayer ? static_cast<APlayerState*>(NewPlayer->PlayerState) : nullptr;
+    if (PlayerState && NewPlayersWithoutPawn.RemoveSingle(TWeakObjectPtr<APlayerController>(NewPlayer)) > 0)
+    {
+        const FUniqueNetIdRepl& UniqueId = PlayerState->UniqueId;
+        AddKnownPlayer(UniqueId, NewPlayer);
+    }
+#endif
+}
+
 FFortPlayerSpawnPadPlacementData* AFortGameModeZone::GetPlayerSpawnPadPlacementData()
 {
     UWorld* World = GetWorld();
@@ -1139,6 +1166,25 @@ void AFortGameModeZone::OnPlayerSpawnPadQueryFinished(AFortWorldManager* WorldMa
         FGameplayTagContainer& PlacementTags = PlacementActor->StaticGameplayTags;
         UBlueprintGameplayTagLibrary::AppendGameplayTagContainers(PlacementTags, PlacementData->TagsToAddToChosenPlacementActor);
         ActiveSpawnPad = SpawnPad;
+
+        // Epic's instant query had the pad there before AFortGameMode::FinishWorldInitialization gave every player already
+        // in a start (14.60 0x263D420: ChoosePlayerStart, which returns the pad first, then AssignStartSpawn 0x2B4EE10).
+        // Core's comes frames later, and ShouldSpawnAtStartSpot (14.60 0x2651D70) keeps a player's first spawn on the start
+        // assigned before it: in a dungeon any initial spawn spot, outside the holding dome (#1312). Unassigned,
+        // FindPlayerStart chooses again at the spawn.
+        UWorld* World = AFortPlayerController::HasAssignedStartSpawn() ? GetWorld() : nullptr;
+        if (World)
+        {
+            for (FConstPlayerControllerIterator Iterator = World->GetPlayerControllerIterator(); Iterator; ++Iterator)
+            {
+                AFortPlayerController* PlayerController = Cast<AFortPlayerController>(reinterpret_cast<UObject*>(Iterator->Get()));
+                if (PlayerController && !static_cast<APawn*>(PlayerController->Pawn) && PlayerController->bAssignedStartSpawn)
+                {
+                    PlayerController->bAssignedStartSpawn = false;
+                    UE_LOG(LogFortPlacement, Log, TEXT("PlacePlayerSpawnPad: %s was given a start before the spawn pad was there, chosen again at the spawn"), *PlayerController->GetName());
+                }
+            }
+        }
     }
 #endif
 }

@@ -233,6 +233,9 @@ public:
     // pawn's half height and 24), and whether that spawn failed (replicated).
     DefineUProperty(FVector, SpawnLoc)
     DefineBitfieldUProperty(bFailedToRespawn)
+    // AssignStartSpawn sets it with the player's StartSpot, where the first spawn then goes.
+    DefineBitfieldUProperty(bAssignedStartSpawn)
+    static bool HasAssignedStartSpawn() { return StaticClass() && Member_bAssignedStartSpawn.IsAvailable(); }
     static bool HasSpawnLoc() { return Member_SpawnLoc.IsAvailable() && Member_bFailedToRespawn.IsAvailable(); }
     DefineUFunction(ServerExecuteInventoryItem)
     DefineUFunction(ServerSpawnInventoryDrop)

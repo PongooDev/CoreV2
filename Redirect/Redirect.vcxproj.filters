@@ -2225,6 +2225,9 @@
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\STW\FortGameModeEndless.h">
       <Filter>FortniteGame\Source\FortniteGame\Public\STW</Filter>
     </ClInclude>
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\STW\FortGameModeStarlight.h">
+      <Filter>FortniteGame\Source\FortniteGame\Public\STW</Filter>
+    </ClInclude>
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\STW\FortGameStateBoss.h">
       <Filter>FortniteGame\Source\FortniteGame\Public\STW</Filter>
     </ClInclude>

@@ -18,6 +18,8 @@ class AFortPlayerStartupController : public AActor
     DefineUnrealClass(AFortPlayerStartupController, FortniteGame)
 
 public:
+    DefineUProperty(float, DelayAfterFirstInTime)
+    // Replicated: the client's own Tick erodes the dome's shield by it over its last ErodeShieldTime seconds.
     DefineUProperty(float, ContainmentTimer)
     DefineUProperty(float, AllInCountdownTime)
     DefineUProperty(FMulticastScriptDelegate, OnAllInCountdownInitiated)
@@ -30,7 +32,7 @@ public:
 
     // Before the engine starts: the stripped OnAllPlayersLoadedIn (string scan only, no reflection).
     static void Hook();
-    // In the live phase: NumPlayersReady's offset and the two count natives.
+    // In the live phase: NumPlayersReady's offset, the two count natives and Tick.
     static void HookNatives();
     // OnAllPlayersLoadedIn is restored and NumPlayersReady is known.
     static bool IsRestored();
@@ -44,6 +46,8 @@ public:
     // A player has loaded in and begun play (AFortGameModeZone::AddKnownPlayer, after SetNumPlayersReady).
     void OnPlayerLoadedIn(AFortPlayerController* NewPlayerPC);
     void OnAllPlayersLoadedIn();
+    // The server's half of Tick (the build's own runs first): the holding time runs down, and the dome goes at its end.
+    void Tick(float DeltaTime);
     void DropContainmentTimeToAllInCountdownTime();
 
     int32_t GetNumPlayersCurrentlyReady() const;
@@ -55,6 +59,10 @@ private:
 
     static void OnAllPlayersLoadedInHK(AFortPlayerStartupController* This);
     static inline void (*OnAllPlayersLoadedInOG)(AFortPlayerStartupController* This) = nullptr;
+
+    static void HookTick();
+    static void TickHK(AFortPlayerStartupController* This, float DeltaTime);
+    static inline void (*TickOG)(AFortPlayerStartupController* This, float DeltaTime) = nullptr;
 
     DECLARE_FUNCTION(execGetNumPlayersExpected);
     DECLARE_FUNCTION(execGetNumPlayersStillWaitingFor);

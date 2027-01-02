@@ -121,6 +121,8 @@ public:
     // exe. The ids go in the build's own unreflected KnownPlayerUniqueNetIds, which the intact RemoveKnownPlayer clears on
     // an abandon.
     void AddKnownPlayer(const FUniqueNetIdRepl& NetId, APlayerController* NewPlayer);
+    // Core's: the player's controller has a pawn with its hero set up. Adds a player AddKnownPlayer held back for that.
+    void OnNewPlayerPawnPossessed(APlayerController* NewPlayer);
     void FinishWorldInitialization(AFortWorldManager* WorldManager);
     FFortPlayerSpawnPadPlacementData* GetPlayerSpawnPadPlacementData();
     void PlacePlayerSpawnPad(AFortWorldManager* WorldManager);

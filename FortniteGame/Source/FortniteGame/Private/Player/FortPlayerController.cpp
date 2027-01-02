@@ -1026,6 +1026,16 @@ void AFortPlayerController::Possess(APawn* InPawn)
         APawn* PossessedPawn = InPawn;
         OnPlayerPawnPossessed.ProcessMulticastDelegate(&PossessedPawn);
     }
+
+    if (Role == ROLE_Authority && MyFortPawn)
+    {
+        UWorld* const World = GetWorld();
+        AGameModeBase* const GameMode = World ? World->GetAuthGameMode() : nullptr;
+        if (AFortGameModeZone* const ZoneGameMode = GameMode ? Cast<AFortGameModeZone>(reinterpret_cast<UObject*>(GameMode)) : nullptr)
+        {
+            ZoneGameMode->OnNewPlayerPawnPossessed(this);
+        }
+    }
 #endif
 }
 

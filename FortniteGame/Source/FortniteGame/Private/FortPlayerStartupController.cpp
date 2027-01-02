@@ -4,6 +4,7 @@
 #include "Engine/NetDriver.h"
 #include "Engine/World.h"
 #include "Finder.h"
+#include "GameFramework/GameMode.h"
 #include "GameFramework/GameModeBase.h"
 #include "GameFramework/GameSession.h"
 #include "Hooks.h"
@@ -120,6 +121,63 @@ void AFortPlayerStartupController::HookNatives()
         Function->SetNativeFunc(&execGetNumPlayersStillWaitingFor);
     }
     UE_LOG(LogFort, Log, TEXT("Hook AFortPlayerStartupController::GetNumPlayersExpected, GetNumPlayersStillWaitingFor: native"));
+    HookTick();
+}
+
+// Tick keeps only the client's half (14.60 CL-14786821 0x2723A50, slot 0x8B; 11.31 0x1A4EDB0, 12.60 0x1F49AC0, 14.50
+// 0x2707610, 16.20 0x492EA48, 21.40 0x149FE9750): Super, then DomeMeshComponent's "Erode" parameter from ContainmentTimer
+// and ErodeShieldTime. Nothing in those builds counts ContainmentTimer down or destroys the controller, so the dome
+// stayed up for the whole match (#1312). The function is the one with that parameter's name, in the actors' Tick slot,
+// which AGameMode::Tick's log line gives.
+void AFortPlayerStartupController::HookTick()
+{
+    UObject* const ClassDefault = StaticClass()->GetDefaultObject(false);
+    UObject* const GameModeDefault = AGameMode::StaticClass() ? AGameMode::StaticClass()->GetDefaultObject(false) : nullptr;
+    void** const VTable = ClassDefault ? *reinterpret_cast<void***>(ClassDefault) : nullptr;
+    void** const GameModeVTable = GameModeDefault ? *reinterpret_cast<void***>(GameModeDefault) : nullptr;
+    const std::vector<uintptr_t> GameModeRefs = Finder::StringRefs(L"GameMode returned ReadyToStartMatch");
+    const uintptr_t GameModeTick = GameModeRefs.size() == 1 ? Finder::FunctionStart(GameModeRefs[0]) : 0;
+    const int32_t TickIndex = GameModeTick ? Finder::VTableIndex(GameModeVTable, reinterpret_cast<void*>(GameModeTick), 0x200) : -1;
+    bool bErodesShield = false;
+    for (const uintptr_t Ref : Finder::StringRefs(L"Erode"))
+    {
+        const uintptr_t Function = Finder::FunctionStart(Ref);
+        bErodesShield = bErodesShield || (VTable && TickIndex >= 0 && Function && reinterpret_cast<uintptr_t>(VTable[TickIndex]) == Function);
+    }
+    if (!bErodesShield || !Member_ContainmentTimer.IsAvailable() || !Member_DelayAfterFirstInTime.IsAvailable())
+    {
+        UE_LOG(LogFort, Warning, TEXT("Finder: AFortPlayerStartupController::Tick not restored (Tick slot %d), so a holding dome stays up"), TickIndex);
+        return;
+    }
+    Hooks::SwapVTable(L"AFortPlayerStartupController::Tick", VTable, TickIndex, reinterpret_cast<void*>(&TickHK), reinterpret_cast<void**>(&TickOG));
+}
+
+void AFortPlayerStartupController::TickHK(AFortPlayerStartupController* This, float DeltaTime)
+{
+    TickOG(This, DeltaTime);
+    This->Tick(DeltaTime);
+}
+
+void AFortPlayerStartupController::Tick(float DeltaTime)
+{
+#if WITH_SERVER_CODE
+    // Zero until the first player is in (OnPlayerLoadedIn).
+    if (Role != ROLE_Authority || ContainmentTimer <= 0.0f || IsPendingKill())
+    {
+        return;
+    }
+    ContainmentTimer = FMath::Max(ContainmentTimer - DeltaTime, 0.0f);
+    if (ContainmentTimer > 0.0f)
+    {
+        return;
+    }
+    // Best guess for Epic's end of the holding time: the controller, whose DomeMesh is the shield, is destroyed, as
+    // Mission_PlayerHoldingArea itself does to skip the bubble (HandleMissionEvent_SkipHoldingBubble: K2_DestroyActor).
+    // HandlePlayerStartupControllerDestroyed isn't called: it undoes what HandlePlayerStartupControllerCreated blocks,
+    // which nothing calls either.
+    UE_LOG(LogFortPlayerStartupController, Log, TEXT("AFortPlayerStartupController: the holding time is over, %s goes"), *GetName());
+    Destroy();
+#endif
 }
 
 bool AFortPlayerStartupController::IsRestored()
@@ -237,6 +295,12 @@ void AFortPlayerStartupController::OnPlayerLoadedIn(AFortPlayerController* NewPl
         Reflection::FParams Params(Function, true);
         Params.Set(L"NewPlayerPC", NewPlayerPC);
         Params.Call(this);
+    }
+    // The first player in starts the holding time, as it starts the holding area's own timer (InitCountdownTimer with the
+    // same DelayAfterFirstInTime). Only where Tick runs it down.
+    if (TickOG && ContainmentTimer <= 0.0f && AllLoadedInController.Get() != this)
+    {
+        ContainmentTimer = DelayAfterFirstInTime;
     }
     const int32_t Expected = GetNumPlayersExpected();
     UE_LOG(LogFortPlayerStartupController, Log, TEXT("AFortPlayerStartupController::OnPlayerLoadedIn() %s (%i / %i)"), *NewPlayerPC->GetName(), *NumPlayersReady, Expected);

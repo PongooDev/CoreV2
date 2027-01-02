@@ -632,6 +632,7 @@
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\Quests\QuestInteractableComponent.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\RemoteControlledPawn\FortRemoteControlledPawnAthena.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\STW\FortGameModeEndless.h" />
+    <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\STW\FortGameModeStarlight.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\STW\FortGameStateBoss.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\STW\FortPlayerStateEndless.h" />
     <ClInclude Include="..\FortniteGame\Source\FortniteGame\Public\STW\FortGameModePvE.h" />

@@ -25,6 +25,9 @@ public:
     DefineUProperty(TAssetPtr<UDataTable>, QuestEventXPTable)
 
     static bool HasQuestEventXPTable() { return Member_QuestEventXPTable.IsAvailable(); }
+    // The island templates a player can make (DT_IslandTemplateDefinitions, FFortRealEstatePlotItemTableRow).
+    DefineUProperty(TAssetPtr<UDataTable>, CreativeRealEstatePlotTable)
+    static bool HasCreativeRealEstatePlotTable() { return StaticClass() && Member_CreativeRealEstatePlotTable.IsAvailable(); }
     // 10.10+: the calendar events' named loot weights (UFortGameData's on 9.20 to 10.0).
     DefineUProperty(TAssetPtr<UFortItemsForEventMapping>, FortItemsForEventMapping)
     static bool HasFortItemsForEventMapping() { return StaticClass() && Member_FortItemsForEventMapping.IsAvailable(); }

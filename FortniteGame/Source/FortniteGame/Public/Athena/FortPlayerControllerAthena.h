@@ -22,6 +22,7 @@ class AFortPlayerState;
 class UFortWorldItemDefinition;
 class AFortVolume;
 class UFortCreativeRealEstatePlotItem;
+class UFortCreativeRealEstatePlotItemDefinition;
 class UMcpProfile;
 class APawn;
 class AFortPawn;
@@ -708,6 +709,9 @@ public:
     DefineUFunction(PublishCreativePlot)
     DefineUFunction(ClientPublishCreativePlotComplete)
     DefineUFunction(UpdateCreativePlotData)
+    DefineUFunction(MakeNewCreativePlot)
+    DefineUFunction(ClientBroadcastOnMakeNewCreativePlotFinished)
+    DefineUFunction(IsUnderPlotLimit)
     DefineUFunction(ServerSaveIslandCheckpoint)
     DefineUFunction(ServerLoadIslandCheckpoint)
     DefineUFunction(ServerLoadPlotForPortalFromMnemonic)
@@ -726,6 +730,11 @@ public:
     // ClientPublishCreativePlotComplete, which its Description tab waits on.
     void UpdateCreativePlotData_Implementation(AFortVolume* VolumeToPublish, const FCreativeIslandInfo& MyInfo);
     void OnUpdateCreativePlotDataComplete(const FMcpQueryResult& Result);
+    // The game's up to 16.00 (slot 0x507, 0x431427C); restored where its slot is the shared empty function (16.20
+    // CL-15987165 slot 0x50D, 16.30 CL-16163563 slot 0x50E): the Island Select's Create Island.
+    void MakeNewCreativePlot_Implementation(const UFortCreativeRealEstatePlotItemDefinition* PlotType, const FString& Locale, const FString& Title);
+    void OnMakeNewCreativePlotComplete(const FMcpQueryResult& Result);
+    void ClientBroadcastOnMakeNewCreativePlotFinished(bool bSuccess, const FString& Reason);
     // After a publish: the island's code and version into its plot item (UpdatePlotPublishInfo).
     void OnServerPublishCreativePlotComplete(const FString& PlotItemId, const FString& LinkCode, int32_t LinkVersion);
     // Restored (7.10's are the shared empty function, slots 0x3FC and 0x3FA): the island's checkpoint, its backup.
@@ -752,6 +761,7 @@ private:
     static inline void (*PublishCreativePlot_ImplementationOG)(AFortPlayerControllerAthena* This, AFortVolume* VolumeToPublish, FCreativePublishOptions* MyPublishOptions) = nullptr;
     static void UpdateCreativePlotData_ImplementationHK(AFortPlayerControllerAthena* This, AFortVolume* VolumeToPublish, FCreativeIslandInfo* MyInfo);
     static inline void (*UpdateCreativePlotData_ImplementationOG)(AFortPlayerControllerAthena* This, AFortVolume* VolumeToPublish, FCreativeIslandInfo* MyInfo) = nullptr;
+    static void MakeNewCreativePlot_ImplementationHK(AFortPlayerControllerAthena* This, const UFortCreativeRealEstatePlotItemDefinition* PlotType, const FString& Locale, const FString& Title);
     static void ServerSaveIslandCheckpoint_ImplementationHK(AFortPlayerControllerAthena* This, AFortAthenaCreativePortal* Portal);
     static void ServerLoadIslandCheckpoint_ImplementationHK(AFortPlayerControllerAthena* This, AFortAthenaCreativePortal* Portal);
     static void ServerStartInteractWithIslandPortal_ImplementationHK(AFortPlayerControllerAthena* This, AFortAthenaCreativePortal* Portal);

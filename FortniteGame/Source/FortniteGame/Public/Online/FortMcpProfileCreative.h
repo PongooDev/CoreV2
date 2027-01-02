@@ -21,6 +21,7 @@ class UFortMcpProfileCreative : public UMcpProfile
     DefineUFunction(SetLastUsedCreativePlot)
     DefineUFunction(SetCreativePlotMetadata)
     DefineUFunction(UpdatePlotPublishInfo)
+    DefineUFunction(CreateNewIsland)
 
 public:
     // Config (13.00 on; 15.30's DefaultEngine.ini: /Game/Playgrounds/Items/Plots/BRIsland_Mega, 775 x 775 cells): the plot
@@ -114,6 +115,26 @@ public:
         {
             Context->Bind(nullptr, nullptr);
         }
+        return Params.Call(this);
+    }
+
+    // CreateNewIsland {TemplateId, Locale, Title} (dedicated server): a new island of that plot, named Title. Object's
+    // Completed gets the answer. The game's wrapper (15.21 0x32D0BB0) went with its only caller in 16.20. False when the
+    // command isn't sent: a build without it, or one whose command takes no Locale and Title (10.10 CL-7955722).
+    bool CreateNewIsland(const FString& TemplateId, const FString& Locale, const FString& Title, UObject* Object, void (*Completed)(UObject* Object, const void* Result))
+    {
+        UFunction* Function = FindStaticFunction_CreateNewIsland();
+        Reflection::FParams Params(Function, true);
+        if (!Function || !Params.Set(L"TemplateId", TemplateId) || !Params.Set(L"Locale", Locale) || !Params.Set(L"Title", Title))
+        {
+            return false;
+        }
+        FDedicatedServerUrlContext* Context = static_cast<FDedicatedServerUrlContext*>(Params.GetAddress(L"Context"));
+        if (!Context || !Finder::ResolveOutpostMcpRequestLive())
+        {
+            return false;
+        }
+        Context->Bind(Object, Completed);
         return Params.Call(this);
     }
 };

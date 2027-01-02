@@ -10,6 +10,7 @@
 #include "Templates/Function.h"
 #include "Misc/DateTime.h"
 #include "UObject/AssetPtr.h"
+#include "UObject/PrimaryAssetId.h"
 #include "UObject/ScriptDelegates.h"
 
 #include <cstdint>
@@ -139,6 +140,16 @@ public:
     // The title file a restricted plot loads its record from (BeginRestrictedPlotLoad's title file step: "FeaturedIsland3.island"
     // for 11.00's featured rifts; empty on the hub's S11_Hub_01).
     DefineOptionalUProperty(FString, InitialSaveFileName)
+};
+
+// A row of UGameDataBR::CreativeRealEstatePlotTable: an island template, and whether players can make it.
+struct FFortRealEstatePlotItemTableRow
+{
+    DefineUnrealStruct(FFortRealEstatePlotItemTableRow, FortniteGame)
+    DefineOptionalUProperty(FPrimaryAssetId, RealEstatePlotItemId)
+    DefineOptionalUProperty(bool, bIncluded)
+
+    static bool IsAvailable() { return StaticStruct() && Member_RealEstatePlotItemId.IsAvailable() && Member_bIncluded.IsAvailable(); }
 };
 
 // A player's Creative island (from 7.00; the creative profile's CreativePlot items, Temperate_Medium: the island's

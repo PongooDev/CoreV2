@@ -1,14 +1,20 @@
 #include "pch.h"
 #include "Athena/FortPlayerControllerAthena.h"
+#include "Athena/GameDataBR.h"
 #include "BackendRequest.h"
 #include "Creative/FortAthenaCreativePortal.h"
 #include "Creative/FortLevelSaveComponent.h"
 #include "Creative/FortVolume.h"
+#include "Engine/DataTable.h"
 #include "Finder.h"
+#include "FortAssetManager.h"
 #include "FortRuntimeOptions.h"
 #include "GameFramework/PlayerState.h"
 #include "GameThread.h"
 #include "Hooks.h"
+#include "Items/FortItemDefinition.h"
+#include "Kismet/KismetSystemLibrary.h"
+#include "Kismet/KismetTextLibrary.h"
 #include "Log.h"
 #include "Natives.h"
 #include "Player/FortPlayerState.h"
@@ -599,6 +605,111 @@ void AFortPlayerControllerAthena::OnUpdateCreativePlotDataComplete(const FMcpQue
 #endif
 }
 
+void AFortPlayerControllerAthena::ClientBroadcastOnMakeNewCreativePlotFinished(bool bSuccess, const FString& Reason)
+{
+    Reflection::FParams Params(FindStaticFunction_ClientBroadcastOnMakeNewCreativePlotFinished(), true);
+    const FText ReasonText = UKismetTextLibrary::Conv_StringToText(Reason);
+    if (ReasonText.HasTextData() && Params.Set(L"bSuccess", bSuccess) && Params.Set(L"Reason", ReasonText))
+    {
+        Params.Call(this);
+    }
+}
+
+// Whether UGameDataBR::CreativeRealEstatePlotTable includes the template (16.10 CL-15913292: the game data's 0x2CA55A0 keeps
+// the included rows' ids, 0x2C99420 looks in them). True where the build has no such table or it has no rows.
+static bool IsInRealEstatePlotTable(UObject* PlotType)
+{
+    UGameDataBR* const GameDataBR = UGameDataBR::HasCreativeRealEstatePlotTable() && FFortRealEstatePlotItemTableRow::IsAvailable() ? UFortAssetManager::Get().GetGameDataBR() : nullptr;
+    UDataTable* const Table = GameDataBR ? GameDataBR->CreativeRealEstatePlotTable.LoadSynchronous() : nullptr;
+    UScriptStruct* const RowStruct = Table ? static_cast<UScriptStruct*>(Table->RowStruct) : nullptr;
+    const FPrimaryAssetId PlotId = UKismetSystemLibrary::GetPrimaryAssetIdFromObject(PlotType);
+    if (!RowStruct || !RowStruct->IsChildOf(FFortRealEstatePlotItemTableRow::StaticStruct()) || Table->GetRowMap().Num() <= 0 || !PlotId.IsValid())
+    {
+        return true;
+    }
+    for (auto& Pair : Table->GetRowMap())
+    {
+        FFortRealEstatePlotItemTableRow* const Row = reinterpret_cast<FFortRealEstatePlotItemTableRow*>(Pair.Value);
+        if (Row && Row->bIncluded && Row->RealEstatePlotItemId == PlotId)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+void AFortPlayerControllerAthena::MakeNewCreativePlot_Implementation(const UFortCreativeRealEstatePlotItemDefinition* PlotType, const FString& Locale, const FString& Title)
+{
+#if WITH_SERVER_CODE
+    // As 16.10 (CL-15913292, 0x4414128) has it: the template is in the table, the limit, then the profile's CreateNewIsland,
+    // whose answer is OnMakeNewCreativePlotComplete. The game's _Validate (16.20 0x1B263C0) has checked PlotType isn't null.
+    // The new item reaches CreativeIslands by the profile's changed items (OnCreativeProfileItemsUpdated).
+    // Not here: 16.10's first check (0x46B81F0, "Player does not have access to"), the template's gameplay tags against the
+    // creative profile's. It isn't reflected, and 16.20's copy hasn't been looked for.
+    // Core's: 16.10 answers the client nothing when it refuses a template or has no profile.
+    UMcpProfile* const Profile = GetCreativeProfile();
+    UFortMcpProfileCreative* const CreativeProfile = Cast<UFortMcpProfileCreative>(reinterpret_cast<UObject*>(Profile));
+    UObject* const PlotObject = reinterpret_cast<UObject*>(const_cast<UFortCreativeRealEstatePlotItemDefinition*>(PlotType));
+    const UFortItemDefinition* const Definition = Cast<UFortItemDefinition>(PlotObject);
+    if (!Definition || !IsInRealEstatePlotTable(PlotObject))
+    {
+        UE_LOG(LogFortCreative, Warning, TEXT("AFortPlayerControllerAthena::MakeNewCreativePlot - Player attempted to use %s when it was not in the data table."), PlotObject ? *PlotObject->GetName() : L"None");
+        ClientBroadcastOnMakeNewCreativePlotFinished(false, FString(L"Reason: this island can't be made"));
+        return;
+    }
+    if (!CreativeProfile)
+    {
+        UE_LOG(LogFortCreative, Warning, TEXT("Creative: %s's new island refused: the server has no creative profile for them"), *PlayerNameOf(this));
+        ClientBroadcastOnMakeNewCreativePlotFinished(false, FString(L"Reason: no creative profile"));
+        return;
+    }
+
+    // IsUnderPlotLimit (16.20 0x458E23C, the game's), as MakeNewCreativePlotFromLinkCode and DuplicateCreativePlot ask it.
+    Reflection::FParams Limit(FindStaticFunction_IsUnderPlotLimit(), true);
+    if (Limit.Set(L"bIncludeDeleted", false) && Limit.Call(this) && !Limit.Take<bool>(L"ReturnValue"))
+    {
+        const FString Reason = FString::Printf(TEXT("Too many islands (Max = %d, Current = %d). Delete some to make space."), Limit.Take<int32_t>(L"MaxIslands"), Limit.Take<int32_t>(L"NumIslands"));
+        UE_LOG(LogFortCreative, Warning, TEXT("AFortPlayerControllerAthena::MakeNewCreativePlot - %s"), *Reason);
+        ClientBroadcastOnMakeNewCreativePlotFinished(false, Reason);
+        return;
+    }
+
+    const auto Completed = [](UObject* Object, const void* Result)
+    {
+        if (Object && Result)
+        {
+            reinterpret_cast<AFortPlayerControllerAthena*>(Object)->OnMakeNewCreativePlotComplete(*static_cast<const FMcpQueryResult*>(Result));
+        }
+    };
+    const FString TemplateId = Definition->GetPersistentName();
+    if (!CreativeProfile->CreateNewIsland(TemplateId, Locale, Title, reinterpret_cast<UObject*>(this), +Completed))
+    {
+        UE_LOG(LogFortCreative, Warning, TEXT("Creative: %s's new island (%s) wasn't sent (UFortMcpProfileCreative::CreateNewIsland)"), *PlayerNameOf(this), *TemplateId);
+        ClientBroadcastOnMakeNewCreativePlotFinished(false, FString(L"Reason: CreateNewIsland wasn't sent"));
+        return;
+    }
+    UE_LOG(LogFortCreative, Log, TEXT("Creative: %s makes a new island: %s, \"%s\""), *PlayerNameOf(this), *TemplateId, *Title);
+#endif
+}
+
+void AFortPlayerControllerAthena::OnMakeNewCreativePlotComplete(const FMcpQueryResult& Result)
+{
+#if WITH_SERVER_CODE
+    // 16.20's (0x4590DCC) is intact, bound by MakeNewCreativePlotFromLinkCode alone, and private to the exe: the same here.
+    // FMcpQueryResult as OnUpdateCreativePlotDataComplete reads it.
+    const uint8_t* const Bytes = reinterpret_cast<const uint8_t*>(&Result);
+    const bool bSucceeded = *reinterpret_cast<const bool*>(Bytes);
+    const FString Reason = bSucceeded ? FString(L"Complete") : FString(L"Reason: ") + *reinterpret_cast<const FString*>(Bytes + 0x18);
+    UE_LOG(LogFortCreative, Log, TEXT("AFortPlayerControllerAthena::OnMakeNewCreativePlotComplete - %s"), *Reason);
+    ClientBroadcastOnMakeNewCreativePlotFinished(bSucceeded, Reason);
+#endif
+}
+
+void AFortPlayerControllerAthena::MakeNewCreativePlot_ImplementationHK(AFortPlayerControllerAthena* This, const UFortCreativeRealEstatePlotItemDefinition* PlotType, const FString& Locale, const FString& Title)
+{
+    This->MakeNewCreativePlot_Implementation(PlotType, Locale, Title);
+}
+
 void AFortPlayerControllerAthena::ServerSaveIslandCheckpoint_Implementation(AFortAthenaCreativePortal* Portal)
 {
 #if WITH_SERVER_CODE
@@ -1038,6 +1149,14 @@ void AFortPlayerControllerAthena::HookCreativeIslandTools()
     else if (UpdatePlotBody)
     {
         UpdatePlotState = FString::Printf(TEXT("native in this build (slot 0x%X)"), UpdatePlotIndex);
+    }
+
+    // MakeNewCreativePlot: only 16.20 and 16.30 are known to strip it. 10.10's takes the plot alone, so Core's goes only
+    // where the RPC has the name and the locale.
+    UFunction* const MakePlot = FindStaticFunction_MakeNewCreativePlot();
+    if (MakePlot && MakePlot->FindPropertyByName(FName(L"Locale", FNAME_Find)) && MakePlot->FindPropertyByName(FName(L"Title", FNAME_Find)))
+    {
+        RestoreImplementation(MakePlot, reinterpret_cast<void*>(&MakeNewCreativePlot_ImplementationHK), L"MakeNewCreativePlot");
     }
 
     // The checkpoints.

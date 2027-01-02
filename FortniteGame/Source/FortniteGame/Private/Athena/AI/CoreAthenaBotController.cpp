@@ -16653,7 +16653,7 @@ static UObject* NCVehicle(AFortPlayerControllerAthena* PC) { UObject* const Pawn
 static int32_t NCClass(AFortMinigame* Game, AFortPlayerControllerAthena* PC) { if (!Game) return -1; Reflection::FParams P(reinterpret_cast<UObject*>(Game)->FindFunction(FName(L"GetClassSlotForPlayer")), true); P.Set(L"PlayerState", static_cast<AFortPlayerState*>(SM1StateOf(PC))); const uint8_t* const Value = P.Call(Game) ? P.Get<uint8_t>(L"ReturnValue") : nullptr; return Value ? *Value : -1; }
 static int32_t NCStat(AFortMinigame* Game, AFortPlayerControllerAthena* PC, UClass* Filter);
 static int32_t NCTotal(AFortMinigame* Game, AFortPlayerControllerAthena* PC) { int32_t Sum = 0; if (Game) { TArray<UClass*>& Stats = Game->TrackedStats; for (UClass* const Stat : Stats) if (NameOf(reinterpret_cast<UObject*>(Stat)).Contains(L"Score")) Sum += NCStat(Game, PC, Stat); } return Sum; }
-FString NCTiles(UWorld* World, bool bRebuild);
+static FString NCTiles(UWorld*, bool) { return FString(); } // TEST ONLY
 #include <Psapi.h>
 // The server's frames and memory since the last line.
 struct FNCFrames { double Last = 0.0, Sum = 0.0, Max = 0.0; int32_t N = 0, Slow = 0; };
@@ -16909,7 +16909,8 @@ static void WPQuests(UWorld* World, const wchar_t* When)
 #include "Player/FortControllerComponent_InventoryService.h"
 #include "Items/FortPickup.h"
 #include "DaybreakVehiclePartReplacementComponent.h"
-static FString DBList(const TArray<AActor*>& L, int32_t Max = 3) { FString S = FString::Printf(L"%d", L.Num()); for (int32_t I = 0; I < L.Num() && I < Max; ++I) S += L[I] ? FString::Printf(L" [%s %s]", *NameOf(reinterpret_cast<UObject*>(L[I])), *L[I]->GetTransform().Translation.ToString()) : FString(L" null"); return S; }
+static FString DBLoc(const AActor* A) { const FVector V = A->GetTransform().Translation; return FString::Printf(L"%.0f %.0f %.0f", V.X, V.Y, V.Z); }
+static FString DBList(const TArray<AActor*>& L, int32_t Max = 3) { FString S = FString::Printf(L"%d", L.Num()); for (int32_t I = 0; I < L.Num() && I < Max; ++I) S += L[I] ? FString::Printf(L" [%s %s]", *NameOf(reinterpret_cast<UObject*>(L[I])), *DBLoc(L[I])) : FString(L" null"); return S; }
 static bool DBBool(AActor* Actor, const wchar_t* Name) { UProperty* const P = reinterpret_cast<UObject*>(Actor)->GetClass()->FindPropertyByName(FName(Name, FNAME_Find)); return P && *(reinterpret_cast<const uint8_t*>(Actor) + P->GetOffset_ForInternal()); }
 static void WPTick(UWorld* World)
 {
@@ -16958,7 +16959,7 @@ static void WPTick(UWorld* World)
     case 13:
     {
         AActor* const H = reinterpret_cast<AActor*>(Heli.Get()); ADaybreakLevelExit* Open = nullptr; int32_t N = 0; for (ADaybreakLevelExit* const E : static_cast<TArray<ADaybreakLevelExit*>&>(M->LevelExits)) { ++N; if (E && E->bIsActive) Open = E; }
-        const FDaybreakLevelExitVehicleData* const Data = M->FindLevelExitVehicle(H); SM1LOG("DB exits %d, open %s; aboard %d", N, Open ? *Open->GetTransform().Translation.ToString() : L"none", Data ? static_cast<const TArray<AActor*>&>(Data->PlayerStatesInVehicle).Num() : -1);
+        const FDaybreakLevelExitVehicleData* const Data = M->FindLevelExitVehicle(H); SM1LOG("DB exits %d, open %s; aboard %d", N, Open ? *DBLoc(Open) : L"none", Data ? static_cast<const TArray<AActor*>&>(Data->PlayerStatesInVehicle).Num() : -1);
         if (Open && H) { const bool bMoved = H->TeleportTo(Open->GetTransform().Translation + FVector(0.0f, 0.0f, 100.0f), FRotator()); SM1LOG("DB flown to the exit: %d, pawn %s", bMoved ? 1 : 0, Pawn ? *NCAt(FWeakObjectPtr(reinterpret_cast<UObject*>(Pawn))) : L"none"); } Step = 99; return;
     }
     // The tribute.
@@ -16982,7 +16983,7 @@ static void WPTick(UWorld* World)
     case 52:
     {
         AActor* const Q = reinterpret_cast<AActor*>(Altar.Get()); if (!Q || !Pawn) { Step = 99; return; } int32_t Near = 0;
-        for (AActor* const Actor : UGameplayStatics::GetAllActorsOfClass(World, AFortPickup::StaticClass())) { const float D = FVector::DistSquared(Actor->GetTransform().Translation, Q->GetTransform().Translation); if (D > 800.0f * 800.0f) continue; ++Near; SM1LOG("DB pickup near the altar: %s %s", *NameOf(reinterpret_cast<UObject*>(static_cast<UFortItemDefinition*>(reinterpret_cast<AFortPickup*>(Actor)->PrimaryPickupItemEntry.ItemDefinition))), *Actor->GetTransform().Translation.ToString());
+        for (AActor* const Actor : UGameplayStatics::GetAllActorsOfClass(World, AFortPickup::StaticClass())) { const float D = FVector::DistSquared(Actor->GetTransform().Translation, Q->GetTransform().Translation); if (D > 800.0f * 800.0f) continue; ++Near; SM1LOG("DB pickup near the altar: %s %s", *NameOf(reinterpret_cast<UObject*>(static_cast<UFortItemDefinition*>(reinterpret_cast<AFortPickup*>(Actor)->PrimaryPickupItemEntry.ItemDefinition))), *DBLoc(Actor));
             SM1Rpc(reinterpret_cast<UObject*>(Pawn), L"ServerHandlePickup", [&](Reflection::FParams& P) { return P.Set(L"Pickup", reinterpret_cast<AFortPickup*>(Actor)) && P.Set(L"InFlyTime", 0.1f); }); }
         SM1LOG("DB %d pickups near, temple %d, off %d", Near, DBBool(Q, L"IsTemple") ? 1 : 0, DBBool(Q, L"DisableInteractOnPickup") ? 1 : 0); Step = 53; Next = T + 6; return;
     }

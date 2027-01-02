@@ -690,7 +690,10 @@ TArray<AActor*> UFortConversationTaskNode_FindActorByClass::GetFoundActors(const
 }
 
 // Best guess: what was found is marked for the player, and for the squad where the data says so. The requirement (intact, 15.00
-// 0x246DC90) has checked that there is something and the price.
+// 0x246DC90) has checked that there is something and the price. What is found is the build's own search (16.00 0x454A4A8): the
+// nearest to the player within MaxRadius, at most MaxToFind. BountiesGameData has one car within 100 m (Automobile.MaxToFind 1),
+// so next to the car the player came in it marks that one, and the client takes
+// the marker away after PlayerMarkerConfig.SpecialServerMarkerTTL, 15 s (#1306).
 FConversationTaskResult UFortConversationTaskNode_FindActorByClass::ExecuteTaskNode_Implementation(const FConversationContext& Context) const
 {
     AFortPlayerControllerAthena* const Player = GetPlayer(Context);
@@ -713,11 +716,15 @@ FConversationTaskResult UFortConversationTaskNode_FindActorByClass::ExecuteTaskN
     {
         return ReturnToCurrentClientChoice();
     }
+    const AFortPawn* const PlayerPawn = GetPlayerPawn(Player);
+    FString Places;
     for (AActor* const Actor : FoundActors)
     {
         Markers->AddServerMarker(Actor, bShowToSquad, bShowMarkerDetails);
+        const float Distance = PlayerPawn && Actor ? PlayerPawn->GetDistanceTo(Actor) : 0.0f;
+        Places += FString::Printf(TEXT("%s%s %.0f m away"), Places.IsEmpty() ? TEXT("") : TEXT(", "), *GetNameSafe(reinterpret_cast<UObject*>(Actor)), Distance / 100.0f);
     }
-    UE_LOG(LogFortConversation, Log, TEXT("%s learns of %d places for %d bars"), *Player->GetName(), FoundActors.Num(), Price);
+    UE_LOG(LogFortConversation, Log, TEXT("%s learns of %d places for %d bars: %s"), *Player->GetName(), FoundActors.Num(), Price, *Places);
     SendServiceStatEvent(Player, L"Athena.Quests.TandemService.Intel");
     return AdvanceConversation();
 }

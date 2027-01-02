@@ -1311,6 +1311,9 @@ void FCoreAthenaBotManager::PlaceNativeBotsAtStart()
     }
     bNativeBotsWaitForStart = false;
     PlaceNativeBots(Athena);
+    if (wcsstr(GetCommandLineW(), L"-CoreBotMatch") && Finder::ResolvePhoebeInitializeMMRInfosLive()) for (AActor* const Mutator : UGameplayStatics::GetAllActorsOfClass(Athena, AFortAthenaMutator_Bots::StaticClass())) { // TEST ONLY
+        int32_t& Assigned = *reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(Mutator) + Natives::AFortAthenaMutator_Bots_AssignedPlayersOffset); Assigned = FMath::Max(Assigned, 1);
+        Natives::AFortAthenaMutator_Bots_InitializeMMRInfos(reinterpret_cast<AFortAthenaMutator_Bots*>(Mutator)); UE_LOG(LogAthenaBots, Log, TEXT("ESC test: %s"), *reinterpret_cast<AFortAthenaMutator_Bots*>(Mutator)->DescribeSpawningInfos()); }
     // The mutator's BeginPlay gives itself to the manager that is there (the build's SetBotMutator, 16.40 0x46231D4).
     UObject* const Manager = Athena->GetServerBotManager();
     if (Manager && UFortServerBotManagerAthena::IsAvailable() && Manager->IsA(UFortServerBotManagerAthena::StaticClass()))

@@ -56,6 +56,8 @@ struct FDaybreakMatch
     uint8_t NextVehicleId = 0;
     TArray<FWeakObjectPtr> LevelExitVehicleGuardNPCList;
     TArray<FWeakObjectPtr> LevelExitVehiclePartGuardNPCList;
+    // The guards get their type's tag (their spawner data's LooseTagsToApplyToPawn) only after they are told of.
+    TArray<FWeakObjectPtr> UntaggedActors;
     TArray<FWeakObjectPtr> EscapedVehicles;
     TArray<FWeakObjectPtr> PlayersAtStart;
 };
@@ -219,16 +221,15 @@ void AFortAthenaMutator_Daybreak::BeginMatchSetup()
     FMulticastScriptDelegate* const OnPhaseEnded = FindDelegate(SpawnerObject, L"OnEQSActorSpawningPhaseEnded");
     FMulticastScriptDelegate* const OnActorSpawned = FindDelegate(SpawnerObject, L"OnActorSpawnedDelegate");
     FMulticastScriptDelegate* const OnPrepareEQS = FindDelegate(SpawnerObject, L"OnPrepareEQS");
-    FMulticastScriptDelegate* const OnAISpawned = FindDelegate(SpawnerObject, L"OnAISpawnedDelegate");
-    if (!OnPhaseEnded || !OnActorSpawned || !OnAISpawned || !OnPrepareEQS || !HandlePrepareEQSFunction || !HandleEQSAISpawnedFunction)
+    if (!OnPhaseEnded || !OnActorSpawned || !OnPrepareEQS || !HandlePrepareEQSFunction)
     {
         UE_LOG(LogDaybreak, Warning, TEXT("Impossible Escape: no primary EQS actor spawner yet (%s), the match isn't set up"), Spawner ? *SpawnerObject->GetName() : TEXT("none with the tag"));
         return;
     }
     EQSActorSpawnerMutator = Spawner;
     OnPhaseEnded->AddUniqueDynamic(this, StaticFunction_HandleEQSActorSpawningPhaseEnded()->GetFName());
+    // For an AI too (16.40 0x467BA10 calls 0x467BC70), before OnAISpawnedDelegate, which comes after the phase is over.
     OnActorSpawned->AddUniqueDynamic(this, StaticFunction_HandleEQSActorSpawned()->GetFName());
-    OnAISpawned->AddUniqueDynamic(this, HandleEQSAISpawnedFunction->GetFName());
     OnPrepareEQS->AddUniqueDynamic(this, HandlePrepareEQSFunction->GetFName());
     if (Member_bAllowDBNORevivalByAnyPlayer.IsAvailable() && Member_bAllowDBNORevivalByAnyPlayerRuntime.IsAvailable())
     {
@@ -352,6 +353,21 @@ int32_t AFortAthenaMutator_Daybreak::GetSpecificIndex()
     return -1;
 }
 
+// The type whose tag the actor goes by, -1 without one.
+static int32_t FindGameplayActorType(AFortAthenaMutator_Daybreak* Mutator, UObject* Object)
+{
+    FGameplayTagContainer Tags;
+    UFortQuestManager::AppendOwnedGameplayTags(Object, Tags);
+    for (const auto& [ActorType, Tag] : reinterpret_cast<const TMap<uint8_t, FGameplayTag>&>(Mutator->GameplayActorTypeIdentifyingTagMap))
+    {
+        if (Tags.HasTag(Tag))
+        {
+            return ActorType;
+        }
+    }
+    return -1;
+}
+
 // What kind of the mode's actors it is: by the tag its type goes by, or for a part, which lies there as a pickup, by its item.
 void AFortAthenaMutator_Daybreak::HandleEQSActorSpawned(AActor* SpawnedActor, UObject* EQSActorSpawner)
 {
@@ -374,13 +390,7 @@ void AFortAthenaMutator_Daybreak::HandleEQSActorSpawned(AActor* SpawnedActor, UO
         }
         return;
     }
-    FGameplayTagContainer Tags;
-    UFortQuestManager::AppendOwnedGameplayTags(Object, Tags);
-    int32_t Type = -1;
-    for (const auto& [ActorType, Tag] : reinterpret_cast<const TMap<uint8_t, FGameplayTag>&>(GameplayActorTypeIdentifyingTagMap))
-    {
-        Type = Type < 0 && Tags.HasTag(Tag) ? ActorType : Type;
-    }
+    const int32_t Type = FindGameplayActorType(this, Object);
     TArray<AActor*>* List = nullptr;
     switch (static_cast<EDaybreakGameplayActorType>(Type))
     {
@@ -410,6 +420,7 @@ void AFortAthenaMutator_Daybreak::HandleEQSActorSpawned(AActor* SpawnedActor, UO
         List = &static_cast<TArray<AActor*>&>(NPCPeriodicBotList);
         break;
     default:
+        State.UntaggedActors.Add(FWeakObjectPtr(Object));
         break;
     }
     if (List)
@@ -433,6 +444,16 @@ TArray<AActor*> AFortAthenaMutator_Daybreak::GetGameplayActors(EDaybreakGameplay
             }
         }
     };
+    const auto AddUntagged = [this, &Actors, ActorType]()
+    {
+        for (const FWeakObjectPtr& Actor : MatchOf(this).UntaggedActors)
+        {
+            if (Actor.Get() && FindGameplayActorType(this, Actor.Get()) == static_cast<int32_t>(ActorType))
+            {
+                Actors.AddUnique(reinterpret_cast<AActor*>(Actor.Get()));
+            }
+        }
+    };
     switch (ActorType)
     {
     case EDaybreakGameplayActorType::POIMarkerWatchTower:
@@ -453,9 +474,11 @@ TArray<AActor*> AFortAthenaMutator_Daybreak::GetGameplayActors(EDaybreakGameplay
         return LevelExitVehiclePartsList;
     case EDaybreakGameplayActorType::LevelExitVehiclePartGuardNPC:
         AddWeak(MatchOf(this).LevelExitVehiclePartGuardNPCList);
+        AddUntagged();
         break;
     case EDaybreakGameplayActorType::LevelExitVehicleGuardNPC:
         AddWeak(MatchOf(this).LevelExitVehicleGuardNPCList);
+        AddUntagged();
         break;
     case EDaybreakGameplayActorType::NPCTrophyBotHotspot:
         return NPCTrophyBotHotspotList;
@@ -865,15 +888,6 @@ DEFINE_FUNCTION(AFortAthenaMutator_Daybreak::execHandleEQSActorSpawningPhaseEnde
     static_cast<AFortAthenaMutator_Daybreak*>(Context)->HandleEQSActorSpawningPhaseEnded(Z_Param_EQSActorSpawner);
 }
 
-// An AI comes with its spawner data, by a delegate of its own.
-DEFINE_FUNCTION(AFortAthenaMutator_Daybreak::execHandleEQSAISpawned)
-{
-    static UProperty* const PawnProperty = HandleEQSAISpawnedFunction->FindPropertyByName(FName(L"SpawnedPawn", FNAME_Find));
-    AActor* const SpawnedPawn = P_STACK.Locals && PawnProperty ? *PawnProperty->ContainerPtrToValuePtr<AActor*>(P_STACK.Locals) : nullptr;
-    P_FINISH;
-    static_cast<AFortAthenaMutator_Daybreak*>(Context)->HandleEQSActorSpawned(SpawnedPawn, nullptr);
-}
-
 // The spawner's queries run on the EQS manager's tick, so the params are in time.
 DEFINE_FUNCTION(AFortAthenaMutator_Daybreak::execHandlePrepareEQS)
 {
@@ -988,16 +1002,14 @@ void AFortAthenaMutator_Daybreak::HookVTables()
     const int32_t RestartIndex = ArsenicVTable ? FindSlotByString(ArsenicVTable, L"AFortAthenaMutator_ArsenicCore::FortGameModeAthena_OnFinishRestartPlayer: Failed: RestartedPlayer is null.", PhaseIndex) : -1;
     const int32_t WinIndex = ArsenicVTable ? FindSlotByString(ArsenicVTable, L"AFortAthenaMutator_ArsenicCore::FortGameModeAthena_CheckWinConditionOnPlayerRemoval: Failed: There are no teams with participating members!", PhaseIndex) : -1;
     SpawnTransformsOffset = UEnvQueryContext_DaybreakPlayerSpawnLocations::FindSpawnTransformsOffset();
-    const UFunction* const AISpawnedSignature = SpawnerMutatorClass()->FindDelegateSignature(L"OnAISpawnedDelegate");
     const UFunction* const PrepareSignature = SpawnerMutatorClass()->FindDelegateSignature(L"OnPrepareEQS");
-    if (PhaseIndex < 0 || RestartIndex < 0 || WinIndex < 0 || SpawnTransformsOffset <= 0 || !PrepareSignature || !AISpawnedSignature)
+    if (PhaseIndex < 0 || RestartIndex < 0 || WinIndex < 0 || SpawnTransformsOffset <= 0 || !PrepareSignature)
     {
         UE_LOG(LogDaybreak, Warning, TEXT("Finder: AFortAthenaMutator_Daybreak's slots not found (phase 0x%X, restart 0x%X, win check 0x%X, spawn locations +0x%X, the spawner's delegates %d), Impossible Escape isn't restored"),
-            PhaseIndex, RestartIndex, WinIndex, SpawnTransformsOffset, PrepareSignature && AISpawnedSignature ? 1 : 0);
+            PhaseIndex, RestartIndex, WinIndex, SpawnTransformsOffset, PrepareSignature ? 1 : 0);
         return;
     }
     HandlePrepareEQSFunction = StaticClass()->AddNativeFunction(L"HandlePrepareEQS", &execHandlePrepareEQS, PrepareSignature);
-    HandleEQSAISpawnedFunction = StaticClass()->AddNativeFunction(L"HandleEQSAISpawned", &execHandleEQSAISpawned, AISpawnedSignature);
     // Each of these execs is shared by every empty function with the same parameters: the functions get natives of their own.
     FindStaticFunction_InitializePOIMarkerWatchTowers()->SetNativeFunc(&execInitializePOIMarkerWatchTowers);
     FindStaticFunction_HandleEQSActorSpawned()->SetNativeFunc(&execHandleEQSActorSpawned);

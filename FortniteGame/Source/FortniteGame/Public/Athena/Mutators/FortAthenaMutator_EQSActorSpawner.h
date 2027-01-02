@@ -83,6 +83,7 @@ public:
 private:
     void AttemptToStartMutatorBaseQuerying();
     void OnSafeZoneStateChanged(uint8_t NewState);
+    DECLARE_FUNCTION(execOnSafeZoneUpdated);
     DECLARE_FUNCTION(execOnMutatorBaseQueryFinished);
     static void BeginPlayHK(AFortAthenaMutator_EQSActorSpawner* This);
 };

@@ -1,6 +1,6 @@
 #include "pch.h"
 #include "Athena/Mutators/FortAthenaMutator_EQSActorSpawner.h"
-#include "AI/Navigation/NavigationSystem.h"
+#include "Athena/AI/AthenaNavSystem.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortSafeZoneIndicator.h"
 #include "Engine/World.h"
@@ -23,6 +23,7 @@ CORE_LOG_WITHOUT_EVENT_TAG(LogEQSActorSpawner)
 static void (*EQSActorSpawnerBeginPlay)(AFortAthenaMutator_EQSActorSpawner* This) = nullptr;
 static UFunction* OnBaseQueryFinishedFunction = nullptr;
 static UFunction* OnMutatorBaseQueryFinishedFunction = nullptr;
+static UFunction* OnSafeZoneUpdatedFunction = nullptr;
 
 // 16.30's and 16.40's sizes of the two classes, whose unreflected members are written below by their place after a reflected one.
 static constexpr int32_t MutatorSize = 0x3B0;
@@ -36,9 +37,45 @@ static constexpr int32_t MutatorResultsAfterSpawners = 0x10;
 static constexpr int32_t MutatorFlagsAfterInterval = 4;
 
 #if WITH_SERVER_CODE
+// A base query's points are the navmesh's. Epic's server had the whole island's; Core builds the tiles as the match starts, from
+// the middle outwards, and a playlist without a warmup asks at once: 133 points of 16.40's Impossible Escape's 6400, no room for a
+// helicopter. So it waits for the part its query searches, a grid of 120000 around the storm's centre, and not for ever: a build
+// that runs out of time gives what it has. The spawners wait on their own (0x4677400 sets its timer again, no try is lost).
+static constexpr float BaseQueryReach = 60000.0f;
+static constexpr float BaseQueryTilesShare = 0.95f;
+static constexpr float MaxNavigationWait = 180.0f;
+
+static bool IsNavigationReadyForBaseQuery(AActor* WorldContext)
+{
+    UWorld* const World = WorldContext->GetWorld();
+    const AFortGameModeAthena* const GameMode = AFortGameModeAthena::GetCurrent(WorldContext);
+    const AFortSafeZoneIndicator* const Indicator = GameMode ? static_cast<AFortSafeZoneIndicator*>(GameMode->SafeZoneIndicator) : nullptr;
+    if (!Indicator || !UAthenaNavSystem::HasGeneratedPlayerBotNavigationData(World))
+    {
+        return false;
+    }
+    static FWeakObjectPtr WaitingFor;
+    static float WaitingSince = 0.0f;
+    const float Now = World->GetTimeSeconds();
+    if (WaitingFor.Get() != reinterpret_cast<const UObject*>(Indicator))
+    {
+        WaitingFor = FWeakObjectPtr(reinterpret_cast<const UObject*>(Indicator));
+        WaitingSince = Now;
+    }
+    const FVector Center = Indicator->GetSafeZoneCenter();
+    const FVector Reach(BaseQueryReach, BaseQueryReach, 0.0f);
+    const float Share = UAthenaNavSystem::GetPlayerBotTilesShare(World, FBox(Center - Reach, Center + Reach));
+    if (Share < BaseQueryTilesShare && Now - WaitingSince < MaxNavigationWait)
+    {
+        return false;
+    }
+    UE_LOG(LogEQSActorSpawner, Log, TEXT("%s: %.0f%% of the navmesh within %.0f of %.0f %.0f is there after %.0f s"), *WorldContext->GetName(), Share * 100.0f, BaseQueryReach, Center.X, Center.Y, Now - WaitingSince);
+    return true;
+}
+
 static bool RunBaseQuery(UObject* Querier, AActor* WorldContext, UEnvQuery* Query, UFunction* Handler)
 {
-    if (!Query || !Handler || UNavigationSystem::IsNavigationBeingBuilt(reinterpret_cast<UObject*>(WorldContext)))
+    if (!Query || !Handler || !IsNavigationReadyForBaseQuery(WorldContext))
     {
         return false;
     }
@@ -180,6 +217,14 @@ void AFortAthenaMutator_EQSActorSpawner::OnSafeZoneStateChanged(uint8_t NewState
 #endif
 }
 
+// 16.40 has lost the storm circle's own state changes with their delegate (15.50 0x241FB30). StartNewSafeZonePhase still tells of
+// each new circle, which holds first: EFortSafeZoneState::Holding, the one state the playlists' data asks for.
+DEFINE_FUNCTION(AFortAthenaMutator_EQSActorSpawner::execOnSafeZoneUpdated)
+{
+    P_FINISH;
+    static_cast<AFortAthenaMutator_EQSActorSpawner*>(Context)->OnSafeZoneStateChanged(2);
+}
+
 void AFortAthenaMutator_EQSActorSpawner::BeginPlayHK(AFortAthenaMutator_EQSActorSpawner* This)
 {
 #if WITH_SERVER_CODE
@@ -203,7 +248,14 @@ void AFortAthenaMutator_EQSActorSpawner::BeginPlayHK(AFortAthenaMutator_EQSActor
         This->AttemptToStartMutatorBaseQuerying();
     }
     TMulticastDelegate<uint8_t>* const StateChanged = AFortSafeZoneIndicator::GetOnSafeZoneStateChangedDelegate();
-    const bool bBound = StateChanged && StateChanged->AddUObject(This, &AFortAthenaMutator_EQSActorSpawner::OnSafeZoneStateChanged).IsValid();
+    AFortGameModeAthena* const GameMode = AFortGameModeAthena::GetCurrent(This);
+    bool bBound = StateChanged && StateChanged->AddUObject(This, &AFortAthenaMutator_EQSActorSpawner::OnSafeZoneStateChanged).IsValid();
+    if (!bBound && OnSafeZoneUpdatedFunction && GameMode)
+    {
+        FMulticastScriptDelegate& SafeZoneUpdated = GameMode->OnSafeZoneUpdated;
+        SafeZoneUpdated.AddUniqueDynamic(This, OnSafeZoneUpdatedFunction->GetFName());
+        bBound = true;
+    }
     UE_LOG(LogEQSActorSpawner, Log, TEXT("%s: %d of its %d spawners are on, the storm circle's state %s"), *This->GetName(), Spawners.Num(), Datas.Num(), bBound ? TEXT("bound") : TEXT("not bound"));
 #endif
 }
@@ -232,6 +284,8 @@ void AFortAthenaMutator_EQSActorSpawner::HookVTables()
         UE_LOG(LogEQSActorSpawner, Warning, TEXT("Finder: AFortAthenaMutator_EQSActorSpawner isn't restored (BeginPlay slot 0x%X, a member, a size or the queries' finish is missing)"), BeginPlayIndex);
         return;
     }
+    const UFunction* const UpdatedSignature = AFortGameModeAthena::HasSafeZoneUpdated() ? AFortGameModeAthena::StaticClass()->FindDelegateSignature(L"OnSafeZoneUpdated") : nullptr;
+    OnSafeZoneUpdatedFunction = UpdatedSignature ? StaticClass()->AddNativeFunction(L"OnSafeZoneUpdated", &execOnSafeZoneUpdated, UpdatedSignature) : nullptr;
     EQSActorSpawnerBeginPlay = reinterpret_cast<decltype(EQSActorSpawnerBeginPlay)>(VTable[BeginPlayIndex]);
     Hooks::SwapVTable(L"AFortAthenaMutator_EQSActorSpawner::BeginPlay", VTable, BeginPlayIndex, reinterpret_cast<void*>(&BeginPlayHK));
     UE_LOG(LogEQSActorSpawner, Log, TEXT("Finder: AFortAthenaMutator_EQSActorSpawner::BeginPlay is stripped, restored (slot 0x%X, the data's copy 0x%X long)"), BeginPlayIndex, FEQSActorSpawnerData::StaticStruct()->GetStructureSize());

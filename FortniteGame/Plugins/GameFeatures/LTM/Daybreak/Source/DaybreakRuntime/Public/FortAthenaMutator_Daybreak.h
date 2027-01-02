@@ -168,9 +168,7 @@ private:
     DECLARE_FUNCTION(execHandlePawnEnteredLevelExitVehicle);
     DECLARE_FUNCTION(execHandlePawnExitedLevelExitVehicle);
     DECLARE_FUNCTION(execActivateDistantLevelExit);
-    DECLARE_FUNCTION(execHandleEQSAISpawned);
     static inline UFunction* HandlePrepareEQSFunction = nullptr;
-    static inline UFunction* HandleEQSAISpawnedFunction = nullptr;
 
     void SetDaybreakPhase(EDaybreakPhase NewPhase);
     // Core's, all below.

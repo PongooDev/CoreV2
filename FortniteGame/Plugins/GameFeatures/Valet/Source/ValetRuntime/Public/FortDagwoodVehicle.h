@@ -1,9 +1,11 @@
 #pragma once
 
 #include "Athena/FortAthenaVehicle.h"
+#include "GameplayTagContainer.h"
 #include "Reflection.h"
 #include "UObject/Stack.h"
 
+class AFortPlayerController;
 class AFortPlayerPawn;
 class UFortVehicleItemDefinition;
 
@@ -44,6 +46,7 @@ class AFortDagwoodVehicle : public AFortAthenaVehicle
     DefineUFunction(OnRep_RuntimeModifiers)
     // 16.20's name for it.
     DefineUFunction(OnRep_DagwoodRuntimeModifiers)
+    DefineUFunction(ApplyTireMod)
 
 public:
     DefineUProperty(bool, bIsInoperable)
@@ -60,6 +63,7 @@ public:
     // Core's: puts the runtime gears into the car's own Gears, which the async physics drives by, for "vehiclespeed".
     void ApplyRuntimeGears();
     DECLARE_FUNCTION(execOnRep_RuntimeModifiers);
+    DECLARE_FUNCTION(execApplyTireMod);
     static void HookClientNatives();
     static bool HasServerAddRuntimeGearsInfo() { return StaticClass() && FindStaticFunction_ServerAddRuntimeGearsInfo(); }
     // Puts boots on the front wheels: nobody can get in and the brakes stay on.
@@ -71,6 +75,7 @@ public:
     static void HookVTables();
     static void HookCallSites();
     static void HookInteract();
+    static void HookNatives();
 
 private:
     static inline void (*BeginPlayOG)(AFortDagwoodVehicle* This) = nullptr;
@@ -80,5 +85,6 @@ private:
     static bool ServerOnAttemptInteractHK(void* Interface, const void* InteractType);
     static void BreakDamageablePartCall(AFortDagwoodVehicle* This, const FName& ShapeName);
     static inline bool (*IsPassengerLeaningOG)(void* Unused, AFortPlayerPawn* Pawn) = nullptr;
+    static inline void (*ApplyTireModNative)(AFortDagwoodVehicle* This, const FGameplayTag& NewTireModTag, UClass* GameplayEffect, AFortPlayerController* EventInstigator) = nullptr;
     static bool IsPassengerLeaningCall(void* Unused, AFortPlayerPawn* Pawn);
 };

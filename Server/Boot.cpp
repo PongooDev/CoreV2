@@ -991,6 +991,8 @@ static void InstallHooks()
             AFortDagwoodVehicle::HookCallSites();
             // ... and a Gas Can or a pump fills the tank (the second interaction, stripped).
             AFortDagwoodVehicle::HookInteract();
+            // 16.20 on: off-road tyres count for the quests and the XP (the event is stripped).
+            AFortDagwoodVehicle::HookNatives();
             // 12.60+: Bud the Mushroom takes the wood he is fed (stripped).
             AFortAIBuddy::HookCallSites();
             // 8.20+: a player's map and world markers shown to their squad.

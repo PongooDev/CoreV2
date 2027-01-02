@@ -9,6 +9,8 @@
 #include "Natives.h"
 #include "Packed.h"
 #include "Pawns/FortPlayerPawn.h"
+#include "Player/FortPlayerController.h"
+#include "Quests/FortQuestManager.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
@@ -444,6 +446,63 @@ void AFortDagwoodVehicle::HookInteract()
     {
         Hooks::SwapVTable(L"AFortDagwoodVehicle::ServerOnAttemptInteract", VTable, Slot, reinterpret_cast<void*>(&ServerOnAttemptInteractHK), reinterpret_cast<void**>(&ServerOnAttemptInteractOG));
     }
+#endif
+}
+
+// 16.20 (CL-15995294) gave it EventInstigator and EFortQuestObjectiveStatEvent its AthenaVehicleMod. The body (0x3A24E8C, 16.30
+// 0x3CAB3C8) puts the tyres on, then, for an instigator, puts the tag into a container (0x3A2509C, 16.30 0x3CAB5A9) and drops
+// it: the stat event that took it is stripped. Only this native passes an instigator.
+DEFINE_FUNCTION(AFortDagwoodVehicle::execApplyTireMod)
+{
+    // A const reference: a caller through ProcessEvent gives its address only.
+    FGameplayTag NewTireModTagTemp;
+    const FGameplayTag& Z_Param_NewTireModTag = P_STACK.StepCompiledInRef<UStructProperty, FGameplayTag>(&NewTireModTagTemp);
+    P_GET_OBJECT(UClass, Z_Param_GameplayEffect);
+    P_GET_OBJECT(AFortPlayerController, Z_Param_EventInstigator);
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    AFortDagwoodVehicle* const Car = static_cast<AFortDagwoodVehicle*>(Context);
+    ApplyTireModNative(Car, Z_Param_NewTireModTag, Z_Param_GameplayEffect, Z_Param_EventInstigator);
+    UFortQuestManager* const QuestManager = Z_Param_EventInstigator && Car->Role == ROLE_Authority ? Z_Param_EventInstigator->GetQuestManager(ESubGame::GetAthena()) : nullptr;
+    if (QuestManager)
+    {
+        FGameplayTagContainer TargetTags;
+        TargetTags.AddTag(Z_Param_NewTireModTag);
+        QuestManager->SendNamedStatEvent(L"AthenaVehicleMod", Car, TargetTags, FGameplayTagContainer(), 1, false);
+        UE_LOG(LogDagwoodVehicle, Log, TEXT("%s puts %s on %s"), *Z_Param_EventInstigator->GetName(), *Z_Param_NewTireModTag.TagName.ToString(), *Car->GetName());
+    }
+    P_NATIVE_END;
+}
+
+void AFortDagwoodVehicle::HookNatives()
+{
+#if WITH_SERVER_CODE
+    UFunction* const Function = !ApplyTireModNative && StaticClass() ? FindStaticFunction_ApplyTireMod() : nullptr;
+    if (!Function || !Function->FindPropertyByName(FName(L"NewTireModTag", FNAME_Find)) || !Function->FindPropertyByName(FName(L"GameplayEffect", FNAME_Find))
+        || !Function->FindPropertyByName(FName(L"EventInstigator", FNAME_Find)))
+    {
+        return;
+    }
+    // The native steps its three parameters through one function (FFrame::StepExplicitProperty), checks the two objects through
+    // another and calls the body last (0x3A2F383, 16.30 0x3CB46B7).
+    const auto Calls = Finder::DecodedDirectCalls(reinterpret_cast<uintptr_t>(Function->GetNativeFunc()));
+    const auto CountOf = [&Calls](uintptr_t Target)
+    {
+        int32_t Count = 0;
+        for (const auto& Call : Calls)
+        {
+            Count += Call.second == Target ? 1 : 0;
+        }
+        return Count;
+    };
+    if (Calls.size() < 4 || CountOf(Calls.front().second) != 3 || CountOf(Calls.back().second) != 1)
+    {
+        UE_LOG(LogDagwoodVehicle, Warning, TEXT("Finder: AFortDagwoodVehicle::ApplyTireMod's body wasn't found, off-road tyres move no quest"));
+        return;
+    }
+    ApplyTireModNative = reinterpret_cast<decltype(ApplyTireModNative)>(Calls.back().second);
+    Function->SetNativeFunc(&execApplyTireMod);
+    UE_LOG(LogDagwoodVehicle, Log, TEXT("Hook AFortDagwoodVehicle::ApplyTireMod: native"));
 #endif
 }
 

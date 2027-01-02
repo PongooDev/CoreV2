@@ -1221,8 +1221,10 @@ void FPropertyOverrideData::HookInlinedCallSites(UClass* OptionsClass, UClass* M
     if (!bOneWriter && Finder::HasColdPieces())
     {
         UFunction* const SetFunction = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortMutatorListComponent:SetPropertyOverrides");
+        const uintptr_t SetImplementation = IslandWriter;
         IslandWriter = TargetOf(ExecCall(L"/Script/FortniteGame.FortMutatorListComponent:AddOrUpdatePropertyOverrides"));
-        bOneWriter = SetFunction && CallsFunction(reinterpret_cast<uintptr_t>(SetFunction->GetNativeFunc()), IslandWriter);
+        // 16.40 (CL-16218553): its exec calls SetPropertyOverrides (0x45AB238) again, which calls the other (0x459DEC0).
+        bOneWriter = SetFunction && (CallsFunction(reinterpret_cast<uintptr_t>(SetFunction->GetNativeFunc()), IslandWriter) || CallsFunction(SetImplementation, IslandWriter));
     }
     // (this, OutProperties, Properties): lea rdx, [rbp+disp8] right before the writer's first call.
     const auto WriterCalls = bOneWriter ? Finder::DecodedDirectCalls(IslandWriter) : std::vector<std::pair<uintptr_t, uintptr_t>>();

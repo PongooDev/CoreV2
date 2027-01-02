@@ -17962,6 +17962,23 @@ bool Finder::ResolveLoadMapDelegatesLive()
             }
         }
     }
+    // 16.30 (CL-16163563 0x15BEAEC) moves PreLoadMap's argument between the two (lea rcx at 0x15BEBBF, call 0x15BEBD1) and leaves
+    // PostLoadMapWithWorld's broadcast to a function it calls with the "already broadcast" flag (0x26C131C: cmp byte ptr [rcx], 0;
+    // jne; mov byte ptr [rcx], 1; lea rcx, [8EC4F58h]; call).
+    if (Candidates == 0 && Finder::HasColdPieces())
+    {
+        for (const auto& [Site, Target] : Finder::DirectCalls(LoadMap, End))
+        {
+            const uintptr_t Flag = FindInstructionInRange(Target, Target + 0x10, { 0x80, 0x39, 0x00, 0x75, -1, 0xC6, 0x01, 0x01, 0x48, 0x8D, 0x0D });
+            const uintptr_t Static = Flag ? Finder::RelativeTarget(Flag + 8, 3, 7) : 0;
+            if (Static && Static != PostLoadMapWithWorld && RefersTo(LoadMap, PrologueEnd, Static + DelegateSize) && LooksLikeDelegate(Static) && LooksLikeDelegate(Static + DelegateSize))
+            {
+                PostLoadMapWithWorld = Static;
+                PreLoadMapStatic = Static + DelegateSize;
+                ++Candidates;
+            }
+        }
+    }
     if (Candidates != 1)
     {
         Log::Info(L"Finder: FCoreUObjectDelegates::PreLoadMap and PostLoadMapWithWorld not found in UEngine::LoadMap (0x{:X}, {} candidates)", LoadMap - Finder::ImageBase(), Candidates);

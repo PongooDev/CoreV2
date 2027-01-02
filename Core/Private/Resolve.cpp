@@ -24284,7 +24284,9 @@ static bool ResolveStrippedQuestStatEvents()
     // 11.00 (UE 4.24, CL-9603448): the stripped typed wrapper isn't the shared empty function but its own stub, which
     // only builds its defaulted FName parameter (FName(NAME_None) through the name pool): sub rsp, 38h; xor edx, edx;
     // mov qword [rsp+20h], 0; lea rcx, [rsp+28h]; call; add rsp, 38h; ret (0x1BD44F0). The senders call it as they
-    // called the shared empty function.
+    // called the shared empty function. The static team sender has no such parameter, so its call stays one to the
+    // shared empty function (TeamInteract's, 11.21 0x169D44C after Interact's 0x169D3D9).
+    const uintptr_t TeamSharedEmpty = SharedEmpty;
     if (Natives::bNamePool)
     {
         for (const uintptr_t Site : Finder::CallsTo(SourceAndContextTags, false))
@@ -24330,7 +24332,19 @@ static bool ResolveStrippedQuestStatEvents()
     std::vector<uint8_t*> Calls;
     std::vector<uint8_t*> TeamCalls;
     std::vector<uint8_t*> LocalFifthSlotCalls;
+    TArray<uintptr_t> StubCalls;
     for (const uintptr_t Site : Finder::CallsTo(SharedEmpty, false))
+    {
+        StubCalls.Add(Site);
+    }
+    if (TeamSharedEmpty != SharedEmpty)
+    {
+        for (const uintptr_t Site : Finder::CallsTo(TeamSharedEmpty, false))
+        {
+            StubCalls.Add(Site);
+        }
+    }
+    for (const uintptr_t Site : StubCalls)
     {
         bool bFifthSlotIsLocal = false;
         const uintptr_t Function = Byte(Site) == 0xE8 && IsStatEventCall(Site, &bFifthSlotIsLocal) && !IsInEndMission(Site) ? Finder::FunctionStart(Site) : 0;
@@ -24342,9 +24356,10 @@ static bool ResolveStrippedQuestStatEvents()
                 const uint8_t ModRm = Byte(Address + 1);
                 bCallsGetter = Byte(Address) == 0xFF && (ModRm & 0xF8) == 0x90 && (ModRm & 0x07) != 0x04 && *reinterpret_cast<const int32_t*>(Address + 2) == GetterDisplacement;
             }
-            if (bCallsGetter)
+            const bool bTeamCall = bCallsGetter && IsTeamStatEventCall(Site);
+            if (bTeamCall || (bCallsGetter && Finder::RelativeTarget(Site, 1, 5) == SharedEmpty))
             {
-                (IsTeamStatEventCall(Site) ? TeamCalls : Calls).push_back(reinterpret_cast<uint8_t*>(Site));
+                (bTeamCall ? TeamCalls : Calls).push_back(reinterpret_cast<uint8_t*>(Site));
                 if (bFifthSlotIsLocal)
                 {
                     LocalFifthSlotCalls.push_back(reinterpret_cast<uint8_t*>(Site));

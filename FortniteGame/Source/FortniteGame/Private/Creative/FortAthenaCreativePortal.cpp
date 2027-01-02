@@ -763,10 +763,10 @@ static bool IsFreeHubPortal(AFortAthenaCreativePortal* Portal, bool bFromAllPort
 
 // Core's: the rift for a player who finds none of the players' rifts free. Chapter 2's hub has six of them for sixteen
 // players; Epic's ReservePortal lets the others wait. A featured rift with no featured island to show and nobody on its
-// island serves them instead, one with a console first.
+// island serves them instead. Not one without a console (BGA_Featured05 and 06, bUseCodeEntryScreen off): its player
+// couldn't pick an island there, and it opens for a featured island only.
 static AFortAthenaCreativePortal* FindSpareFeaturedPortal(const TArray<AFortAthenaCreativePortal*>& Portals)
 {
-    AFortAthenaCreativePortal* Spare = nullptr;
     if (UFortLevelSaveComponent::HasFeaturedCodes())
     {
         return nullptr;
@@ -783,9 +783,8 @@ static AFortAthenaCreativePortal* FindSpareFeaturedPortal(const TArray<AFortAthe
         {
             return Portal;
         }
-        Spare = Spare ? Spare : Portal;
     }
-    return Spare;
+    return nullptr;
 }
 
 AFortCreativePortalManager* AFortCreativePortalManager::Get(const UObject* WorldContextObject)

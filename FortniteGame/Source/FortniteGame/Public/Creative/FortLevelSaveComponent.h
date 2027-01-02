@@ -367,7 +367,7 @@ public:
     // Whether the hub keeps this island space for a featured island: the level gives it a place in CuratedLinkCodes, a
     // player's own space keeps the class's -1.
     bool IsFeaturedIslandSpace() const;
-    // Whether CuratedLinkCodes names any island (only the featured spaces with a code then open).
+    // Whether CuratedLinkCodes names any island (each one a featured space's).
     static bool HasFeaturedCodes();
     static bool HasCuratedHub() { return Member_bCuratedHub.IsAvailable(); }
     // Broadcast by OnPlotLoadComplete (11.00 CL-9562734 0x1752430, +0x180) with the load's result.
@@ -496,10 +496,10 @@ public:
     //   gave: FortVolumeActor17-20 ask for FeaturedIsland1-4.island, which no backend has (enumerate_title_file_not_found),
     //   and FortVolumeActor21-22 load nothing. A featured rift opens only on a loaded island (the rift's state update,
     //   11.00 IDB 0x7FF6F97A0A50: bPortalOpen from the component's bIsLoaded, or from the volume's streamed playset), so
-    //   such rifts stay shut and invisible. With no code at all such a space loads its plot's own record; with any, only
-    //   as many rifts open as there are codes (LoadFeaturedIslandFallback). FortVolumeActor21-22's rifts show their
-    //   playset's name instead of the island's (the rift's refresh, 16.20 0x44DC490, takes it for a space without
-    //   bAutoLoadFromRestrictedPlotDefinition): the client's own, nothing replicated changes it.
+    //   such rifts stay shut and invisible. FortVolumeActor17-20 load their plot's own record instead of the title file,
+    //   so their rifts are always open, with a console; 21-22 open only with a code (LoadFeaturedIslandFallback), and
+    //   their rifts then show their playset's name instead of the island's (the rift's refresh, 16.20 0x44DC490, takes
+    //   it for a space without bAutoLoadFromRestrictedPlotDefinition): the client's own, nothing replicated changes it.
     static void BindRestrictedPlotDefaults(UObject* WorldContextObject);
     // The bound handler: when the restricted load ends at its title file step (enumerate_title_file_*), the default on the next tick.
     void HandleRestrictedPlotLoaded(bool bSucceeded, const FString& ErrorCode);

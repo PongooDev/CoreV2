@@ -5,6 +5,7 @@
 #include "Conversation/FortControllerComponent_ConversationHistory.h"
 #include "Conversation/FortControllerEffect.h"
 #include "Conversation/FortConversationContextLibrary.h"
+#include "Conversation/FortConversationTaskNode.h"
 #include "ConversationInstance.h"
 #include "ConversationRegistry.h"
 #include "Engine/DataTable.h"
@@ -277,6 +278,12 @@ void UFortNPCConversationParticipantComponent::OnConversationStarted(UConversati
             SourceTags.AddTag(FGameplayTag{ FName(L"Conversation.FirstBetweenParticipantsThisMatch") });
         }
         QuestManager->SendNamedStatEvent(L"InitiatedNPCConversation", reinterpret_cast<UObject*>(GetOwner()), CharacterTags, SourceTags, 1, false);
+    }
+    // Best guess of the place: nothing left in 16.40 (CL-16218553) reads the flag, and the gift's step is out of the characters'
+    // talks (57 of 16.30's and 61 of 16.40's 62 have none), while every character still has its gift tables.
+    if (Player && HasGifts() && Member_bTriggerGiftOnFirstConversationEnabled.IsAvailable() && bTriggerGiftOnFirstConversationEnabled)
+    {
+        UFortConversationTaskNode_GiveGift::GiveGift(FConversationContext::CreateServerContext(Conversation, nullptr));
     }
 #endif
 }

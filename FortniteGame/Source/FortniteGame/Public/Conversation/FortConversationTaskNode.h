@@ -133,13 +133,16 @@ public:
     FConversationTaskResult ExecuteTaskNode_Implementation(const FConversationContext& Context) const;
 };
 
-// The first step of every character's talk (from 16.00): it may give the player something.
+// The first step of every character's talk in 16.00: it may give the player something. 16.30 (CL-16163563) has no talk with it, 16.40
+// (CL-16218553) only Printer's: UFortNPCConversationParticipantComponent::bTriggerGiftOnFirstConversationEnabled.
 class UFortConversationTaskNode_GiveGift : public UFortConversationTaskNode
 {
     DefineUnrealClass(UFortConversationTaskNode_GiveGift, FortniteGame)
 
 public:
     FConversationTaskResult ExecuteTaskNode_Implementation(const FConversationContext& Context) const;
+    // Core's name: the gift of the talk's character, once for each player in a match.
+    static void GiveGift(const FConversationContext& Context);
 };
 
 // Makes a disguised character show who it is (16.30). No price: the requirement (intact, 0x2E96710) and CashPricing have none.

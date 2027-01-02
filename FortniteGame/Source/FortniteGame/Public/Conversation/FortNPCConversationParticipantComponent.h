@@ -97,6 +97,8 @@ public:
     DefineUProperty(UFortConversationGiftTypeDefinitions*, GiftTypeDefinitions)
     DefineUStructArrayProperty(FNPCConversationGiftRow, SupportedGiftTypes)
     DefineUStructArrayProperty(FNPCGiftItemInventoryRow, SupportedGiftItems)
+    // From 16.40, true from the constructor (CL-16218553 0x1C8CF28).
+    DefineOptionalUProperty(bool, bTriggerGiftOnFirstConversationEnabled)
     static bool HasGifts()
     {
         return StaticClass() && FNPCConversationGiftRow::StaticStruct() && FNPCGiftItemInventoryRow::StaticStruct() && Member_GiftItemInventory.IsAvailable() && Member_Gifts.IsAvailable()

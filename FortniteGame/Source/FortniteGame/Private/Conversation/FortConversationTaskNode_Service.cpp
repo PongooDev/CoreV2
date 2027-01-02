@@ -535,6 +535,12 @@ static TArray<FGivenGift> GivenGifts;
 // player, of a kind drawn by weight. The build's data and its effects say what it is, and the client's handler what is shown.
 FConversationTaskResult UFortConversationTaskNode_GiveGift::ExecuteTaskNode_Implementation(const FConversationContext& Context) const
 {
+    GiveGift(Context);
+    return AdvanceConversation();
+}
+
+void UFortConversationTaskNode_GiveGift::GiveGift(const FConversationContext& Context)
+{
     AFortPlayerControllerAthena* const Player = GetPlayer(Context);
     UFortNPCConversationParticipantComponent* const Character = GetPlayerPawn(Player) ? UFortNPCConversationParticipantComponent::Get(Context) : nullptr;
     for (int32_t Index = GivenGifts.Num() - 1; Index >= 0; --Index)
@@ -545,13 +551,13 @@ FConversationTaskResult UFortConversationTaskNode_GiveGift::ExecuteTaskNode_Impl
         }
         else if (GivenGifts[Index].Character.Get() == Character && GivenGifts[Index].Player.Get() == Player)
         {
-            return AdvanceConversation();
+            return;
         }
     }
     const FNPCConversationGiftRow* const GiftType = Character ? Character->PickGiftType(reinterpret_cast<AController*>(Player)) : nullptr;
     if (!GiftType)
     {
-        return AdvanceConversation();
+        return;
     }
     FGivenGift Given;
     Given.Character = Character;
@@ -594,7 +600,6 @@ FConversationTaskResult UFortConversationTaskNode_GiveGift::ExecuteTaskNode_Impl
         PlayerConversation->ClientReceiveConversationGiftUINotification(ItemDefinitionPath, Count);
     }
     SendServiceStatEvent(Context, Player, *GiftTag.TagName.ToString(), nullptr, L"ReceivedNPCGift");
-    return AdvanceConversation();
 }
 
 // The challenger's banner for the duel, and for who won it. Best guess at the place: the ability is whole in the build, waits for

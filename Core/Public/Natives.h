@@ -30,6 +30,7 @@ struct FGameplayAbilityRepSharedAnim;
 struct FWeakObjectPtr;
 class UNavigationSystem;
 class ANavigationData;
+class AFortAthenaAIBotController;
 class AFortNavigationGraph;
 class UBuildingStructuralSupportSystem;
 struct FMinimalGameplayCueReplicationProxy;
@@ -1739,6 +1740,11 @@ namespace Natives
     // its players still here the place, their time alive and the won or lost notice. It doesn't end the match: the build's
     // modes call it for each winner, then for the teams left (GrantLossToAllRemainingTeams). Always returns true.
     inline bool (*AFortGameModeAthena_StartEndGamePhaseTeam)(AFortGameModeAthena* This, int32_t TeamNum, APlayerState* WinningPS, int32_t Placement, APawn* FinisherPawn, const UFortWeaponItemDefinition* FinishingWeapon, uint8_t DeathCause) = nullptr;
+    // AFortGameModeAthena::RemoveFromAliveBots (15.10 0x20E01B0; bIsTeamSwitching only skips its win check) and the win
+    // check it ends with, CheckWinConditionOnPlayerRemoval (15.10 0x20B5BA0: the mutators', then the last man standing's):
+    // Finder::ResolveRemoveFromAliveBotsLive, only on the builds whose bots' removal drops the finisher (12.00 to 15.30).
+    inline void (*AFortGameModeAthena_RemoveFromAliveBots)(AFortGameModeAthena* This, AFortAthenaAIBotController* BotController, bool bIsTeamSwitching) = nullptr;
+    inline void (*AFortGameModeAthena_CheckWinConditionOnPlayerRemoval)(AFortGameModeAthena* This, AFortPlayerControllerAthena* RemovedPC, APlayerState* RemovalInstigator, int32_t PreviousPlayersLeft, int32_t PreviousTeamsLeft, APawn* FinisherPawn, const UFortWeaponItemDefinition* FinishingWeapon, uint8_t DeathCause) = nullptr;
     // AFortGameModeAthena::StartAircraftPhase (3.0 0x9C4A60): Finder::AircraftPhasePlayerCleanupCall's function. Only
     // the bots-only test match (-CoreBotMatch) calls it, the warmup's countdown having nobody to start the bus for.
     // 7.20's (CL-4727874, 0xD1BEC0) takes a bool: set, the phase starts without spawning the aircraft (its warmup-skip

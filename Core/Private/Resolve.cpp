@@ -39865,6 +39865,49 @@ bool Finder::ResolveStartEndGamePhaseTeamLive()
     return true;
 }
 
+bool Finder::ResolveRemoveFromAliveBotsLive()
+{
+    static bool bSearched = false;
+    if (bSearched)
+    {
+        return Natives::AFortGameModeAthena_RemoveFromAliveBots != nullptr;
+    }
+    bSearched = true;
+
+    // RemoveFromAliveBots' win check, alike from 12.00 (CL-11556442 0x17C36B6) to 15.30 (0x2132E04; 15.10 0x20E04B4):
+    //   xor eax, eax; mov byte ptr [rsp+38h], 32h (Unspecified); ...; mov [rsp+28h], rax (FinisherPawn); xor edx, edx; ...; call
+    // The same bytes before the call are in no other function of 12.00, 12.61, 13.00, 13.30, 13.40, 14.30, 14.60, 15.00,
+    // 15.10, 15.20, 15.21 or 15.30. 15.50 (0x231921E) loads the bot's FinisherPawn (+0xDC0) instead, and isn't matched.
+    uintptr_t Function = 0;
+    uintptr_t WinCheck = 0;
+    int32_t Matches = 0;
+    for (const auto& [Begin, End] : ExecutableSections())
+    {
+        for (uintptr_t Site = FindInstruction(Begin, End, { 0x33, 0xC0, 0xC6, 0x44, 0x24, 0x38, 0x32 }); Site; Site = FindInstruction(Site + 1, End, { 0x33, 0xC0, 0xC6, 0x44, 0x24, 0x38, 0x32 }))
+        {
+            const uintptr_t Finisher = FindInstruction(Site + 7, Site + 0x20, { 0x48, 0x89, 0x44, 0x24, 0x28 });
+            const uintptr_t Call = Finisher ? FindInstruction(Finisher + 5, Finisher + 0x20, { 0xE8 }) : 0;
+            const uintptr_t Target = Call ? Finder::RelativeTarget(Call, 1, 5) : 0;
+            if (!Target || !FindInstruction(Site + 7, Call, { 0x33, 0xD2 }) || !IsInText(Target) || Finder::FunctionStart(Target) != Target)
+            {
+                continue;
+            }
+            ++Matches;
+            Function = Finder::FunctionStart(Site);
+            WinCheck = Target;
+        }
+    }
+    if (Matches != 1 || !Function)
+    {
+        Log::Info(L"Finder: AFortGameModeAthena::RemoveFromAliveBots' win check without a finisher not found ({} candidates)", Matches);
+        return false;
+    }
+    Natives::AFortGameModeAthena_RemoveFromAliveBots = reinterpret_cast<decltype(Natives::AFortGameModeAthena_RemoveFromAliveBots)>(Function);
+    Natives::AFortGameModeAthena_CheckWinConditionOnPlayerRemoval = reinterpret_cast<decltype(Natives::AFortGameModeAthena_CheckWinConditionOnPlayerRemoval)>(WinCheck);
+    Log::Info(L"Finder: AFortGameModeAthena::RemoveFromAliveBots at 0x{:X}, CheckWinConditionOnPlayerRemoval 0x{:X}", Function - Finder::ImageBase(), WinCheck - Finder::ImageBase());
+    return true;
+}
+
 bool Finder::ResolveSetDeathInfoLive(ptrdiff_t DeathInfoOffset, ptrdiff_t DeathCauseOffset, ptrdiff_t InitializedOffset, ptrdiff_t DeathCircumstanceOffset)
 {
     static bool bSearched = false;

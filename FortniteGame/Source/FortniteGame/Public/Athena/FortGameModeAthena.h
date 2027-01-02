@@ -585,6 +585,8 @@ public:
     // Core's: one of the build's player bots is out of the match. With it its team, once none of its players or bots is
     // left: its players, out before the bot, get the team's place now.
     void OnTeamBotOut(class AFortAthenaAIBotController* Bot, AFortPlayerStateAthena* BotState);
+    // Core's: RemoveFromAliveBots for a dead bot with who finished it, where the build's own passes the win check none.
+    void RemoveFromAliveBotsWithFinisher(class AFortAthenaAIBotController* BotController, APawn* FinisherPawn);
 
     // The builds that keep the pawn-death handler (up to 1.9), from the stripped call it makes before it takes the player
     // out of the match: the win check over Core's bots that OnPawnDied does on the later ones.

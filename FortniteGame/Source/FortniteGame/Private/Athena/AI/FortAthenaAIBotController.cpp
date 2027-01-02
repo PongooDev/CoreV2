@@ -4161,6 +4161,8 @@ void AFortAthenaAIBotController::BindPossessedPawnDied(AController* Controller, 
         const wchar_t* const FunctionName = bBuildHasFunction ? L"CoreOnPossesedPawnDied" : L"OnPossesedPawnDied";
         const UFunction* Signature = AFortPawn::StaticClass()->FindDelegateSignature(L"OnDied");
         PossesedPawnDiedFunction = Signature ? Class->AddNativeFunction(FunctionName, &execOnPossesedPawnDied, Signature) : nullptr;
+        // Now rather than at the match's last death (RemoveFromAliveBotsWithFinisher).
+        Finder::ResolveRemoveFromAliveBotsLive();
         UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: AFortAthenaAIBotController::%s %s%s"), FunctionName, bBuildHasFunction ? L"(the build's own OnPossesedPawnDied stores no death) " : L"", PossesedPawnDiedFunction
             ? L"added: a bot's death is stored in its player state (the kill feed)" : L"couldn't be added (no OnDied signature or UClass::FuncMap): bots' deaths have no kill feed line");
         return PossesedPawnDiedFunction != nullptr;
@@ -4562,6 +4564,11 @@ void AFortAthenaAIBotController::OnPossesedPawnDied(AActor* DamagedActor, AContr
     UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s's death is stored (cause %d, %s%s%s%s)"), *PlayerState->GetPlayerName(), static_cast<int32_t>(DeathCause),
         *(KillerState && KillerState != PlayerState ? L"eliminated by " + KillerState->GetPlayerName() : (Eliminator ? L"eliminated by " + Eliminator->GetName() : FString(L"nobody's elimination"))),
         bDisplayOnKillFeed ? L"" : L", no kill feed line", bAwardsPoints ? L"" : L", no elimination credit", bRespawning ? L", respawns: still in the match" : L"");
+    // Last: it can end the match. The finisher is the instigator's pawn, as in 15.50's own (0x1FE572E).
+    if (GameMode && bInMatch && !bRespawning && InstigatedBy && InstigatedBy != this && IsAnAthenaGameParticipant())
+    {
+        GameMode->RemoveFromAliveBotsWithFinisher(this, InstigatedBy->GetPawn());
+    }
 #endif
 }
 

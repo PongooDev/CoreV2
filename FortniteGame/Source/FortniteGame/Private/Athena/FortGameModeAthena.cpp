@@ -7282,6 +7282,36 @@ int32_t AFortGameModeAthena::CountTeammatesInMatch(const AController* Controller
     return NumTeammates;
 }
 
+void AFortGameModeAthena::RemoveFromAliveBotsWithFinisher(AFortAthenaAIBotController* BotController, APawn* FinisherPawn)
+{
+#if WITH_SERVER_CODE
+    // The victory slow motion (the game state's OnWinnerAnnounced) plays on a winner's client when WinningTeam arrives as
+    // 4 or more (15.10 OnRep_WinningTeam 0x2121920, the same from 12.00 to 21.40) or when ClientNotify(Team)Won names
+    // their own pawn as the finisher. The playlist's first team is 3, the one Core's first player gets, so that player
+    // needs the finisher, and 12.00 to 15.30's RemoveFromAliveBots (15.10 0x20E01B0) passes its win check none: a match
+    // whose last opponent was a bot ended without it (#1308). Epic fixed that in 15.50: the bot's death keeps the
+    // instigator's pawn (FinisherPawn, +0xDC0, 0x1FE572E) and RemoveFromAliveBots hands it on (0x231921E).
+    // So the removal that would end the match is made here, without its win check (bIsTeamSwitching), and the check gets
+    // the finisher. The game's own removal follows (OnAgentGameOver): the bot is no longer in AliveBots, and the win
+    // check does nothing outside the Aircraft and SafeZones phases.
+    // That order is 15.00's on: the pawn calls the bot's own death handler itself after OnDied (15.10 0x2B70560). Up to
+    // 14.60 OnPossess binds it to OnDied ahead of Core's, the bot is already removed here and nothing is done: the first
+    // team still has no slow motion there.
+    AFortGameStateAthena* const GameState = AthenaGameStateOf(this);
+    if (!GameState || !BotController || !FinisherPawn || GameState->TeamsLeft != 2 || !HasAliveBots() || !Finder::ResolveRemoveFromAliveBotsLive()
+        || !static_cast<const TArray<AFortAthenaAIBotController*>&>(AliveBots).Contains(BotController))
+    {
+        return;
+    }
+    const int32_t PreviousPlayersLeft = GameState->PlayersLeft;
+    const int32_t PreviousTeamsLeft = GameState->TeamsLeft;
+    Natives::AFortGameModeAthena_RemoveFromAliveBots(this, BotController, true);
+    Natives::AFortGameModeAthena_CheckWinConditionOnPlayerRemoval(this, nullptr, nullptr, PreviousPlayersLeft, PreviousTeamsLeft, FinisherPawn, nullptr, EDeathCause::GetUnspecified());
+    UE_LOG(LogFortGameModeAthena, Log, TEXT("Battle Royale: %s is out, finished by %s (%d teams left, game phase %d)"), *BotController->GetName(), *FinisherPawn->GetName(),
+        static_cast<int32_t>(GameState->TeamsLeft), static_cast<int32_t>(static_cast<uint8_t>(GameState->GamePhase)));
+#endif
+}
+
 void AFortGameModeAthena::OnTeamBotOut(AFortAthenaAIBotController* Bot, AFortPlayerStateAthena* BotState)
 {
 #if WITH_SERVER_CODE

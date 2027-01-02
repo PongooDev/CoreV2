@@ -1203,6 +1203,9 @@ namespace Finder
     // AFortGameModeAthena::StartEndGamePhaseTeam (Natives), by the log line that names its parameters. Builds without that
     // line (up to 12.40) aren't searched: their parameters weren't checked.
     bool ResolveStartEndGamePhaseTeamLive();
+    // AFortGameModeAthena::RemoveFromAliveBots and CheckWinConditionOnPlayerRemoval (Natives), where the first passes the
+    // second no finisher (12.00 to 15.30). False elsewhere: from 15.50 it passes the bot's own FinisherPawn.
+    bool ResolveRemoveFromAliveBotsLive();
     // From 6.01: the player state's own store of a death and FDeathInfo::DeathCircumstance's value for a pawn (Natives),
     // the two calls the pawn's DBNO handling makes for the FDeathInfo it builds on the stack, after ToDeathCause (which
     // ResolveAthenaPawnDiedLive found). The offsets are the player state's: its DeathInfo, and DeathInfo's DeathCause,

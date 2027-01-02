@@ -312,9 +312,13 @@ void UFortGameplayMessageDispatcherComponent::HookInlinedCancelCalls()
         }
     }
     // 16.20 (CL-15987165) calls FindComponentByClass directly in the end of the game (0x49CEEDF, the cast 0x49CEEE9), not in Setup (0x49E992E).
-    if (Sites.Num() == 1 && DirectSites.Num() == 1)
+    // 16.30 (CL-16163563) in both (0x4AB8546, 0x4AA5E7F).
+    if (Sites.Num() + DirectSites.Num() == 2)
     {
-        Sites.Add(DirectSites[0]);
+        for (const uintptr_t Site : DirectSites)
+        {
+            Sites.Add(Site);
+        }
     }
     if (Sites.Num() != 2)
     {

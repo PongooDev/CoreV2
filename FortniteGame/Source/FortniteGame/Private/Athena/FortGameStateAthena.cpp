@@ -1657,6 +1657,16 @@ void AFortGameStateAthena::HookSafeZoneTimerPause()
             Functions.Add(Function);
         }
     }
+    // 16.30 (CL-16163563) splits EndPlay: the part with the store (0x1AE3FF4) is called by the vtables' one (0x1AE4524) alone.
+    for (int32_t Index = Functions.Num() - 1; Index >= 0 && Functions.Num() > 1; --Index)
+    {
+        const std::vector<uintptr_t> Calls = Finder::CallsTo(Functions[Index], true);
+        const uintptr_t Caller = Calls.size() == 1 ? Finder::FunctionStart(Calls[0]) : 0;
+        if (Caller && !Finder::ReadOnlySlotsHolding(Caller).empty())
+        {
+            Functions.RemoveAt(Index);
+        }
+    }
     if (Functions.Num() != 1)
     {
         UE_LOG(LogFortGameStateAthena, Warning, TEXT("Finder: AFortGameStateAthena::SetSafeZoneTimerPaused not found (%d functions fit), a paused storm goes on"), Functions.Num());

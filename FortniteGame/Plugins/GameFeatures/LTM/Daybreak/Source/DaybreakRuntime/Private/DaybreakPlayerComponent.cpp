@@ -58,16 +58,23 @@ void UDaybreakPlayerComponent::OnArrivedAtSpawnLocation(const FVector& Location,
     {
         return;
     }
-    reinterpret_cast<AActor*>(Pawn)->TeleportTo(Location, Rotation);
+    // TeleportTo refuses a place where the pawn doesn't fit, as at some of the mode's starts (89700 -63132 -3824): the player stayed
+    // on the spawn island. There the pawn is put just above it instead.
+    AActor* const PawnActor = reinterpret_cast<AActor*>(Pawn);
+    if (!PawnActor->TeleportTo(Location, Rotation) && !PawnActor->TeleportTo(Location + FVector(0.0f, 0.0f, 200.0f), Rotation))
+    {
+        PawnActor->SetActorLocationAndRotation(Location + FVector(0.0f, 0.0f, 200.0f), Rotation, false, true);
+    }
+    const FVector Arrived = PawnActor->GetTransform().Translation;
     if (APlayerController* const PlayerController = Cast<APlayerController>(reinterpret_cast<UObject*>(Controller)))
     {
         // The owning client would learn of the teleport only from its next move's correction.
-        PlayerController->ClientSetLocation(Location, Rotation);
+        PlayerController->ClientSetLocation(Arrived, Rotation);
         // Best guess, by its name.
         Reflection::FParams(StaticFunction_ClientArrivedAtStartingLocation()).Call(this);
         StartIntro();
     }
-    UE_LOG(LogDaybreakPlayer, Log, TEXT("Impossible Escape: %s starts at %.0f %.0f %.0f"), *reinterpret_cast<UObject*>(Controller)->GetName(), Location.X, Location.Y, Location.Z);
+    UE_LOG(LogDaybreakPlayer, Log, TEXT("Impossible Escape: %s starts at %.0f %.0f %.0f"), *reinterpret_cast<UObject*>(Controller)->GetName(), Arrived.X, Arrived.Y, Arrived.Z);
 #endif
 }
 

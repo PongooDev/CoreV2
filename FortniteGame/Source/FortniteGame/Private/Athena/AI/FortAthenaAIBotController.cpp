@@ -4748,7 +4748,7 @@ void AFortAthenaAIBotController::LogWarmupSummary(UWorld* World)
 #endif
 }
 
-// TEST ONLY
+#if WITH_SERVER_CODE // TEST ONLY
 #include "Items/FortItem.h"
 void EscBotProbe(UWorld* World, AFortPlayerPawnAthena* Player)
 {
@@ -4783,3 +4783,4 @@ AFortPlayerPawnAthena* EscNearBot(UWorld* World)
     }
     return nullptr;
 }
+#endif

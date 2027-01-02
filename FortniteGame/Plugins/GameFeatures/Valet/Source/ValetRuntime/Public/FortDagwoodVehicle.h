@@ -2,6 +2,7 @@
 
 #include "Athena/FortAthenaVehicle.h"
 #include "Reflection.h"
+#include "UObject/Stack.h"
 
 class AFortPlayerPawn;
 class UFortVehicleItemDefinition;
@@ -40,6 +41,9 @@ class AFortDagwoodVehicle : public AFortAthenaVehicle
     DefineUFunction(OnRep_IsInoperable)
     DefineUFunction(SetFuel)
     DefineUFunction(ServerAddRuntimeGearsInfo)
+    DefineUFunction(OnRep_RuntimeModifiers)
+    // 16.20's name for it.
+    DefineUFunction(OnRep_DagwoodRuntimeModifiers)
 
 public:
     DefineUProperty(bool, bIsInoperable)
@@ -50,8 +54,13 @@ public:
     float GetFuelCapacity() const;
     void SetFuel(float NewFuel);
     void OnRep_IsInoperable();
-    // The game's own: the gear goes into the replicated runtime modifiers, whose OnRep writes it over the driver's gear too.
+    // The game's own: the gear goes into the replicated runtime modifiers, whose OnRep writes it over the active gear. The async
+    // physics never reads that one: ApplyRuntimeGears.
     void ServerAddRuntimeGearsInfo(const FRuntimeGearInfo& GearInfo);
+    // Core's: puts the runtime gears into the car's own Gears, which the async physics drives by, for "vehiclespeed".
+    void ApplyRuntimeGears();
+    DECLARE_FUNCTION(execOnRep_RuntimeModifiers);
+    static void HookClientNatives();
     static bool HasServerAddRuntimeGearsInfo() { return StaticClass() && FindStaticFunction_ServerAddRuntimeGearsInfo(); }
     // Puts boots on the front wheels: nobody can get in and the brakes stay on.
     void MakeInoperable();

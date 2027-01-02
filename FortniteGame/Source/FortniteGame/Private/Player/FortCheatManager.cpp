@@ -9681,7 +9681,8 @@ void UFortCheatManager::VehicleSpeed(const FString& Arguments)
         return;
     }
     // The driver's game drives the vehicle, so only what replicates to it counts: VehicleAttributes, by whose TopSpeedScale both
-    // sides multiply the last gear's top speed (16.00 0x42711A4) and a plane's (0x425C9D4), and a car's runtime gears. The other
+    // sides multiply the last gear's top speed (16.00 0x42711A4) and a plane's (0x425C9D4), and a car's runtime gears. A car in the
+    // async physics uses neither by itself: the driver's CoreClient.dll puts them in (AFortDagwoodVehicle::ApplyRuntimeGears). The other
     // vehicles' gears and every vehicle's configs are each game's own class defaults, and the Choppa flies by its own alone.
     static const FName TopSpeedScale(L"TopSpeedScale");
     const TOptional<float> Current = Vehicle->GetVehicleAttribute(TopSpeedScale);
@@ -9710,7 +9711,7 @@ void UFortCheatManager::VehicleSpeed(const FString& Arguments)
     }
     if (Car && ScaleGears(Car, Multiplier.GetValue()))
     {
-        Done = bReset ? Done : FString::Printf(TEXT("The car's top speed is %.2fx its own%s (vehiclespeed reset: its own again)"), Multiplier.GetValue(), bTooFast ? TEXT(", the most a car takes") : TEXT(""));
+        Done = bReset ? Done : FString::Printf(TEXT("The car's top speed is %.2fx its own%s (vehiclespeed reset: its own again). The driver needs the newest CoreClient.dll for it"), Multiplier.GetValue(), bTooFast ? TEXT(", the most a car takes") : TEXT(""));
     }
     else if (Multiplier.GetValue() > 1.0f)
     {
@@ -9727,6 +9728,11 @@ void UFortCheatManager::VehicleSpeed(const FString& Arguments)
         Data.CurrentValue = Multiplier.GetValue();
     }
     Vehicle->SetVehicleAttribute(TopSpeedScale, Multiplier.GetValue());
+    if (Car)
+    {
+        // The server's own car, which the driver's states correct.
+        Car->ApplyRuntimeGears();
+    }
     Vehicle->ForceNetUpdate();
     UE_LOG(LogFortCheats, Log, TEXT("VehicleSpeed: %s's %s has TopSpeedScale %.2f (was %.2f)"), *GetNameSafe(GetPlayerController()), *Vehicle->GetName(),
         Vehicle->GetVehicleAttribute(TopSpeedScale).Get(0.0f), Current.GetValue());

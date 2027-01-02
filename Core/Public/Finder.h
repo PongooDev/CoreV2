@@ -1276,6 +1276,9 @@ namespace Finder
     // hotfixable, from its feature site before that is patched; and LoadBuiltInGameFeaturePlugins(this, bHotfixable). 0 where not found.
     ptrdiff_t GameFeaturePluginManagerWaitingPass(const uint8_t* StateChangedSite);
     void* GameFeaturePluginManagerLoadBuiltIn();
+    // From 16.00: the mask in the test of an entry's bClientComponent in UGameFeatureAction_AddComponents::AddToWorld
+    // ("test byte ptr [rdi+50h], 1; jz"). Null where it isn't found once.
+    uint8_t* GameFeatureActionAddComponentsNetSideTest(int32_t FlagsOffset, uint8_t ClientMask);
     // AFortPlayerControllerAthena::PawnPendingDestroy's call that takes a player whose pawn is destroyed without dying out of the
     // match (AFortGameModeAthena::CleanupLatePlayerRespawnAttempt), where it is stripped (9.41 to 12.61). Null on a build that
     // keeps it (9.00).

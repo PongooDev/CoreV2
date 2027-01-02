@@ -28,6 +28,7 @@
 #include "UObject/Object.h"
 #include "FortAssetManager.h"
 #include "FortGameFeaturePluginManager.h"
+#include "GameFeatureAction_AddComponents.h"
 #include "FortAthenaMutator_CobaltHighTower.h"
 #include "FortAthenaMutator_InventoryOverride_CobaltHighTower.h"
 #include "FortAthenaMutator_Argon.h"
@@ -705,6 +706,7 @@ static void InstallHooks()
     UGameInstance::Hook();
     UFortGameInstance::Hook();
     UFortAssetManager::Hook();
+    UGameFeatureAction_AddComponents::Hook();
     UFortGameFeaturePluginManager::Hook();
     UFortHotfixManager::Hook();
     FOnlineSubsystemImpl::Hook();

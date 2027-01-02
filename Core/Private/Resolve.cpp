@@ -27139,6 +27139,16 @@ void* Finder::GameFeaturePluginManagerLoadBuiltIn()
     return reinterpret_cast<void*>(GameFeaturePluginManagerLoad());
 }
 
+uint8_t* Finder::GameFeatureActionAddComponentsNetSideTest(int32_t FlagsOffset, uint8_t ClientMask)
+{
+    // 16.00 (CL-15685441) 0x107EED3, 16.10 0x15CDF9F, 16.20 0x150E3CF, 16.30 0x186FB0F. 15.30 to 15.50 have the class, their code
+    // wasn't looked at.
+    const uintptr_t Function = Finder::HasColdPieces() && FlagsOffset > 0 && FlagsOffset < 0x80 ? FunctionOf(L"Adding components for %s to world %s") : 0;
+    const uintptr_t End = Function ? Finder::FunctionEnd(Function) : 0;
+    const uintptr_t Site = End ? FindInstruction(Function, End, { 0xF6, 0x47, FlagsOffset, ClientMask, 0x74 }) : 0;
+    return Site && !FindInstruction(Site + 1, End, { 0xF6, 0x47, FlagsOffset, ClientMask, 0x74 }) ? reinterpret_cast<uint8_t*>(Site + 3) : nullptr;
+}
+
 uint8_t* Finder::PawnPendingDestroyRemovalCall()
 {
     // The call is the first after the log line (CL-10082788 0x138BDBA, CL-9380822 0x124D52A: mov rdx, PlayerController; mov rcx,

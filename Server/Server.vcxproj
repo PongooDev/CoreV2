@@ -120,6 +120,7 @@
     <ClInclude Include="..\Core\Public\ReflectionParams.h" />
     <ClInclude Include="..\Core\Public\StructArray.h" />
     <ClInclude Include="..\Core\Public\pch.h" />
+    <ClInclude Include="..\Engine\Plugins\Runtime\GameFeatures\Source\GameFeatures\Public\GameFeatureAction_AddComponents.h" />
     <ClInclude Include="..\Engine\Plugins\Runtime\GameFeatures\Source\GameFeatures\Public\GameFeaturesSubsystem.h" />
     <ClInclude Include="..\Engine\Plugins\Runtime\GameplayAbilities\Source\GameplayAbilities\Public\AbilitySystemBlueprintLibrary.h" />
     <ClInclude Include="..\Engine\Plugins\Runtime\GameplayAbilities\Source\GameplayAbilities\Public\AbilitySystemComponent.h" />
@@ -873,6 +874,7 @@
     <ClCompile Include="..\Core\Private\pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="..\Engine\Plugins\Runtime\GameFeatures\Source\GameFeatures\Private\GameFeatureAction_AddComponents.cpp" />
     <ClCompile Include="..\Engine\Plugins\Runtime\GameplayAbilities\Source\GameplayAbilities\Private\AbilitySystemBlueprintLibrary.cpp" />
     <ClCompile Include="..\Engine\Plugins\Runtime\GameplayAbilities\Source\GameplayAbilities\Private\AbilitySystemComponent.cpp" />
     <ClCompile Include="..\Engine\Plugins\Runtime\GameplayAbilities\Source\GameplayAbilities\Private\AbilitySystemComponent_Abilities.cpp" />

@@ -6074,11 +6074,20 @@ static void ResolveReplication()
     uintptr_t DormancyLoad = ClientCheck ? FindInstruction(ClientCheck, ClientCheck + 0x10, { 0x0F, 0xB6 }) : 0;
     // 16.00 (CL 15685441, 0x153DA6D) loads the byte alone: mov r9b, [rbx+0F1h].
     DormancyLoad = ClientCheck && !DormancyLoad && Finder::HasColdPieces() ? FindInstruction(ClientCheck, ClientCheck + 0x10, { 0x44, 0x8A }) : DormancyLoad;
+    // 16.30 (CL-16163563 0x1A00E35) takes its address, for the exchange it now writes it with: lea r9, [rbx+0F1h].
+    DormancyLoad = ClientCheck && !DormancyLoad && Finder::HasColdPieces() ? FindInstruction(ClientCheck, ClientCheck + 0x10, { 0x4C, 0x8D }) : DormancyLoad;
     const ptrdiff_t NetDormancy = DormancyLoad && (Byte(DormancyLoad + 2) & 0xC0) == 0x80 && (Byte(DormancyLoad + 2) & 0x07) != 0x04 ? *reinterpret_cast<const int32_t*>(DormancyLoad + 3) : 0;
     RequireOffset(L"AActor::NetDormancy", Natives::AActor_NetDormancy, NetDormancy);
 
     const uintptr_t WorldCall = FlushDormancyEnd ? FindVirtualCall(FlushDormancy, FlushDormancyEnd) : 0;
-    const uintptr_t AddActorCall = WorldCall ? FindRawCall(WorldCall + 6, FlushDormancyEnd) : 0;
+    uintptr_t AddActorCall = WorldCall ? FindRawCall(WorldCall + 6, FlushDormancyEnd) : 0;
+    if (!WorldCall && FlushDormancyEnd && Finder::HasColdPieces())
+    {
+        // 16.30 (CL-16163563) calls AActor::GetWorld (0xC30D50) directly: call (0x1A00E91); mov rdi, rax; test rax, rax; je;
+        // mov rdx, rbx; mov rcx, rax; call AddNetworkActor.
+        const uintptr_t DirectWorldCall = FindInstruction(FlushDormancy, FlushDormancyEnd, { 0xE8, -1, -1, -1, -1, 0x48, 0x8B, -1, 0x48, 0x85, 0xC0, 0x74, -1, 0x48, 0x8B, -1, 0x48, 0x8B, 0xC8, 0xE8 });
+        AddActorCall = DirectWorldCall ? DirectWorldCall + 19 : 0;
+    }
     const uintptr_t AddNetworkActor = AddActorCall ? Finder::RelativeTarget(AddActorCall, 1, 5) : 0;
     const uintptr_t NetDriverCall = AddActorCall ? FindRawCall(AddActorCall + 5, FlushDormancyEnd) : 0;
     const uintptr_t GetNetDriver = NetDriverCall ? Finder::RelativeTarget(NetDriverCall, 1, 5) : 0;
@@ -6981,6 +6990,11 @@ static void ResolveZone()
     {
         // 16.00 (CL-15685441 0x466389A) keeps the world in rbp: mov rbp, rax.
         WorldIsReady = UniqueFunction({ 0x83, 0x8F, -1, -1, 0x00, 0x00, 0x01, 0xFF, 0x90, -1, -1, 0x00, 0x00, 0x48, 0x8B });
+    }
+    if (!WorldIsReady && Finder::HasColdPieces())
+    {
+        // 16.30 (CL-16163563 0x497166C) calls AActor::GetWorld directly: mov rcx, rdi; call; mov rbp, rax.
+        WorldIsReady = UniqueFunction({ 0x83, 0x8F, -1, -1, 0x00, 0x00, 0x01, 0x48, 0x8B, 0xCF, 0xE8, -1, -1, -1, -1, 0x48, 0x8B, 0xE8 });
     }
     Require(L"AFortGameMode::FinishWorldInitialization", Natives::AFortGameMode_FinishWorldInitialization, WorldIsReady ? Finder::FunctionStart(WorldIsReady) : 0);
 
@@ -8135,6 +8149,17 @@ static void ResolveActorTick()
             EventName = Name;
             Sites::ActorTickInlinedWorldSettings.push_back(reinterpret_cast<uint8_t*>(Site + 9));
             Log::Info(L"Finder: AActor::Tick has ReceiveTick and its world settings inlined at +0x{:X}", Site + 9 - Finder::ImageBase());
+        }
+        // 16.30 (CL-16163563, AActor::Tick 0xC2E888 and the child's 0xC7DB98): the same with a direct call to GetWorld.
+        const std::initializer_list<int32_t> DirectEventPattern = { 0x48, 0x8B, -1, 0xE8, -1, -1, -1, -1, 0x33, 0xC9, 0x48, 0x85, 0xC0, 0x74, 0x10, 0x48, 0x8B, 0x40, -1, 0x48, 0x85, 0xC0, 0x74, 0x07, 0x48, 0x8B, 0x88, -1, -1, 0x00, 0x00,
+            0x48, 0x85, 0xC9, 0x74, -1, 0x48, 0x8B, 0x15, -1, -1, -1, -1, 0x48, 0x8B, -1, 0x48, 0x8B, -1, 0xF3, 0x0F, 0x11 };
+        for (uintptr_t Site = EventName ? 0 : FindInstruction(Finder::TextBegin(), Finder::TextEnd(), DirectEventPattern); Site; Site = FindInstruction(Site + 1, Finder::TextEnd(), DirectEventPattern))
+        {
+            const uintptr_t Name = Finder::RelativeTarget(Site + 36, 3, 7);
+            bOneEvent = bOneEvent && (!EventName || Name == EventName) && Byte(Site + 2) == Byte(Site + 45);
+            EventName = Name;
+            Sites::ActorTickInlinedWorldSettings.push_back(reinterpret_cast<uint8_t*>(Site + 8));
+            Log::Info(L"Finder: AActor::Tick has ReceiveTick and its world settings inlined at +0x{:X}", Site + 8 - Finder::ImageBase());
         }
         if (EventName && bOneEvent)
         {

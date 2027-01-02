@@ -24635,6 +24635,16 @@ ptrdiff_t Finder::AthenaControllerHeroOffset()
             Offset = Index;
         }
     }
+    // 16.30 (CL-16163563, 0x46597B4): the same from r13, whose second load is a byte longer: mov eax, [r13+1D04h].
+    if (Offset < 0 && End && Finder::HasColdPieces())
+    {
+        const uintptr_t Serial = FindInstruction(Function, End, { -1, 0x8B, -1, -1, -1, -1, -1, 0x45, 0x85, 0xC9, 0x0F, 0x84, -1, -1, -1, -1, 0x41, 0x8B, -1, -1, -1, -1, -1, 0x85, 0xC0 });
+        const int32_t Index = Serial ? *reinterpret_cast<const int32_t*>(Serial + 19) : 0;
+        if (Index > 0 && *reinterpret_cast<const int32_t*>(Serial + 3) == Index + 4)
+        {
+            Offset = Index;
+        }
+    }
     if (Offset < 0)
     {
         Log::Error(L"Finder: AFortPlayerControllerAthena::GetOrInitializeHero's hero pointer not found (function 0x{:X})", Function ? Function - Finder::ImageBase() : 0);

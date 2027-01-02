@@ -20,9 +20,15 @@
 DEFINE_LOG_CATEGORY_STATIC(LogFortConversation, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogFortConversation)
 
-bool UFortControllerRequirement::IsRequirementMet(AController* Controller) const
+bool UFortControllerRequirement::IsRequirementMet(AController* Controller, AActor* OtherActor, AController* OtherController) const
 {
     Reflection::FParams Params(FindStaticFunction_IsRequirementMet());
+    if (FControllerRequirementTestContext* const RequestContext = FControllerRequirementTestContext::StaticStruct()
+            ? static_cast<FControllerRequirementTestContext*>(Params.GetAddress(L"RequestContext")) : nullptr)
+    {
+        RequestContext->OtherController = OtherController;
+        RequestContext->OtherActor = OtherActor;
+    }
     return Params.Set(L"Controller", Controller) && Params.Call(const_cast<UFortControllerRequirement*>(this)) && Params.Take<bool>(L"ReturnValue");
 }
 
@@ -110,14 +116,14 @@ void UFortControllerEffect_NPCGiveItem::HookVTable()
 #endif
 }
 
-bool FConversationGiftTypeDefinition::AreRequirementsMet(AController* Controller) const
+bool FConversationGiftTypeDefinition::AreRequirementsMet(AController* Controller, AActor* OtherActor) const
 {
     // RequireAll is 0, RequireAny 1.
     const bool bRequireAny = RequirementMatchPolicy == 1;
     const TArray<UFortControllerRequirement*>& Conditions = Requirements;
     for (const UFortControllerRequirement* const Requirement : Conditions)
     {
-        if (Requirement && Requirement->IsRequirementMet(Controller) == bRequireAny)
+        if (Requirement && Requirement->IsRequirementMet(Controller, OtherActor) == bRequireAny)
         {
             return bRequireAny;
         }

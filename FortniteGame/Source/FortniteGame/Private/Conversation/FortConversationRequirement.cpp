@@ -85,14 +85,15 @@ EConversationRequirementResult UFortConversationRequirement_ControllerRequiremen
 {
     static const FName NPCTag(L"Conversation.Participant.NPC");
     const FGameplayTag Participant = ParticipantID;
-    AController* Controller = reinterpret_cast<AController*>(UFortConversationContextLibrary::GetParticipantPlayerController(Context));
-    if (Participant.TagName == NPCTag)
-    {
-        const APawn* const Character = Cast<APawn>(reinterpret_cast<UObject*>(UFortConversationContextLibrary::GetParticipantActorNPC(Context)));
-        Controller = Character ? static_cast<AController*>(Character->Controller) : nullptr;
-    }
+    AController* const PlayerController = reinterpret_cast<AController*>(UFortConversationContextLibrary::GetParticipantPlayerController(Context));
+    AActor* const CharacterActor = UFortConversationContextLibrary::GetParticipantActorNPC(Context);
+    const APawn* const Character = Cast<APawn>(reinterpret_cast<UObject*>(CharacterActor));
+    AController* const CharacterController = Character ? static_cast<AController*>(Character->Controller) : nullptr;
+    const bool bCharacter = Participant.TagName == NPCTag;
+    AController* const Controller = bCharacter ? CharacterController : PlayerController;
+    AController* const OtherController = bCharacter ? PlayerController : CharacterController;
     const UFortControllerRequirement* const Condition = Requirement;
-    return Controller && Condition && Condition->IsRequirementMet(Controller) ? EConversationRequirementResult::Passed : EConversationRequirementResult::FailedAndHidden;
+    return Controller && Condition && Condition->IsRequirementMet(Controller, CharacterActor, OtherController) ? EConversationRequirementResult::Passed : EConversationRequirementResult::FailedAndHidden;
 }
 
 // Best guess (stripped in 21.40 too, 0x1498EB4D0): the strictest answer of the tasks the choice leads to, folded as

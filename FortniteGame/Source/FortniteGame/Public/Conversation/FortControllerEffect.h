@@ -9,6 +9,7 @@
 #include "UObject/AssetPtr.h"
 #include "UObject/Object.h"
 
+class AActor;
 class AController;
 class UFortItemDefinition;
 
@@ -37,6 +38,17 @@ public:
     }
 };
 
+// Who else a condition is about (from 16.40): a condition set to bResolveQuestDetailsFromServiceProvider reads its quest from
+// OtherActor, the character (CL-16218553 0x4851AA0).
+struct FControllerRequirementTestContext
+{
+    DefineUnrealStruct(FControllerRequirementTestContext, FortniteGame)
+
+public:
+    DefineUProperty(AController*, OtherController)
+    DefineUProperty(AActor*, OtherActor)
+};
+
 class UFortControllerRequirement : public UObject
 {
     DefineUnrealClass(UFortControllerRequirement, FortniteGame)
@@ -44,7 +56,7 @@ class UFortControllerRequirement : public UObject
     DefineUFunction(IsRequirementMetInternal)
 
 public:
-    bool IsRequirementMet(AController* Controller) const;
+    bool IsRequirementMet(AController* Controller, AActor* OtherActor = nullptr, AController* OtherController = nullptr) const;
 };
 
 // Something done to a player's controller (from 16.00): what a character's gift is made of.
@@ -97,7 +109,7 @@ public:
     DefineUProperty(UGiftUINotificationHandler*, UINotificationType)
 
     // Core's name.
-    bool AreRequirementsMet(AController* Controller) const;
+    bool AreRequirementsMet(AController* Controller, AActor* OtherActor) const;
 };
 
 class UFortConversationGiftTypeDefinitions : public UObject

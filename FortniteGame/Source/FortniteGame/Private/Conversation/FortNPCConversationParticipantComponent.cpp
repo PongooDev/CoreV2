@@ -71,7 +71,7 @@ const FNPCConversationGiftRow* UFortNPCConversationParticipantComponent::PickGif
     for (int32_t Index = 0; Index < GiftTypes.Num(); ++Index)
     {
         const FConversationGiftTypeDefinition* const Definition = GiftTypes[Index].Weight > 0.0f ? Definitions->Find(GiftTypes[Index].GiftTag) : nullptr;
-        if (Definition && Definition->AreRequirementsMet(Player))
+        if (Definition && Definition->AreRequirementsMet(Player, GetOwner()))
         {
             Fitting.Add(&GiftTypes[Index]);
             TotalWeight += GiftTypes[Index].Weight;

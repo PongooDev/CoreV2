@@ -314,8 +314,10 @@ void AActor::Hook()
     for (uint8_t* const Site : Sites::ActorTickInlinedWorldSettings)
     {
         // 16.10 (CL-15913292, 0xD0096A): the settings read in place become mov rcx, (the actor); the call; mov rcx, rax; nop. The
-        // actor's move is the one of the GetWorld call before it (rbx on 16.10, rdi on 16.20; 16.30 calls it directly, E8).
-        const uint8_t Actor[] = { 0x48, 0x8B, Site[-5] == 0xE8 ? Site[-6] : Site[-7] };
+        // actor's move is the one of the GetWorld call before it (rbx on 16.10, rdi on 16.20; 16.30 calls it directly, E8). 16.40
+        // (CL-16218553, 0xD6AF04) has the inlined GetWorld's end between them: test rax, rax; je; mov rax, [rax+OwningWorld].
+        const bool bInlinedWorld = Site[-7] == 0x48 && Site[-6] == 0x8B && Site[-5] == 0x80 && Site[-21] == 0xE8;
+        const uint8_t Actor[] = { 0x48, 0x8B, bInlinedWorld ? Site[-22] : Site[-5] == 0xE8 ? Site[-6] : Site[-7] };
         const uint8_t Settings[] = { 0x48, 0x8B, 0xC8, 0x0F, 0x1F, 0x80, 0x00, 0x00, 0x00, 0x00 };
         uint8_t* const Return = Site + sizeof(Actor) + 10;
         if (Hooks::InsertCall(L"AActor::Tick IsRunningDedicatedServer", Site, Actor, sizeof(Actor), reinterpret_cast<void*>(&TickWorldSettingsHK), Return))

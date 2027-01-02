@@ -8170,6 +8170,21 @@ static void ResolveActorTick()
             Sites::ActorTickInlinedWorldSettings.push_back(reinterpret_cast<uint8_t*>(Site + 8));
             Log::Info(L"Finder: AActor::Tick has ReceiveTick and its world settings inlined at +0x{:X}", Site + 8 - Finder::ImageBase());
         }
+        // 16.40 (CL-16218553, AActor::Tick 0xD6AE5C and the child's 0xD6D1E8) inlines GetWorld too, and ends it with a call for the
+        // actor's level: mov rcx, (actor); call; test rax, rax; je; mov rax, [rax+B8h] (OwningWorld); xor ecx, ecx; the same read through
+        // rdx; test rcx, rcx; je past the event (short or near); mov rdx or r8, [the event's name].
+        const std::initializer_list<int32_t> InlinedWorldEventPattern = { 0x48, 0x8B, -1, 0xE8, -1, -1, -1, -1, 0x48, 0x85, 0xC0, 0x0F, 0x84, -1, -1, -1, -1, 0x48, 0x8B, 0x80, -1, -1, 0x00, 0x00,
+            0x33, 0xC9, 0x48, 0x85, 0xC0, 0x74, 0x10, 0x48, 0x8B, 0x50, -1, 0x48, 0x85, 0xD2, 0x74, 0x07, 0x48, 0x8B, 0x8A, -1, -1, 0x00, 0x00, 0x48, 0x85, 0xC9 };
+        for (uintptr_t Site = EventName ? 0 : FindInstruction(Finder::TextBegin(), Finder::TextEnd(), InlinedWorldEventPattern); Site; Site = FindInstruction(Site + 1, Finder::TextEnd(), InlinedWorldEventPattern))
+        {
+            const uintptr_t Load = Site + 50 + (Byte(Site + 50) == 0x74 ? 2 : 6);
+            const bool bLoadsName = (Byte(Load) & 0xFB) == 0x48 && Byte(Load + 1) == 0x8B && (Byte(Load + 2) & 0xC7) == 0x05;
+            const uintptr_t Name = bLoadsName ? Finder::RelativeTarget(Load, 3, 7) : 0;
+            bOneEvent = bOneEvent && Name && (!EventName || Name == EventName);
+            EventName = Name;
+            Sites::ActorTickInlinedWorldSettings.push_back(reinterpret_cast<uint8_t*>(Site + 24));
+            Log::Info(L"Finder: AActor::Tick has ReceiveTick and its world settings inlined at +0x{:X}", Site + 24 - Finder::ImageBase());
+        }
         if (EventName && bOneEvent)
         {
             return;

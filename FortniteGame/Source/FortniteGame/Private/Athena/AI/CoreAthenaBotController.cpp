@@ -16930,6 +16930,52 @@ static void DBSquads(UWorld* World, AFortPlayerControllerAthena* PA, AFortPlayer
 }
 static int32_t DBPlayers = 0;
 bool DBPlayersReady() { return !wcsstr(GetCommandLineW(), L"-WPTEST") || DBPlayers > 0; }
+// TEST ONLY, never main: the squad's bot fetches a part, installs it, rides along and escapes.
+#include "Athena/AI/FortAthenaAIBotController.h"
+static int32_t ERParts(AFortAthenaAIBotController* Bot) { int32_t N = 0; AFortInventory* const I = Bot->Inventory; if (I) for (UFortWorldItem* const W : static_cast<TArray<UFortWorldItem*>&>(static_cast<FFortItemList&>(I->Inventory).ItemInstances)) if (W && AFortAthenaMutator_Daybreak::IsLevelExitVehiclePart(static_cast<UFortItemDefinition*>(static_cast<FFortItemEntry&>(W->ItemEntry).ItemDefinition))) ++N; return N; }
+static AFortPlayerPawnAthena* ERPawn(AFortAthenaAIBotController* Bot) { return Bot ? Cast<AFortPlayerPawnAthena>(reinterpret_cast<UObject*>(static_cast<APawn*>(reinterpret_cast<AController*>(Bot)->Pawn))) : nullptr; }
+static AFortPlayerStateAthena* ERState(AFortAthenaAIBotController* Bot) { return Bot ? Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(reinterpret_cast<AController*>(Bot)->PlayerState))) : nullptr; }
+static void ERHeal(AFortPlayerPawnAthena* P) { if (P) SM1Rpc(reinterpret_cast<UObject*>(P), L"SetHealth", [](Reflection::FParams& Q) { return Q.Set(L"NewHealthVal", 100.0f); }); }
+static void ERPut(AFortPlayerPawnAthena* P, const AActor* To, float X) { if (P && To) { const bool b = reinterpret_cast<AActor*>(P)->TeleportTo(To->GetTransform().Translation + FVector(X, 0.0f, 250.0f), FRotator()); SM1LOG("RIDE %s put %.0f from %s: %d", *NameOf(reinterpret_cast<UObject*>(P)), X, *NameOf(reinterpret_cast<UObject*>(const_cast<AActor*>(To))), b ? 1 : 0); } }
+static void EscRide(UWorld* World, AFortPlayerControllerAthena* PA, AFortAthenaMutator_Daybreak* M, int32_t T)
+{
+    static int32_t S = 0, Since = 0; static TWeakObjectPtr<AFortAthenaAIBotController> Mate; static FWeakObjectPtr Heli;
+    AFortPlayerPawnAthena* const Pawn = SM1PawnOf(PA); AFortPlayerStateAthena* const SA = SM1StateOf(PA);
+    if (!M || static_cast<uint8_t>(M->DaybreakPhase) != 2) return;
+    TArray<AFortAthenaAIBotController*> Bots; for (AActor* const Actor : UGameplayStatics::GetAllActorsOfClass(World, AFortAthenaAIBotController::StaticClass())) { AFortAthenaAIBotController* const B = reinterpret_cast<AFortAthenaAIBotController*>(Actor); if (B->IsAnAthenaGameParticipant()) Bots.Add(B); }
+    if (T % 40 == 0)
+    {
+        FString L; int32_t Alive = 0, With = 0; for (AFortAthenaAIBotController* const B : Bots) { AFortPlayerPawnAthena* const P = ERPawn(B); if (P && !P->IsDead()) ++Alive; const int32_t N = ERParts(B); With += N > 0; if (N > 0) L += FString::Printf(L" [%s %d parts at %s]", *NameOf(reinterpret_cast<UObject*>(B)).Right(6), N, P ? *DBLoc(reinterpret_cast<AActor*>(P)) : L"-"); }
+        for (AActor* const H : M->GetGameplayActors(EDaybreakGameplayActorType::LevelExitVehicle)) { UDaybreakVehiclePartReplacementComponent* const C = UDaybreakVehiclePartReplacementComponent::FindFor(H); L += FString::Printf(L" {%s needs %d}", *DBLoc(H), C ? C->GetTotalPartsNeeded() : -1); }
+        SM1LOG("RIDE t %d stage %d: %d bots, %d alive, %d with parts;%s", T / 2, S, Bots.Num(), Alive, With, *L);
+    }
+    if (!Pawn || !SA || !Bots.Num()) return; if (!Since) Since = T; const int32_t For = T - Since; const auto Go = [&](int32_t To) { S = To; Since = T; };
+    AFortAthenaAIBotController* const Bot = Mate.Get(); AFortPlayerPawnAthena* const BP = ERPawn(Bot); if (S > 0 && S < 9) { ERHeal(Pawn); if (BP && !BP->IsDead()) ERHeal(BP); }
+    AActor* const H = reinterpret_cast<AActor*>(Heli.Get()); UDaybreakVehiclePartReplacementComponent* const C = H ? UDaybreakVehiclePartReplacementComponent::FindFor(H) : nullptr;
+    switch (S)
+    {
+    case 0: if (For < 240) return; if (AFortPlayerPawnAthena* const Near = EscNearBot(World)) ERPut(Pawn, reinterpret_cast<AActor*>(Near), 300.0f); NCWalk(Pawn); Go(1); return;
+    case 1: if (For < 4) return; DBSquads(World, PA, PA, 1); Go(2); return;
+    case 2:
+        for (AFortAthenaAIBotController* const B : Bots) if (AFortPlayerStateAthena* const St = ERState(B); St && ERPawn(B) && static_cast<uint8_t>(SA->SquadId) && static_cast<uint8_t>(St->SquadId) == static_cast<uint8_t>(SA->SquadId)) Mate = TWeakObjectPtr<AFortAthenaAIBotController>(B);
+        if (!Mate.Get()) { if (For > 40) { SM1LOG("RIDE nobody joined, squad %d", static_cast<int32_t>(static_cast<uint8_t>(SA->SquadId))); S = 0; Since = T - 200; } return; }
+        SM1LOG("RIDE %s is in the squad", *NameOf(reinterpret_cast<UObject*>(Mate.Get())));
+        for (AActor* const V : M->GetGameplayActors(EDaybreakGameplayActorType::LevelExitVehicle)) if (UDaybreakVehiclePartReplacementComponent* const VC = UDaybreakVehiclePartReplacementComponent::FindFor(V); VC && VC->GetTotalPartsNeeded() > 0) { Heli = FWeakObjectPtr(reinterpret_cast<UObject*>(V)); break; }
+        for (AActor* const A : UGameplayStatics::GetAllActorsOfClass(World, AFortPickup::StaticClass())) if (AFortAthenaMutator_Daybreak::IsLevelExitVehiclePart(reinterpret_cast<AFortPickup*>(A)->PrimaryPickupItemEntry.ItemDefinition)) { ERPut(Pawn, A, 700.0f); ERPut(ERPawn(Mate.Get()), A, 1500.0f); break; }
+        NCWalk(Pawn); Go(3); return;
+    case 3: if (!Bot || (!ERParts(Bot) && For < 160)) return; SM1LOG("RIDE the bot has %d parts after %d s", ERParts(Bot), For / 2); ERPut(Pawn, H, 700.0f); NCWalk(Pawn); ERPut(BP, H, 1800.0f); Go(4); return;
+    case 4: if (!Bot || !C || (ERParts(Bot) && For < 160)) return; SM1LOG("RIDE after %d s the bot has %d parts, the helicopter needs %d", For / 2, ERParts(Bot), C->GetTotalPartsNeeded()); ERPut(Pawn, H, 260.0f); NCWalk(Pawn); Go(5); return;
+    case 5:
+        if (For < 4 || !C) return; { const TArray<UFortItemDefinition*> Need = static_cast<TArray<UFortItemDefinition*>&>(C->ItemsRequiredToRepairVehicle); for (UFortItemDefinition* const D : Need) { UFortKismetLibrary::K2_GiveItemToPlayer(PA, reinterpret_cast<UFortWorldItemDefinition*>(D), 1, false, 0); C->AttemptInstallVehiclePart(reinterpret_cast<AActor*>(SA), D); } }
+        NCUse(PA, H, 0); SM1LOG("RIDE the player uses it: needs %d, in it %d", C->GetTotalPartsNeeded(), Pawn->GetVehicleActor() == H ? 1 : 0); if (Pawn->GetVehicleActor() == H) { if (BP && !BP->GetVehicleActor()) ERPut(BP, H, 2000.0f); Go(6); } else if (For > 60) Go(9); return;
+    case 6: if (!(BP && BP->GetVehicleActor()) && For < 120) return; { const FDaybreakLevelExitVehicleData* const Data = M->FindLevelExitVehicle(H); SM1LOG("RIDE after %d s the bot is %s; aboard %d", For / 2, BP && BP->GetVehicleActor() == H ? L"IN THE HELICOPTER" : L"not in it", Data ? static_cast<const TArray<AActor*>&>(Data->PlayerStatesInVehicle).Num() : -1); } Go(7); return;
+    case 7:
+        if (For < 20) return; { ADaybreakLevelExit* Exit = nullptr; for (ADaybreakLevelExit* const E : static_cast<TArray<ADaybreakLevelExit*>&>(M->LevelExits)) if (E && (!Exit || E->bIsActive)) Exit = E; if (!Exit || !H) { SM1LOG("RIDE no exit"); Go(9); return; }
+        if (!Exit->bIsActive) { SM1LOG("RIDE the exit is opened by the probe"); Exit->SetActive(true); } SM1LOG("RIDE flown to the exit: %d", H->TeleportTo(Exit->GetTransform().Translation + FVector(0.0f, 0.0f, 100.0f), FRotator()) ? 1 : 0); } Go(8); return;
+    case 8: { AFortPlayerStateAthena* const St = ERState(Bot); if (For == 4 || For == 20 || For == 60) SM1LOG("RIDE escape + %d s: bot %s, its pawn %d, its place %d, player's place %d; helicopter %d; %d bots", For / 2, Bot ? L"is there" : L"is gone", BP ? 1 : 0, St ? static_cast<int32_t>(St->Place) : -1, static_cast<int32_t>(SA->Place), H ? 1 : 0, Bots.Num()); if (For > 60) Go(9); return; }
+    default: return;
+    }
+}
 static void WPTick(UWorld* World)
 {
     static int32_t BStep = 0, Squads = 0;
@@ -16956,11 +17002,7 @@ static void WPTick(UWorld* World)
         SM1LOG("DB restart %s: can %d, loaded %d, ready %d, login %d", *NameOf(reinterpret_cast<UObject*>(P)), GameMode->PlayerCanRestart(P) ? 1 : 0, Bit(L"bHasServerFinishedLoading"), Bit(L"bReadyToStartMatch"), Bit(L"bHasClientFinishedLoading"));
         if (T > 160) { GameMode->RestartPlayer(P); SM1LOG("DB restarted: pawn %d", SM1PawnOf(P) ? 1 : 0); } }
     if (T % 20 == 0) EscBotProbe(World, Pawn);
-    { static int32_t E = 0, EN = 0; if (M && static_cast<uint8_t>(M->DaybreakPhase) == 2 && Pawn && ++E > 120 && T >= EN) { // TEST ONLY
-        if (E < 100000) { E = 100000; if (AFortPlayerPawnAthena* const Near = EscNearBot(World)) { const FVector At = Near->GetTransform().Translation; SM1LOG("ESC A goes to the bot: %d", reinterpret_cast<AActor*>(Pawn)->TeleportTo(At + FVector(400.0f, 0.0f, 150.0f), FRotator()) ? 1 : 0); } EN = T + 4; }
-        else if (E < 100004) { DBSquads(World, PA, PB ? PB : PA, 1); E = 200000; EN = T + 10; }
-        else if (E < 200004) { DBSquads(World, PA, PB ? PB : PA, 0); E = 300000; EN = T + 60; }
-        else if (E < 300004) { SM1LOG("ESC A goes 12000 away: %d", reinterpret_cast<AActor*>(Pawn)->TeleportTo(Pawn->GetTransform().Translation + FVector(12000.0f, 0.0f, 3000.0f), FRotator()) ? 1 : 0); E = 400000; EN = T + 100000; } } }
+    EscRide(World, PA, M, T); // TEST ONLY
     switch (Step)
     {
     case 9:

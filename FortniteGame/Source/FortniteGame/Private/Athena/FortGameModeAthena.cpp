@@ -4841,6 +4841,8 @@ static void ApplyMatchPlaylist(AFortGameModeAthena* Athena)
     }
     const int32_t Previous = TablesPlaylistId;
     TablesPlaylistId = PlaylistId;
+    void SM1Begin(UWorld* World); // TEST ONLY
+    SM1Begin(Athena->GetWorld());
     RebuildFlightPathsFor(Athena, PlaylistId, Previous);
     Athena->ApplyPlaylistDataTables();
     RestoreRangedWeaponRows(PlaylistId);
@@ -7960,6 +7962,20 @@ bool AFortGameModeAthena::ReadyToStartMatch_Implementation()
     // needs: before it, 13.00's hotfix hasn't activated the Gibson and Lager plugins (no Marauders, no sharks) and the
     // dynamic foundations aren't in (The Fortilla's crew spawned over the sea).
     const bool bCanBeAssigned = !AFortGameSession::HasReservationBeacon() || BeaconStateOf(this);
+    wchar_t TestPath[256] = {}; // TEST ONLY
+    static FWeakObjectPtr TestFor;
+    if (bBotMatch && bCanBeAssigned && GameState && TestFor.Get() != GameState && GetEnvironmentVariableW(L"CORE_TEST_PLAYLIST", TestPath, 256))
+    {
+        TestFor = FWeakObjectPtr(GameState);
+        UFortPlaylistAthena* const TestPlaylist = LoadObject<UFortPlaylistAthena>(nullptr, TestPath);
+        UE_LOG(LogFortGameModeAthena, Log, TEXT("TEST: playlist %s: %d"), TestPath, TestPlaylist ? static_cast<int32_t>(TestPlaylist->PlaylistId) : -1);
+        if (TestPlaylist)
+        {
+            CurrentPlaylistId = static_cast<int32_t>(TestPlaylist->PlaylistId);
+        }
+        void SM1Begin(UWorld* World);
+        SM1Begin(GetWorld());
+    }
     if (bBotMatch && bCanBeAssigned && GameState && !GameState->bPlaylistDataIsLoaded && !GameState->bPlaylistDataIsActivelyLoading && CurrentPlaylistId >= 0)
     {
         static FWeakObjectPtr PlaylistSetFor;

@@ -34725,9 +34725,11 @@ bool Finder::ResolvePickupCanInteractLive(ptrdiff_t PickedUpOffset)
     // 80 7D 00 01): only tried where neither window finds the slot, as [rbp] is a frame's elsewhere.
     // 13.40 (CL-14113327, slot 4 0x26199E0) lets the game state change the wanted type first, so it compares with a local:
     // movzx ecx, byte ptr [rsi]; mov r12, rax; cmp ecx, [rsp+24h] (0x2619AD8), 0x100 bytes in.
+    // 16.30 (CL-16163563, slot 6 0x11D6FCC) has the comparison in a function: mov edx, [rsp+24h]; mov rcx, r15; mov [rsp+28h], rax;
+    // call 0xDBA5E4 (movzx eax, byte ptr [rcx]; cmp eax, edx; sete al; ret), and bPickedUp 0x13C bytes in.
     // 15.10 (CL-15014719, slot 4 0x28ABA20) does so from rbp: movzx ecx, byte ptr [rbp+0]; mov r12, rax; cmp ecx, [rsp+38h].
-    for (const auto& [Window, bFromRbp] : { std::pair{ uintptr_t(0x60), false }, std::pair{ uintptr_t(0xA0), false }, std::pair{ uintptr_t(0xA0), true }, std::pair{ uintptr_t(0x140), true } })
-    for (int32_t Index = 2; InterfaceVTable && PickedUpDisplacement > 0 && Index < 0x10 && CanInteractIndex < 0; ++Index)
+    for (const auto& [Window, bFromRbp] : { std::pair{ uintptr_t(0x60), false }, std::pair{ uintptr_t(0xA0), false }, std::pair{ uintptr_t(0xA0), true }, std::pair{ uintptr_t(0x140), true }, std::pair{ uintptr_t(Finder::HasColdPieces() ? 0x150 : 0), true } })
+    for (int32_t Index = 2; Window && InterfaceVTable && PickedUpDisplacement > 0 && Index < 0x10 && CanInteractIndex < 0; ++Index)
     {
         const uintptr_t Entry = VTableEntry(InterfaceVTable, Index);
         if (!Entry || Finder::IsStubFunction(Entry))
@@ -34753,6 +34755,7 @@ bool Finder::ResolvePickupCanInteractLive(ptrdiff_t PickedUpOffset)
                 && FindInstruction(Site + 3, Site + 0x0C, { 0x3B, 0x4C, 0x24 });
             bChecksType |= Window > 0xA0 && Opcode == 0x0F && ModRm == 0xB6 && Byte(Site + 2) == 0x4D && Byte(Site + 3) == 0x00
                 && FindInstruction(Site + 4, Site + 0x0D, { 0x3B, 0x4C, 0x24 });
+            bChecksType |= Window > 0x140 && Opcode == 0xE8 && FindInstruction(Site - 0x10, Site, { 0x8B, 0x54, 0x24 }) && Finder::BodyIs(Finder::RelativeTarget(Site, 1, 5), { 0x0F, 0xB6, 0x01, 0x3B, 0xC2, 0x0F, 0x94, 0xC0, 0xC3 });
             // cmp [reg + disp32], reg8 (or an imm8)
             bChecksPickedUp |= (Opcode == 0x38 || Opcode == 0x80) && (ModRm & 0xC0) == 0x80 && Base != 0x04 && *reinterpret_cast<const int32_t*>(Site + 2) == static_cast<int32_t>(PickedUpDisplacement);
         }

@@ -14,6 +14,7 @@
 #include "Engine/World.h"
 #include "EnvironmentQuery/EnvQueryInstanceBlueprintWrapper.h"
 #include "EnvQueryContext_Daybreak.h"
+#include "EnvQueryTest_DaybreakWatchTowerOverlap.h"
 #include "Finder.h"
 #include "Athena/Mutators/FortAthenaMutator_AdHocSquads.h"
 #include "Athena/Mutators/FortAthenaMutator_EQSActorSpawner.h"
@@ -1062,13 +1063,14 @@ void AFortAthenaMutator_Daybreak::HookVTables()
     ADaybreakLevelExit::HookNatives();
     UDaybreakPlayerComponent::HookNatives();
     const bool bContexts = UEnvQueryContext_DaybreakGameplayActors::HookVTables();
+    const bool bTowers = UEnvQueryTest_DaybreakWatchTowerOverlap::HookRunTest();
     const bool bParts = UDaybreakVehiclePartReplacementComponent::HookVTables();
     // The playlists' mutators are Blueprint children, which share the native class's vtable.
     Hooks::SwapVTable(L"AFortAthenaMutator_Daybreak::OnGamePhaseChanged", VTable, PhaseIndex, reinterpret_cast<void*>(&OnGamePhaseChangedHK), reinterpret_cast<void**>(&DaybreakOnGamePhaseChanged));
     Hooks::SwapVTable(L"AFortAthenaMutator_Daybreak::FortGameModeAthena_OnFinishRestartPlayer", VTable, RestartIndex, reinterpret_cast<void*>(&OnFinishRestartPlayerHK), reinterpret_cast<void**>(&DaybreakOnFinishRestartPlayer));
     Hooks::SwapVTable(L"AFortAthenaMutator_Daybreak::FortGameModeAthena_CheckWinConditionOnPlayerRemoval", VTable, WinIndex, reinterpret_cast<void*>(&CheckWinConditionOnPlayerRemovalHK), reinterpret_cast<void**>(&DaybreakCheckWinCondition));
-    UE_LOG(LogDaybreak, Log, TEXT("Finder: AFortAthenaMutator_Daybreak's server half is stripped, restored (phase slot 0x%X, restart 0x%X, win check 0x%X, spawn locations +0x%X, the actors' context %d, the parts %d)"),
-        PhaseIndex, RestartIndex, WinIndex, SpawnTransformsOffset, bContexts ? 1 : 0, bParts ? 1 : 0);
+    UE_LOG(LogDaybreak, Log, TEXT("Finder: AFortAthenaMutator_Daybreak's server half is stripped, restored (phase slot 0x%X, restart 0x%X, win check 0x%X, spawn locations +0x%X, the actors' context %d, the watch towers' test %d, the parts %d)"),
+        PhaseIndex, RestartIndex, WinIndex, SpawnTransformsOffset, bContexts ? 1 : 0, bTowers ? 1 : 0, bParts ? 1 : 0);
     const int32_t RespawningIndex = FindIsRespawningAllowedSlot();
     if (RespawningIndex > 0 && RespawningIndex < PhaseIndex)
     {

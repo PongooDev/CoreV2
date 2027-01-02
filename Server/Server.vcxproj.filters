@@ -2161,6 +2161,9 @@
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Public\DaybreakLevelExit.h">
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Public</Filter>
     </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Public\DaybreakPOIMarkerWatchTower.h">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Public</Filter>
+    </ClInclude>
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Public\DaybreakPlayerComponent.h">
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Public</Filter>
     </ClInclude>
@@ -2168,6 +2171,9 @@
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Public</Filter>
     </ClInclude>
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Public\EnvQueryContext_Daybreak.h">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Public\EnvQueryTest_DaybreakWatchTowerOverlap.h">
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Public</Filter>
     </ClInclude>
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Public\FortAthenaMutator_Daybreak.h">
@@ -3890,6 +3896,9 @@
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Private\DaybreakLevelExit.cpp">
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Private</Filter>
     </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Private\DaybreakPOIMarkerWatchTower.cpp">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Private</Filter>
+    </ClCompile>
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Private\DaybreakPlayerComponent.cpp">
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Private</Filter>
     </ClCompile>
@@ -3897,6 +3906,9 @@
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Private</Filter>
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Private\EnvQueryContext_Daybreak.cpp">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Private</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Private\EnvQueryTest_DaybreakWatchTowerOverlap.cpp">
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Private</Filter>
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Private\FortAthenaMutator_Daybreak.cpp">

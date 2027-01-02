@@ -511,9 +511,11 @@
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Public\FortCheatManager_ArsenicInterface.h" />
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Public\FortControllerComponent_ConsumePickups.h" />
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Public\DaybreakLevelExit.h" />
+    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Public\DaybreakPOIMarkerWatchTower.h" />
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Public\DaybreakPlayerComponent.h" />
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Public\DaybreakVehiclePartReplacementComponent.h" />
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Public\EnvQueryContext_Daybreak.h" />
+    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Public\EnvQueryTest_DaybreakWatchTowerOverlap.h" />
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Public\FortAthenaMutator_Daybreak.h" />
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Vendetta\Source\VendettaRuntime\Public\EnvQueryContext_VendettaLeadingPlayerLocation.h" />
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Vendetta\Source\VendettaRuntime\Public\FortAthenaMutator_Vendetta.h" />
@@ -1034,9 +1036,11 @@
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Private\FortCheatManager_ArsenicInterface.cpp" />
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Private\FortControllerComponent_ConsumePickups.cpp" />
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Private\DaybreakLevelExit.cpp" />
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Private\DaybreakPOIMarkerWatchTower.cpp" />
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Private\DaybreakPlayerComponent.cpp" />
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Private\DaybreakVehiclePartReplacementComponent.cpp" />
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Private\EnvQueryContext_Daybreak.cpp" />
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Private\EnvQueryTest_DaybreakWatchTowerOverlap.cpp" />
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Private\FortAthenaMutator_Daybreak.cpp" />
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Vendetta\Source\VendettaRuntime\Private\EnvQueryContext_VendettaLeadingPlayerLocation.cpp" />
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Vendetta\Source\VendettaRuntime\Private\FortAthenaMutator_Vendetta.cpp" />

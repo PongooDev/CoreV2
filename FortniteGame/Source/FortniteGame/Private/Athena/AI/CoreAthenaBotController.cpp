@@ -16942,6 +16942,16 @@ static void EscRide(UWorld* World, AFortPlayerControllerAthena* PA, AFortAthenaM
     static int32_t S = 0, Since = 0; static TWeakObjectPtr<AFortAthenaAIBotController> Mate; static FWeakObjectPtr Heli;
     AFortPlayerPawnAthena* const Pawn = SM1PawnOf(PA); AFortPlayerStateAthena* const SA = SM1StateOf(PA);
     if (!M || static_cast<uint8_t>(M->DaybreakPhase) != 2) return;
+    static bool bSpawned = false; if (!bSpawned && !M->GetGameplayActors(EDaybreakGameplayActorType::LevelExitVehicle).Num())
+    {
+        bSpawned = true; UClass* const HeliClass = FindObject<UClass>(reinterpret_cast<UObject*>(static_cast<intptr_t>(-1)), L"Daybreak_HoagieVehicle_Repairable_C"); int32_t N = 0;
+        for (AActor* const G : M->GetGameplayActors(EDaybreakGameplayActorType::LevelExitVehicleGuardNPC))
+        {
+            if (!HeliClass || N >= 4) break; FTransform At; At.Rotation = FTransform().Rotation; At.SetLocation(G->GetTransform().Translation + FVector(500.0f, 0.0f, 250.0f)); FActorSpawnParameters Info; Info.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+            if (AActor* const Own = World->SpawnActor(HeliClass, &At, Info)) { ++N; M->RegisterLevelExitVehicle(Own); }
+        }
+        SM1LOG("RIDE the probe places %d helicopters itself, class %d", N, HeliClass ? 1 : 0);
+    }
     TArray<AFortAthenaAIBotController*> Bots; for (AActor* const Actor : UGameplayStatics::GetAllActorsOfClass(World, AFortAthenaAIBotController::StaticClass())) { AFortAthenaAIBotController* const B = reinterpret_cast<AFortAthenaAIBotController*>(Actor); if (B->IsAnAthenaGameParticipant()) Bots.Add(B); }
     if (T % 40 == 0)
     {

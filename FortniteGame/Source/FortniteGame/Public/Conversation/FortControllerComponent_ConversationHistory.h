@@ -16,6 +16,6 @@ public:
     // Null where the build has none.
     static UFortControllerComponent_ConversationHistory* Get(const AFortPlayerController* Controller);
 
-    // Core's name: a talk with the character begins.
-    void OnConversationStarted(const FGameplayTag& Character, bool bFirstEver);
+    // Core's name: a talk with the character begins. True for their first of the match.
+    bool OnConversationStarted(const FGameplayTag& Character, bool bFirstEver);
 };

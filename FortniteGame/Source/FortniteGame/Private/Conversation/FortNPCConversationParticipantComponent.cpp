@@ -19,6 +19,7 @@
 #include "Player/FortControllerComponent_Collections.h"
 #include "Player/FortPlayerController.h"
 #include "Quests/FortQuestItemDefinition.h"
+#include "Quests/FortQuestManager.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "TimerManager.h"
@@ -254,14 +255,28 @@ void UFortNPCConversationParticipantComponent::OnConversationStarted(UConversati
     const UFortTandemCharacterData* const Character = CharacterData;
     AFortPlayerController* const Player = Character ? UFortConversationContextLibrary::GetParticipantPlayerController(FConversationContext::CreateServerContext(Conversation, nullptr)) : nullptr;
     UFortControllerComponent_Collections* const Collections = UFortControllerComponent_Collections::Get(Player);
+    bool bFirstThisMatch = false;
     if (UFortControllerComponent_ConversationHistory* const History = Player ? UFortControllerComponent_ConversationHistory::Get(Player) : nullptr)
     {
         // Best guess of who is known: the character collection of the player's profile.
-        History->OnConversationStarted(Character->GameplayTag, Collections && !Collections->HasMetCharacter(Character->GameplayTag));
+        bFirstThisMatch = History->OnConversationStarted(Character->GameplayTag, Collections && !Collections->HasMetCharacter(Character->GameplayTag));
     }
     if (Collections)
     {
         Collections->OnCharacterEncountered(Character->GameplayTag, GetOwner(), ECharacterEncounterType::GetConverstation());
+    }
+    // Best guess of the place, nothing in the builds sends it: quests (16.30's Neymar Jr) and the XP of a talk ask for the event,
+    // the XP of each character's first talk for the source tag.
+    if (UFortQuestManager* const QuestManager = Player ? Player->GetQuestManager(ESubGame::GetAthena()) : nullptr)
+    {
+        FGameplayTagContainer CharacterTags;
+        CharacterTags.AddTag(Character->GameplayTag);
+        FGameplayTagContainer SourceTags;
+        if (bFirstThisMatch)
+        {
+            SourceTags.AddTag(FGameplayTag{ FName(L"Conversation.FirstBetweenParticipantsThisMatch") });
+        }
+        QuestManager->SendNamedStatEvent(L"InitiatedNPCConversation", reinterpret_cast<UObject*>(GetOwner()), CharacterTags, SourceTags, 1, false);
     }
 #endif
 }

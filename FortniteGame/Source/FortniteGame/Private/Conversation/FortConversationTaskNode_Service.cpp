@@ -89,10 +89,11 @@ static bool ModifyCurrency(const AFortPlayerControllerAthena* Player, int32_t De
 }
 
 // The build keeps a native tag for each service (15.00 CL-14835335 0x2668250: Athena.Quests.TandemService.UpgradeWeapon,
-// SellItem, Hire, PlayerBounty, Intel, Duel) and no code that reads them, as the actions are stripped. The quests ask for a
-// ComplexCustom event with the service's tag among the source tags, and for a shotgun or a sniper rifle the upgraded
-// weapon's own tags with it. Best guess of the place: once the service is done.
-static void SendServiceStatEvent(const AFortPlayerControllerAthena* Player, const wchar_t* ServiceTag, const UFortItemDefinition* Item = nullptr)
+// SellItem, Hire, PlayerBounty, Intel, Duel) and no code that reads them, as the actions are stripped. A build's quests ask for
+// one of two events with the service's tag among the source tags, and for a shotgun or a sniper rifle the upgraded weapon's own
+// tags with it: ComplexCustom, or UsedNPCService (from 15.50's data on, with the character's tag as the target; the XP of the
+// first purchase, hire, upgrade and intel too). Best guess of the place: once the service is done.
+static void SendServiceStatEvent(const FConversationContext& Context, const AFortPlayerControllerAthena* Player, const wchar_t* ServiceTag, const UFortItemDefinition* Item = nullptr, const wchar_t* Type = L"UsedNPCService")
 {
     UFortQuestManager* const QuestManager = Player->GetQuestManager(ESubGame::GetAthena());
     if (!QuestManager)
@@ -105,6 +106,13 @@ static void SendServiceStatEvent(const AFortPlayerControllerAthena* Player, cons
         SourceTags.AppendTags(Item->GameplayTags);
     }
     SourceTags.AddTag(FGameplayTag{ FName(ServiceTag) });
+    FGameplayTagContainer CharacterTags;
+    const UFortNPCConversationParticipantComponent* const Component = UFortNPCConversationParticipantComponent::Get(Context);
+    if (const UFortTandemCharacterData* const Character = Component ? static_cast<UFortTandemCharacterData*>(Component->CharacterData) : nullptr)
+    {
+        CharacterTags.AddTag(Character->GameplayTag);
+    }
+    QuestManager->SendNamedStatEvent(Type, reinterpret_cast<UObject*>(UFortConversationContextLibrary::GetParticipantActorNPC(Context)), CharacterTags, SourceTags, 1, false);
     const FGameplayTagContainer NoTargetTags;
     bool QuestActive = false;
     bool QuestCompleted = false;
@@ -327,7 +335,7 @@ FConversationTaskResult UFortConversationTaskNode_SellItem::ExecuteTaskNode_Impl
             }
         }
     }
-    SendServiceStatEvent(Player, L"Athena.Quests.TandemService.SellItem");
+    SendServiceStatEvent(Context, Player, L"Athena.Quests.TandemService.SellItem");
     PlayExpensivePurchaseEmote(*Memory);
     return AdvanceConversation();
 }
@@ -374,7 +382,7 @@ FConversationTaskResult UFortConversationTaskNode_UpgradeItem::ExecuteTaskNode_I
         }
     }
     UE_LOG(LogFortConversation, Log, TEXT("%s has %s upgraded to %s for %d bars"), *Player->GetName(), *Weapon->GetName(), *Upgraded->GetName(), Price.GetValue());
-    SendServiceStatEvent(Player, L"Athena.Quests.TandemService.UpgradeWeapon", Upgraded);
+    SendServiceStatEvent(Context, Player, L"Athena.Quests.TandemService.UpgradeWeapon", Upgraded);
     return AdvanceConversation();
 }
 
@@ -396,7 +404,7 @@ FConversationTaskResult UFortConversationTaskNode_HireNPC::ExecuteTaskNode_Imple
     }
     ModifyCurrency(Player, -Price.GetValue());
     UE_LOG(LogFortConversation, Log, TEXT("%s hires %s for %d bars"), *Player->GetName(), *Character->GetName(), Price.GetValue());
-    SendServiceStatEvent(Player, L"Athena.Quests.TandemService.Hire");
+    SendServiceStatEvent(Context, Player, L"Athena.Quests.TandemService.Hire");
     return AdvanceConversation();
 }
 
@@ -489,7 +497,7 @@ FConversationTaskResult UFortConversationTaskNode_ApplyAbility::ExecuteTaskNode_
     const FGameplayTag ServiceTag = ServiceGameplayTag;
     if (ServiceTag.IsValid())
     {
-        SendServiceStatEvent(Player, *ServiceTag.TagName.ToString());
+        SendServiceStatEvent(Context, Player, *ServiceTag.TagName.ToString());
     }
     return AdvanceConversation();
 }
@@ -511,7 +519,7 @@ FConversationTaskResult UFortConversationTaskNode_ShowFutureStormCircle::Execute
     }
     ModifyCurrency(Player, -Price.GetValue());
     UE_LOG(LogFortConversation, Log, TEXT("%s buys the storm circle after the next for %d bars"), *Player->GetName(), Price.GetValue());
-    SendServiceStatEvent(Player, L"Athena.Quests.TandemService.ShowFutureStormCircle");
+    SendServiceStatEvent(Context, Player, L"Athena.Quests.TandemService.ShowFutureStormCircle");
     return AdvanceConversation();
 }
 
@@ -585,7 +593,7 @@ FConversationTaskResult UFortConversationTaskNode_GiveGift::ExecuteTaskNode_Impl
         }
         PlayerConversation->ClientReceiveConversationGiftUINotification(ItemDefinitionPath, Count);
     }
-    SendServiceStatEvent(Player, *GiftTag.TagName.ToString());
+    SendServiceStatEvent(Context, Player, *GiftTag.TagName.ToString(), nullptr, L"ReceivedNPCGift");
     return AdvanceConversation();
 }
 
@@ -651,7 +659,7 @@ FConversationTaskResult UFortConversationTaskNode_DuelNPC::ExecuteTaskNode_Imple
     {
         ObserveDuel(Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(Challenger)), Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(Character)), DuelObserverAbility.LoadSynchronous());
     }
-    SendServiceStatEvent(Player, L"Athena.Quests.TandemService.Duel");
+    SendServiceStatEvent(Context, Player, L"Athena.Quests.TandemService.Duel");
     return AdvanceConversation();
 }
 
@@ -781,7 +789,7 @@ FConversationTaskResult UFortConversationTaskNode_FindActorByClass::ExecuteTaskN
         Places += FString::Printf(TEXT("%s%s %.0f m away"), Places.IsEmpty() ? TEXT("") : TEXT(", "), *GetNameSafe(reinterpret_cast<UObject*>(Actor)), Distance / 100.0f);
     }
     UE_LOG(LogFortConversation, Log, TEXT("%s learns of %d places for %d bars: %s"), *Player->GetName(), FoundActors.Num(), Price, *Places);
-    SendServiceStatEvent(Player, L"Athena.Quests.TandemService.Intel");
+    SendServiceStatEvent(Context, Player, L"Athena.Quests.TandemService.Intel");
     return AdvanceConversation();
 }
 
@@ -809,6 +817,6 @@ FConversationTaskResult UFortConversationTaskNode_GrantPlayerBounty::ExecuteTask
         return ReturnToCurrentClientChoice();
     }
     ModifyCurrency(Player, -BountyPrice.GetValue());
-    SendServiceStatEvent(Player, L"Athena.Quests.TandemService.PlayerBounty");
+    SendServiceStatEvent(Context, Player, L"Athena.Quests.TandemService.PlayerBounty");
     return AdvanceConversation();
 }

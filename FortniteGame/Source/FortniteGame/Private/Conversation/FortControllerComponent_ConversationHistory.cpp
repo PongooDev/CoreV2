@@ -39,7 +39,7 @@ static ptrdiff_t FindHistoryMember(const wchar_t* RequirementClass, uint8_t Rex,
 }
 
 // Best guess: the count is for the match and by the character's tag, the flag for the talk that begins.
-void UFortControllerComponent_ConversationHistory::OnConversationStarted(const FGameplayTag& Character, bool bFirstEver)
+bool UFortControllerComponent_ConversationHistory::OnConversationStarted(const FGameplayTag& Character, bool bFirstEver)
 {
 #if WITH_SERVER_CODE
     // 16.00 (CL-15685441): mov al, [rax + 100h] in 0x4566D50, and lea rcx, [rax + 0B0h] in 0x4566620, a TMap<FGameplayTag, uint16>.
@@ -48,7 +48,7 @@ void UFortControllerComponent_ConversationHistory::OnConversationStarted(const F
     if (FirstEverOffset < 0)
     {
         UE_LOG(LogFortConversation, Warning, TEXT("Finder: the conversation history's first talk flag wasn't found, characters greet everybody as they know them"));
-        return;
+        return false;
     }
     *(reinterpret_cast<bool*>(this) + FirstEverOffset) = bFirstEver;
     if (MatchCountsOffset >= 0 && MatchCountsOffset + static_cast<ptrdiff_t>(sizeof(TMap<FGameplayTag, uint16_t>)) <= FirstEverOffset)
@@ -56,6 +56,8 @@ void UFortControllerComponent_ConversationHistory::OnConversationStarted(const F
         uint16_t& Count = reinterpret_cast<TMap<FGameplayTag, uint16_t>*>(reinterpret_cast<uint8_t*>(this) + MatchCountsOffset)->FindOrAdd(Character);
         ++Count;
         UE_LOG(LogFortConversation, Log, TEXT("%s talks to %s: %d this match%s"), *GetOwner()->GetName(), *Character.TagName.ToString(), static_cast<int32_t>(Count), bFirstEver ? TEXT(", the first ever") : TEXT(""));
+        return Count == 1;
     }
 #endif
+    return false;
 }

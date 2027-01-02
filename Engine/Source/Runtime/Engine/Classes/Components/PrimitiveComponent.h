@@ -20,6 +20,7 @@ public:
     DefineUFunction(SetNotifyRigidBodyCollision)
     DefineUFunction(SetPhysicsAngularVelocityInRadians)
     DefineUFunction(GetCollisionEnabled)
+    DefineUFunction(SetCollisionEnabled)
     DefineUFunction(GetCollisionResponseToChannel)
     DefineUFunction(GetCollisionProfileName)
     DefineUFunction(GetPhysicsLinearVelocity)
@@ -38,6 +39,7 @@ public:
     void SetPhysicsAngularVelocityInRadians(const FVector& NewAngVel, bool bAddToCurrent = false, FName BoneName = FName());
     // ECollisionEnabled::Type (0 NoCollision). Callers gate on FindStaticFunction_GetCollisionEnabled.
     uint8_t GetCollisionEnabled() const;
+    void SetCollisionEnabled(uint8_t NewType);
     // ECollisionResponse (0 ignore, 1 overlap, 2 block) to an ECollisionChannel (2 Pawn). Callers gate on
     // FindStaticFunction_GetCollisionResponseToChannel.
     uint8_t GetCollisionResponseToChannel(uint8_t Channel) const;

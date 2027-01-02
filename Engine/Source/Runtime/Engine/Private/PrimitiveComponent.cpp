@@ -38,6 +38,13 @@ bool UPrimitiveComponent::IsOverlappingActor(const AActor* Other) const
     return Params.Call(const_cast<UPrimitiveComponent*>(this)) && Params.Take<bool>(L"ReturnValue");
 }
 
+void UPrimitiveComponent::SetCollisionEnabled(uint8_t NewType)
+{
+    Reflection::FParams Params(StaticFunction_SetCollisionEnabled());
+    Params.Set(L"NewType", NewType);
+    Params.Call(this);
+}
+
 void UPrimitiveComponent::SetSimulatePhysics(bool bSimulate)
 {
     Reflection::FParams Params(StaticFunction_SetSimulatePhysics());

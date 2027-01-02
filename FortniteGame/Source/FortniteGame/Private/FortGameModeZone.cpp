@@ -80,6 +80,7 @@
 #include "UObject/UObjectIterator.h"
 #if WITH_SERVER_CODE
 #include "FortAthenaMutator_ArsenicCore.h"
+#include "FortAthenaMutator_Daybreak.h"
 #include "FortAthenaMutator_Bodyguard.h"
 #include "FortAthenaMutator_Rebirth.h"
 #include "FortAthenaMutator_Vendetta.h"
@@ -899,6 +900,7 @@ APlayerController* AFortGameModeZone::Login(UPlayer* NewPlayer, ENetRole InRemot
         AFortAthenaMutator_Nitrogen::HandleInitNewPlayerForAll(FortPlayerController);
         AFortAthenaMutator_Titanium::HandleInitNewPlayerForAll(FortPlayerController);
         AFortAthenaMutator_ArsenicCore::HandleInitNewPlayerForAll(FortPlayerController);
+        AFortAthenaMutator_Daybreak::HandleInitNewPlayerForAll(FortPlayerController);
         AFortAthenaMutator_Vendetta::HandleInitNewPlayerForAll(FortPlayerController);
         AFortAthenaMutator_Bodyguard::HandleInitNewPlayerForAll(FortPlayerController);
         AFortAthenaMutator_Rebirth::HandleInitNewPlayerForAll(FortPlayerController);

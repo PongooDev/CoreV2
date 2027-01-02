@@ -3,6 +3,7 @@
 #include "Athena/FortGameModeAthena.h"
 #include "Containers/Map.h"
 #include "Finder.h"
+#include "FortAthenaMutator_Daybreak.h"
 #include "FortAthenaMutator_Rebirth.h"
 #include "Hooks.h"
 #include "Kismet/GameplayStatics.h"
@@ -36,6 +37,10 @@ void AFortAthenaMutator_GameModeBase::OnAllAdditionalPlaylistLevelsVisible()
     if (AFortAthenaMutator_Rebirth* const Rebirth = AFortAthenaMutator_Rebirth::IsAvailable() ? Cast<AFortAthenaMutator_Rebirth>(reinterpret_cast<UObject*>(this)) : nullptr)
     {
         Rebirth->SetupMutatorDependencies();
+    }
+    if (AFortAthenaMutator_Daybreak* const Daybreak = AFortAthenaMutator_Daybreak::IsAvailable() ? Cast<AFortAthenaMutator_Daybreak>(reinterpret_cast<UObject*>(this)) : nullptr)
+    {
+        Daybreak->OnPlaylistLevelsVisible();
     }
     bMutatorInitialized = 1;
     AFortGameModeAthena* const GameMode = AFortGameModeAthena::GetCurrent(this);

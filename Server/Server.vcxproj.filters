@@ -574,6 +574,21 @@
     <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Public">
       <UniqueIdentifier>{525da13f-3b9f-4cc7-90c3-ae076d719f3d}</UniqueIdentifier>
     </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\Daybreak">
+      <UniqueIdentifier>{3de7e740-d2fa-4ed4-b877-f997f367c447}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source">
+      <UniqueIdentifier>{16ef5d6c-2597-460e-b063-015d7cf6b964}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime">
+      <UniqueIdentifier>{8220e0b4-9c67-4690-84c8-d5c284981675}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Private">
+      <UniqueIdentifier>{f45409e2-d40f-4a17-b77a-c40e158fce38}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Public">
+      <UniqueIdentifier>{537a3eba-0876-4405-8f0f-06cd77c875c1}</UniqueIdentifier>
+    </Filter>
     <Filter Include="FortniteGame\Plugins\GameFeatures\LTM\Nitrogen">
       <UniqueIdentifier>{207cda37-36fb-4c86-a06b-118e30e90fb5}</UniqueIdentifier>
     </Filter>
@@ -2142,6 +2157,21 @@
     </ClInclude>
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Public\FortControllerComponent_ConsumePickups.h">
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Public\DaybreakLevelExit.h">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Public\DaybreakPlayerComponent.h">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Public\DaybreakVehiclePartReplacementComponent.h">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Public\EnvQueryContext_Daybreak.h">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Public\FortAthenaMutator_Daybreak.h">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Public</Filter>
     </ClInclude>
     <ClInclude Include="..\FortniteGame\Plugins\GameFeatures\LTM\Nitrogen\Source\NitrogenRuntime\Public\FortAthenaMutator_Nitrogen.h">
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\Nitrogen\Source\NitrogenRuntime\Public</Filter>
@@ -3850,6 +3880,21 @@
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Private\FortControllerComponent_ConsumePickups.cpp">
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\ArsenicCore\Source\ArsenicCoreRuntime\Private</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Private\DaybreakLevelExit.cpp">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Private</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Private\DaybreakPlayerComponent.cpp">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Private</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Private\DaybreakVehiclePartReplacementComponent.cpp">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Private</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Private\EnvQueryContext_Daybreak.cpp">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Private</Filter>
+    </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Private\FortAthenaMutator_Daybreak.cpp">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Private</Filter>
     </ClCompile>
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Nitrogen\Source\NitrogenRuntime\Private\FortAthenaMutator_Nitrogen.cpp">
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\Nitrogen\Source\NitrogenRuntime\Private</Filter>

@@ -143,6 +143,7 @@
 #if WITH_SERVER_CODE
 #include "FortAthenaMutator_Bodyguard.h"
 #include "FortAthenaMutator_CobaltHighTower.h"
+#include "FortAthenaMutator_Daybreak.h"
 #endif
 
 #if WITH_SERVER_CODE
@@ -2229,12 +2230,18 @@ static void CheckMatchResults(AFortGameModeAthena* GameMode, FMatchResults& Resu
         UpdateMatchAccolades(Player, AthenaState);
     }
 
-    // The team's place, for its players who left before it was out.
+    // The team's place, for its players who left before it was out. Impossible Escape has no team's place: who escapes wins, and the others
+    // play on.
+#if WITH_SERVER_CODE
+    const bool bTeamPlaces = AFortAthenaMutator_Daybreak::GetCurrent() == nullptr;
+#else
+    const bool bTeamPlaces = true;
+#endif
     for (auto& [AccountId, Player] : Results.Players)
     {
         for (const auto& [OtherId, Other] : Results.Players)
         {
-            if (Player.Place == 0 && Other.Place > 0 && Other.Team == Player.Team)
+            if (bTeamPlaces && Player.Place == 0 && Other.Place > 0 && Other.Team == Player.Team)
             {
                 Player.Place = Other.Place;
             }

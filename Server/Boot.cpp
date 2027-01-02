@@ -37,6 +37,7 @@
 #include "Athena/Mutators/FortAthenaMutator_ItemPromotion.h"
 #include "FortAthenaMutator_Hydrogen.h"
 #include "FortAthenaMutator_ArsenicCore.h"
+#include "FortAthenaMutator_Daybreak.h"
 #include "FortCheatManager_ArsenicInterface.h"
 #include "FortAthenaMutator_Vendetta.h"
 #include "FortCheatManager_Vendetta.h"
@@ -673,6 +674,7 @@ static void InstallHooks()
             // 15.50's Mando's Bounty: its hunters, which come with the storm's circles (stripped; 15.30 has them).
             AFortAthenaMutator_SafeZoneStateBasedActorSpawner::HookVTables();
             AFortAthenaMutator_ArsenicCore::HookVTables();
+            AFortAthenaMutator_Daybreak::HookVTables();
             // 14.10's Marvel Knockout: the rounds and each round's powers (stripped).
             AFortAthenaMutator_CobaltHighTower::HookVTables();
             AFortAthenaMutator_InventoryOverride_CobaltHighTower::HookVTables();

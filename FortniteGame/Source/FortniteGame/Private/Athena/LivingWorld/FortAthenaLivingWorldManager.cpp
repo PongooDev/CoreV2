@@ -85,6 +85,8 @@ struct FLivingWorldGeneration
     TArray<FWeakObjectPtr> GroundVolumes;
     int32_t GroundVolumesPhase = 0;
     bool bNavigationGenerationFinished = false;
+    // IsIslandNavigationPending at the last pass.
+    bool bIslandNavigationPending = false;
     // Why an event didn't come (ELivingWorldRefusal's bits), so that the log has each reason once.
     TMap<const FFortAthenaLivingWorldEvent*, int32_t> Refusals;
     bool bSpawnerDataReported = false;
@@ -795,7 +797,27 @@ void UFortAthenaLivingWorldManager::OnNavigationGenerationFinished()
 bool UFortAthenaLivingWorldManager::IsIslandNavigationPending()
 {
 #if WITH_SERVER_CODE
-    return IsGenerating() && !Generation().bNavigationGenerationFinished && GetSafeZonePhase() <= 0;
+    if (!IsGenerating() || Generation().bNavigationGenerationFinished)
+    {
+        return false;
+    }
+    if (GetSafeZonePhase() <= 0)
+    {
+        return true;
+    }
+    // A match without a warmup (16.00's Battle Lab) is in storm circle 1 seconds after its first tile, and all its wildlife
+    // came to the 50 points of that start: 18 frogs on one. After a warmup and a bus half of the tiles are there by then.
+    FBox Area;
+    for (const FWeakObjectPtr& GroundVolume : Generation().GroundVolumes)
+    {
+        const AFortAthenaLivingWorldVolume* const Volume = Cast<AFortAthenaLivingWorldVolume>(GroundVolume.Get());
+        if (Volume && Volume->GetBrushComponent())
+        {
+            const FBoxSphereBounds Bounds = Volume->GetBrushComponent()->GetBounds();
+            Area += FBox(Bounds.Origin - Bounds.BoxExtent, Bounds.Origin + Bounds.BoxExtent);
+        }
+    }
+    return UAthenaNavSystem::GetPlayerBotTilesShare(GetOwner()->GetWorld(), Area) < 0.5f;
 #else
     return false;
 #endif
@@ -831,7 +853,11 @@ void UFortAthenaLivingWorldManager::GenerateEvents()
     }
     // A first match on a PC builds the island for longer than 14.10's ground events wait, which is until the first storm
     // circle (0 tiles as the playlist loads, 34214 as the bus starts): until it is built each circle is another try.
-    if (!Generation().bNavigationGenerationFinished && GetSafeZonePhase() > Generation().GroundVolumesPhase)
+    // So is the pass by which enough of it is built.
+    const bool bWasPending = Generation().bIslandNavigationPending;
+    Generation().bIslandNavigationPending = IsIslandNavigationPending();
+    if (!Generation().bNavigationGenerationFinished
+        && (GetSafeZonePhase() > Generation().GroundVolumesPhase || (bWasPending && !Generation().bIslandNavigationPending)))
     {
         Generation().GroundVolumesPhase = GetSafeZonePhase();
         SearchGroundVolumes(true);

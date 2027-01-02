@@ -3921,6 +3921,32 @@ bool UAthenaNavSystem::IsBuildingPlayerBotTilesAt(UWorld* World, const FVector& 
     return false;
 }
 
+float UAthenaNavSystem::GetPlayerBotTilesShare(UWorld* World, const FBox& Area)
+{
+    const FIslandTiles& Island = IslandTiles;
+    ANavigationData* const NavData = World ? PlayerBotNavData(World->GetNavigationSystem()) : nullptr;
+    if (!NavData || !Area.IsValid || Island.NavData.Get() != reinterpret_cast<UObject*>(NavData))
+    {
+        return 1.0f;
+    }
+    // Recast's X and Y are the world's, negated.
+    const int32_t MinX = FMath::Max(FMath::FloorToInt((-Area.Max.X - Island.Params.Orig[0]) / Island.Params.TileWidth) - Island.MinX, 0);
+    const int32_t MinY = FMath::Max(FMath::FloorToInt((-Area.Max.Y - Island.Params.Orig[2]) / Island.Params.TileHeight) - Island.MinY, 0);
+    const int32_t MaxX = FMath::Min(FMath::FloorToInt((-Area.Min.X - Island.Params.Orig[0]) / Island.Params.TileWidth) - Island.MinX, Island.NumX - 1);
+    const int32_t MaxY = FMath::Min(FMath::FloorToInt((-Area.Min.Y - Island.Params.Orig[2]) / Island.Params.TileHeight) - Island.MinY, Island.NumY - 1);
+    int32_t Tiles = 0;
+    int32_t Asked = 0;
+    for (int32_t Y = MinY; Y <= MaxY; ++Y)
+    {
+        for (int32_t X = MinX; X <= MaxX; ++X)
+        {
+            ++Tiles;
+            Asked += Island.Tiles[Y * Island.NumX + X] != EIslandTile::Missing ? 1 : 0;
+        }
+    }
+    return Tiles > 0 ? static_cast<float>(Asked) / static_cast<float>(Tiles) : 1.0f;
+}
+
 static void RegisterNavigationInvokerIn(TArray<FWeakObjectPtr>& Pawns, AActor* Pawn)
 {
 #if WITH_SERVER_CODE

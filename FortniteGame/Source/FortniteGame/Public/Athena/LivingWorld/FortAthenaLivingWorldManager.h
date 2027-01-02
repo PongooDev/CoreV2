@@ -253,8 +253,8 @@ public:
     void HandleVolumeBeganPlay();
     // The island's navmesh is built (AthenaNavSystem.cpp).
     void OnNavigationGenerationFinished();
-    // Whether an area's search may still find only a part of the island's navmesh: until it is built, at most until the first
-    // storm circle.
+    // Whether an area's search may still find only a part of the island's navmesh: before the first storm
+    // circle until it is built, after that until half of the areas' tiles are.
     bool IsIslandNavigationPending();
     // Whether its events are on: from then on a path's own OnCurrentPlaylistLoaded adds it (Initialize took the ones before).
     bool IsGenerating() const;

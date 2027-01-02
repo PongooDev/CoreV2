@@ -79,9 +79,18 @@ static void HookInlinedQueueUserToSpawn()
 {
     static constexpr int32_t Walk[] = { 0x84, 0xC0, 0x74, -1, 0x48, 0x8B, 0x5D, -1, 0xEB, -1, 0xE8, -1, -1, -1, -1, 0x4C, 0x8B, 0x03, 0x48, 0x8B, 0xD0, 0x48, 0x8B, 0xCB, 0x41, 0xFF, 0x90, -1, -1, 0x00, 0x00,
         0x48, 0x85, 0xC0, 0x75, -1, 0x48, 0x8B, 0x9B, -1, -1, 0x00, 0x00, 0x48, 0x85, 0xDB, 0x74, -1, 0xE8, -1, -1, -1, -1, 0x48, 0x8B, 0x4B, 0x10, 0x48, 0x8B, 0xD0, 0xE8 };
-    const uintptr_t Found = Finder::HasColdPieces() ? Finder::FindBytes(Finder::TextBegin(), Finder::TextEnd(), Walk, std::size(Walk)) : 0;
+    // 16.40 (CL-16218553 0x45F18DC, its call 0x45F18D7) keeps the class it looks for: mov [rsp+40h], rax before the virtual call.
+    static constexpr int32_t WalkKeepsClass[] = { 0x84, 0xC0, 0x74, -1, 0x48, 0x8B, 0x5D, -1, 0xEB, -1, 0xE8, -1, -1, -1, -1, 0x4C, 0x8B, 0x03, 0x48, 0x8B, 0xD0, 0x48, 0x8B, 0xCB, 0x48, 0x89, 0x44, 0x24, -1,
+        0x41, 0xFF, 0x90, -1, -1, 0x00, 0x00, 0x48, 0x85, 0xC0, 0x75, -1, 0x48, 0x8B, 0x9B, -1, -1, 0x00, 0x00, 0x48, 0x85, 0xDB, 0x74, -1, 0xE8, -1, -1, -1, -1, 0x48, 0x8B, 0x4B, 0x10, 0x48, 0x8B, 0xD0, 0xE8 };
+    uintptr_t Found = Finder::HasColdPieces() ? Finder::FindBytes(Finder::TextBegin(), Finder::TextEnd(), Walk, std::size(Walk)) : 0;
+    bool bOnly = Found && !Finder::FindBytes(Found + 1, Finder::TextEnd(), Walk, std::size(Walk));
+    if (!Found && Finder::HasColdPieces())
+    {
+        Found = Finder::FindBytes(Finder::TextBegin(), Finder::TextEnd(), WalkKeepsClass, std::size(WalkKeepsClass));
+        bOnly = Found && !Finder::FindBytes(Found + 1, Finder::TextEnd(), WalkKeepsClass, std::size(WalkKeepsClass));
+    }
     uint8_t* const Call = reinterpret_cast<uint8_t*>(Found - 5);
-    if (!Found || *Call != 0xE8 || Finder::FindBytes(Found + 1, Finder::TextEnd(), Walk, std::size(Walk)))
+    if (!bOnly || *Call != 0xE8)
     {
         UE_LOG(LogPlayspaceLibrary, Log, TEXT("Finder: UPlayspaceLibrary::QueueUserToSpawn not found as a stripped function (14.10 has none)"));
         return;

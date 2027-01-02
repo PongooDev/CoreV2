@@ -16963,7 +16963,7 @@ static void WPTick(UWorld* World)
         if (!M || static_cast<uint8_t>(M->DaybreakPhase) != 2 || !Pawn) return;
         if (++Shots < 40) return;
         if (UDaybreakPlayerComponent* const C = Squads == 0 ? UDaybreakPlayerComponent::FindFor(reinterpret_cast<AController*>(PA)) : nullptr) { SM1LOG("DB intro: fail-safe timer %d", C->IntroEndFailSafeTimerHandle.IsValid() ? 1 : 0); SM1Rpc(reinterpret_cast<UObject*>(C), L"ServerOnIntroFinished", NCAny); SM1LOG("DB intro finished: fail-safe timer %d", C->IntroEndFailSafeTimerHandle.IsValid() ? 1 : 0); }
-        DBSquads(World, PA, PB, Squads); Next = T + 4; if (++Squads > 5) { Step = 10; Shots = 0; } return;
+        DBSquads(World, PA, PB, Squads); Next = T + 4; if (++Squads > 5) { Step = 99; Shots = 0; } return;
     case 0:
         if (T < 10 || !GameState->GetCurrentPlaylist() || (AFortGameStateAthena::HasPlaylistDataLoadState() && !GameState->bPlaylistDataIsLoaded)) return;
         { const wchar_t* const Found = wcsstr(GetCommandLineW(), A.Option); A.Id = Found ? FString(Found + wcslen(A.Option)).Left(32) : FString(); SM1Login(World, GameMode, A); } Step = 1; Next = T + 6; return;

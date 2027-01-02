@@ -23565,6 +23565,7 @@ static constexpr int32_t SourceTagsFrame = -4;
 static constexpr int32_t ObjectStack = -5;
 static constexpr int32_t ObjectFrame = -6;
 static constexpr int32_t FlagFrame = -7;
+static constexpr int32_t SourceTagsStack = -8;
 
 static bool MatchSender(uintptr_t Address, const std::vector<int32_t>& Pattern, Finder::FInlinedStatEventSite& Out)
 {
@@ -23584,8 +23585,8 @@ static bool MatchSender(uintptr_t Address, const std::vector<int32_t>& Pattern, 
         const int32_t Kind = Pattern[Index];
         if (Kind < AnyByte)
         {
-            Finder::FSenderLocal& Local = Kind == TargetTagsFrame || Kind == TargetTagsStack ? Out.TargetTags : Kind == SourceTagsFrame ? Out.SourceTags : Kind == FlagFrame ? Out.Flag : Out.Object;
-            Local = { true, Kind != TargetTagsStack && Kind != ObjectStack, static_cast<int8_t>(Byte(Address + Index)) };
+            Finder::FSenderLocal& Local = Kind == TargetTagsFrame || Kind == TargetTagsStack ? Out.TargetTags : Kind == SourceTagsFrame || Kind == SourceTagsStack ? Out.SourceTags : Kind == FlagFrame ? Out.Flag : Out.Object;
+            Local = { true, Kind != TargetTagsStack && Kind != SourceTagsStack && Kind != ObjectStack, static_cast<int8_t>(Byte(Address + Index)) };
         }
     }
     return true;
@@ -23623,6 +23624,20 @@ static size_t FreedLocal(uintptr_t Address, uintptr_t& Free, Finder::FSenderLoca
     return Load + 10;
 }
 
+// 16.30 (CL-16163563) frees most of them in ~FGameplayTagContainer (0xE628C8): lea rcx, [local]; call. Its length, or 0. Without a
+// Destructor any callee counts, which is given back.
+static size_t DestroyedLocal(uintptr_t Address, uintptr_t& Destructor, Finder::FSenderLocal& Out)
+{
+    const size_t Load = Finder::HasColdPieces() ? DecodeLocal(Address, 0x48, 0x8D, 1, Out) : 0;
+    const uintptr_t Target = Load && Byte(Address + Load) == 0xE8 ? Finder::RelativeTarget(Address + Load, 1, 5) : 0;
+    if (!Target || (Destructor && Target != Destructor))
+    {
+        return 0;
+    }
+    Destructor = Target;
+    return Load + 5;
+}
+
 // 16.00 (CL-15685441): SendStatEventWithTags' typed wrapper is inlined into nothing and the shared empty function is called for
 // none of the events. What a sender did for the event is still there: the quest manager, GetSourceAndContextTags' native
 // (0x4A16FE4) or the game state's getter for the context tags (0x4A14150), and the tag containers' frees, the first of which
@@ -23645,6 +23660,8 @@ static bool ResolveInlinedStatEvents(uintptr_t SourceAndContextTags)
         int32_t TargetFree = -1;
         // The register (its number) the target object is in, where it isn't the one 16.00's sender has it in.
         int32_t TargetRegister = -1;
+        // The same for its event or flag.
+        int32_t FlagRegister = -1;
     };
     constexpr int32_t A = AnyByte;
     static const FSender Tagged[] =
@@ -23716,6 +23733,18 @@ static bool ResolveInlinedStatEvents(uintptr_t SourceAndContextTags)
             { 0x40, 0x38, 0x7D, FlagFrame, 0x74, A, 0xE8, A, A, A, A, 0x48, 0x8D, 0x4D, TargetTagsFrame, 0x48, 0x8D, 0x90, A, A, A, A, 0xE8 }, {} },
         { ESender::WeakSpot, L"a weak spot's ComplexCustom", EPlace::Context, {},
             { 0x48, 0x8D, 0x8F, A, A, A, A, 0x48, 0x8B, 0x01, 0x48, 0x8D, 0x54, 0x24, TargetTagsStack, 0xFF, 0x50, 0x10 }, {}, -1, 7 },
+        // 16.30 (CL-16163563): Land 0x17FEA70 at 0x17FEE33, how it landed r12b; LauncherInteract 0x463BB00 at 0x463BD7D, the launcher r15;
+        // DownOrElim 0x467F640; Interact 0x487F1AC at 0x487F4F9.
+        { ESender::Land, L"Land and Visit", EPlace::Context, { 0x4C, 0x8D, 0x45, A, 0x48, 0x8B, 0xCE, 0x48, 0x8D, 0x55, A },
+            { 0x48, 0x8B, 0xCF, 0xE8, A, A, A, A, 0x48, 0x8B, 0xC8, 0xE8, A, A, A, A, 0x48, 0x8B, 0xF0 }, {}, -1, -1, 12 },
+        { ESender::LauncherInteract, L"a launcher's Interact", EPlace::First,
+            { 0x49, 0x8D, 0x8F, A, A, A, A, 0x45, 0x33, 0xC9, 0x48, 0x8B, 0x01, 0x4C, 0x8D, 0x44, 0x24, A, 0x48, 0x8D, 0x54, 0x24, TargetTagsStack, 0xFF, 0x50, A, 0x4C, 0x8D, 0x45, A,
+                0x48, 0x8B, 0xCB, 0x48, 0x8D, 0x54, 0x24, A },
+            { 0x49, 0x8B, 0xCF, 0xE8 }, {}, -1, 15 },
+        { ESender::DownOrElim, L"DownOrElim", EPlace::Context,
+            { 0x48, 0x8D, 0x8F, A, A, A, A, 0x48, 0x8B, 0x01, 0x48, 0x8D, 0x55, TargetTagsFrame, 0xFF, 0x50, 0x10, 0x4C, 0x8D, 0x45, A, 0x49, 0x8B, 0xCF, 0x48, 0x8D, 0x54, 0x24, A },
+            { 0x41, 0xB0, 0x01, 0x48, 0x8D, 0x54, 0x24, A, 0x48, 0x8B, 0xCB, 0xE8 }, {} },
+        { ESender::Interact, L"Interact", EPlace::Call, { 0x4C, 0x8D, 0x44, 0x24, A, 0x48, 0x8B, 0xC8, 0x48, 0x8D, 0x54, 0x24, A }, { 0x48, 0x8B, 0xCF, 0xE8 }, {} },
     };
     // The rest get the context tags alone; the source's and the target's are the ones the score event after them is given (15.50
     // gives the quest manager the same): AFortGameModeZone::Killed, 0x4674590 at 0x4674BC8 (the controller rsi, the pawn rdi, the
@@ -23737,6 +23766,20 @@ static bool ResolveInlinedStatEvents(uintptr_t SourceAndContextTags)
     static const FSender ScoreBuildingEventLater = { ESender::ScoreBuildingEvent, L"ScoreBuildingEvent's", EPlace::First, {}, { 0x48, 0x8B, 0x4D, A },
         { 0x48, 0x8B, 0x07, 0xB2, 0x02, 0x48, 0x8B, 0xCF, 0xFF, 0x90, A, A, 0x00, 0x00, 0x48, 0x85, 0xC0, 0x74, A, 0x48, 0x8D, 0x4D, SourceTagsFrame, 0xC7, 0x44, 0x24, 0x30, 0x01, 0x00, 0x00, 0x00,
             0x48, 0x89, 0x4C, 0x24, 0x20, 0x4C, 0x8D, 0x4D, TargetTagsFrame, 0x48, 0x8B, 0xC8, 0x4C, 0x8B, 0xC6, 0x41, 0x8A, 0xD7, 0xE8 }, -1, 6 };
+    // 16.30 (CL-16163563), each right after the getter's call: Killed 0x4980508 at 0x4980ADE and 0x4980DCA, ScoreBuildingEvent 0x4609DE4
+    // at 0x4609FBA, the building rsi, the event r14b.
+    static const FSender ContextOnlyDestroyed[] =
+    {
+        { ESender::KillContribution, L"KillContribution", EPlace::First, {}, { 0x48, 0x8D, 0x4D, A },
+            { 0x48, 0x8B, 0x06, 0xB2, 0x02, 0x48, 0x8B, 0xCE, 0xFF, 0x90, A, A, 0x00, 0x00, 0x48, 0x85, 0xC0, 0x74, A, 0x49, 0x8B, 0x14, 0x24, 0x4D, 0x8D, 0x85, A, A, 0x00, 0x00,
+                0x4C, 0x89, 0x44, 0x24, 0x30, 0x48, 0x8D, 0x4D, TargetTagsFrame, 0x48, 0x83, 0xC2, 0x08, 0x4C, 0x8B, 0xCE, 0x49, 0x03, 0xD6, 0x4C, 0x8B, 0xC7, 0x48, 0x89, 0x54, 0x24, 0x28, 0xB2, 0x02 } },
+        { ESender::Kill, L"Kill", EPlace::First, {}, { 0x48, 0x8D, 0x4D, A },
+            { 0x48, 0x8B, 0x4C, 0x24, ObjectStack, 0xB2, 0x02, 0x48, 0x8B, 0x01, 0xFF, 0x90, A, A, 0x00, 0x00, 0x48, 0x85, 0xC0, 0x74, A, 0x4C, 0x8B, 0x4C, 0x24, A, 0x49, 0x8D, 0x8D, A, A, 0x00, 0x00,
+                0x48, 0x89, 0x4C, 0x24, 0x30, 0x4C, 0x8B, 0xC7, 0x48, 0x8D, 0x4C, 0x24, SourceTagsStack, 0x33, 0xD2, 0x48, 0x89, 0x4C, 0x24, 0x28, 0x48, 0x8D, 0x4D, TargetTagsFrame, 0x48, 0x89, 0x4C, 0x24, 0x20 } },
+        { ESender::ScoreBuildingEvent, L"ScoreBuildingEvent's", EPlace::First, {}, { 0x48, 0x8D, 0x4D, A },
+            { 0x48, 0x8B, 0x07, 0xB2, 0x02, 0x48, 0x8B, 0xCF, 0xFF, 0x90, A, A, 0x00, 0x00, 0x48, 0x85, 0xC0, 0x74, A, 0x48, 0x8D, 0x4D, SourceTagsFrame, 0xC7, 0x44, 0x24, 0x30, 0x01, 0x00, 0x00, 0x00,
+                0x48, 0x89, 0x4C, 0x24, 0x20, 0x4C, 0x8D, 0x4D, TargetTagsFrame, 0x48, 0x8B, 0xC8, 0x4C, 0x8B, 0xC6, 0x41, 0x8A, 0xD6, 0xE8 }, -1, 6, 14 },
+    };
     // ScoreTeamEvent, 0x4675524 at 0x46756D0 (15.50 0x292BAE0): it gathers nothing, and its score event is right before the frees.
     // The member's controller rdi, the target r12, the event bl.
     static const FSender TeamEvent = { ESender::ScoreTeamEvent, L"ScoreTeamEvent's", EPlace::First,
@@ -23748,6 +23791,7 @@ static bool ResolveInlinedStatEvents(uintptr_t SourceAndContextTags)
     uintptr_t ContextTags = 0;
     uintptr_t ScoreEvent = 0;
     uintptr_t Free = 0;
+    uintptr_t Destructor = 0;
     std::vector<uintptr_t> ContextCalls;
     for (const auto& [Site, Target] : Finder::DecodedDirectCalls(SourceAndContextTags))
     {
@@ -23777,9 +23821,20 @@ static bool ResolveInlinedStatEvents(uintptr_t SourceAndContextTags)
                 ScoreEvent = Finder::RelativeTarget(At + ContextOnly[2].AfterFrees.size() - 1, 1, 5);
                 break;
             }
+            uintptr_t Destroying = 0;
+            const FSender& Destroyed = ContextOnlyDestroyed[2];
+            const size_t Length = Freeing ? 0 : DestroyedLocal(At, Destroying, Ignored.Freed);
+            if (Length && MatchSender(At + Length, Destroyed.AfterFrees, Ignored))
+            {
+                ContextTags = Target;
+                ContextCalls = Calls;
+                Destructor = Destroying;
+                ScoreEvent = Finder::RelativeTarget(At + Length + Destroyed.AfterFrees.size() - 1, 1, 5);
+                break;
+            }
         }
     }
-    if (!ContextTags || !Free)
+    if (!ContextTags || (!Free && !Destructor))
     {
         Log::Error(L"Finder: the context tags' getter the inlined stat events' senders call not found");
         return false;
@@ -23797,6 +23852,7 @@ static bool ResolveInlinedStatEvents(uintptr_t SourceAndContextTags)
             Finder::FInlinedStatEventSite Site;
             Site.Sender = Sender.Sender;
             Site.TargetRegister = Sender.TargetRegister;
+            Site.FlagRegister = Sender.FlagRegister;
             if (!MatchSender(Call - Sender.Before.size(), Sender.Before, Site) || !MatchSender(Call + 5, Sender.After, Site))
             {
                 continue;
@@ -23835,6 +23891,20 @@ static bool ResolveInlinedStatEvents(uintptr_t SourceAndContextTags)
             for (uintptr_t At = Call + 5; At < Call + 0x800; ++At)
             {
                 Finder::FSenderLocal Local;
+                if (const size_t Destroyed = Destructor ? DestroyedLocal(At, Destructor, Local) : 0)
+                {
+                    if (Sender.Place == EPlace::First || (Local.bFrame == Wanted.bFrame && Local.Displacement == Wanted.Displacement))
+                    {
+                        Site.Site = reinterpret_cast<uint8_t*>(At + Destroyed - 5);
+                        Site.Freed = Local;
+                        if (MatchSender(At + Destroyed, Sender.AfterFrees, Site))
+                        {
+                            Found.push_back(Site);
+                        }
+                        break;
+                    }
+                    continue;
+                }
                 const size_t Length = FreedLocal(At, Free, Local);
                 // A container is 0x20 bytes: its GameplayTags, then its ParentTags, which go first.
                 if (!Length || (Sender.Place != EPlace::First && (Local.bFrame != Wanted.bFrame || Local.Displacement != Wanted.Displacement + 0x10)))
@@ -23865,7 +23935,11 @@ static bool ResolveInlinedStatEvents(uintptr_t SourceAndContextTags)
         {
             // test r13b, 8; jz (to the frees); test rsi, rsi
             const uintptr_t Test = FindInstruction(reinterpret_cast<uintptr_t>(Found[0].Gather), reinterpret_cast<uintptr_t>(Found[0].Site), { 0x41, 0xF6, 0xC5, 0x08, 0x74, A, 0x48, 0x85, 0xF6 });
-            if (!Test || Test + 6 + static_cast<int8_t>(Byte(Test + 5)) != reinterpret_cast<uintptr_t>(Found[0].Site))
+            // 16.30: test r12b, 8; jz to the lea of the destructor's call.
+            const uintptr_t Load = reinterpret_cast<uintptr_t>(Found[0].Site) - 4;
+            const uintptr_t LaterTest = Found[0].FlagRegister == 12 ? FindInstruction(reinterpret_cast<uintptr_t>(Found[0].Gather), Load, { 0x41, 0xF6, 0xC4, 0x08, 0x74, A, 0x48, 0x85, 0xF6 }) : 0;
+            if (LaterTest ? LaterTest + 6 + static_cast<int8_t>(Byte(LaterTest + 5)) != Load
+                : !Test || Test + 6 + static_cast<int8_t>(Byte(Test + 5)) != reinterpret_cast<uintptr_t>(Found[0].Site))
             {
                 Found.clear();
             }
@@ -23969,10 +24043,21 @@ static bool ResolveInlinedStatEvents(uintptr_t SourceAndContextTags)
     }
     for (const FSender& Sender : ContextOnly)
     {
+        if (Destructor)
+        {
+            break;
+        }
         const bool bHasLater = Sender.Sender == ESender::ScoreBuildingEvent;
         if (!Find(Sender, ContextCalls, false, !bHasLater) && bHasLater)
         {
             Find(ScoreBuildingEventLater, ContextCalls, false);
+        }
+    }
+    for (const FSender& Sender : ContextOnlyDestroyed)
+    {
+        if (Destructor)
+        {
+            Find(Sender, ContextCalls, false);
         }
     }
     Find(TeamEvent, Finder::CallsTo(ScoreEvent, false), false);

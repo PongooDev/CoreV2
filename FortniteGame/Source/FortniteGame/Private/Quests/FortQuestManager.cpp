@@ -5613,6 +5613,7 @@ void UFortQuestManager::SendEndMatch(const FString& MatchmakingSessionId, const 
 // event's tags are gathered of isn't kept by its sender, so it is remembered by where the source tags are.
 static TMap<const void*, UFortQuestManager*> GatheringQuestManagers;
 static void (*GetSourceAndContextTagsOG)(UFortQuestManager* This, FGameplayTagContainer& SourceTags, FGameplayTagContainer& ContextTags) = nullptr;
+static void (*DestroyTagsOG)(FGameplayTagContainer* This) = nullptr;
 static void* (*AppendInteractTagsOG)(void* This, FGameplayTagContainer& TargetTags) = nullptr;
 
 static uint8_t* AddressOf(const Finder::FSenderLocal& Local, const CONTEXT& Registers)
@@ -5668,6 +5669,7 @@ static void SendInlinedStatEvents(const Finder::FInlinedStatEventSite& Site, con
     const FGameplayTagContainer* const TargetTags = InteractTargetTags ? InteractTargetTags : reinterpret_cast<const FGameplayTagContainer*>(AddressOf(Site.TargetTags, Registers));
     const auto Object = [](DWORD64 Register) { return reinterpret_cast<UObject*>(Register); };
     const auto TargetOr = [&Site, &Registers](DWORD64 Register) { return reinterpret_cast<UObject*>(Site.TargetRegister >= 0 ? (&Registers.Rax)[Site.TargetRegister] : Register); };
+    const auto FlagOr = [&Site, &Registers](DWORD64 Register) { return Site.FlagRegister >= 0 ? (&Registers.Rax)[Site.FlagRegister] : Register; };
     const auto QuestManagerOf = [](DWORD64 Controller) -> UFortQuestManager*
     {
         using FGetQuestManager = UFortQuestManager* (*)(void*, uint8_t);
@@ -5692,7 +5694,7 @@ static void SendInlinedStatEvents(const Finder::FInlinedStatEventSite& Site, con
     case ESender::Land:
         Send(EEvent::GetLand(), Object(Registers.Rdi));
         // A pawn that lands off the POI manager's map. On it the manager has just been told (0x434AF1C) and sends the visit.
-        if ((Registers.R13 & 8) && !Registers.Rsi)
+        if ((FlagOr(Registers.R13) & 8) && !Registers.Rsi)
         {
             Send(EEvent::GetVisit(), Object(Registers.Rdi));
         }
@@ -5705,7 +5707,7 @@ static void SendInlinedStatEvents(const Finder::FInlinedStatEventSite& Site, con
         break;
     }
     case ESender::LauncherInteract:
-        Send(EEvent::GetInteract(), Object(Registers.Rsi), 1, true);
+        Send(EEvent::GetInteract(), TargetOr(Registers.Rsi), 1, true);
         break;
     case ESender::PlaceTrap:
         Send(EEvent::GetPlaceTrap(), Object(Registers.Rsi));
@@ -5784,7 +5786,7 @@ static void SendInlinedStatEvents(const Finder::FInlinedStatEventSite& Site, con
         break;
     case ESender::ScoreBuildingEvent:
         QuestManager = QuestManagerOf(Registers.Rdi);
-        Send(static_cast<uint8_t>(Registers.R15), TargetOr(Registers.R14));
+        Send(static_cast<uint8_t>(FlagOr(Registers.R15)), TargetOr(Registers.R14));
         break;
     default:
         break;
@@ -5815,6 +5817,18 @@ static void InlinedStatEventCall()
     }
     SendInlinedStatEvents(*Site, Registers, nullptr);
     FMemory::Free(*reinterpret_cast<void**>(AddressOf(Site->Freed, Registers)));
+}
+
+// In place of the first tag container's destructor (16.30 on).
+static void DestroyTagsCall(FGameplayTagContainer* This)
+{
+    const Finder::FInlinedStatEventSite* const Site = InlinedSiteBefore(_ReturnAddress());
+    CONTEXT Registers;
+    if (Site && Hooks::CallerRegisters(_ReturnAddress(), Registers))
+    {
+        SendInlinedStatEvents(*Site, Registers, nullptr);
+    }
+    DestroyTagsOG(This);
 }
 
 static void GetSourceAndContextTagsCall(UFortQuestManager* This, FGameplayTagContainer& SourceTags, FGameplayTagContainer& ContextTags)
@@ -5857,6 +5871,11 @@ static void HookInlinedStatEvents()
         {
             static constexpr uint8_t NoArguments[1] = {};
             Hooks::InsertCall(L"UFortQuestManager::SendStatEventWithTags (inlined away)", Site.Site, NoArguments, 0, reinterpret_cast<void*>(&InlinedStatEventCall), Site.Resume);
+        }
+        else if (Site.Freed.bFound)
+        {
+            DestroyTagsOG = reinterpret_cast<decltype(DestroyTagsOG)>(CalledBy(Site.Site));
+            Hooks::RedirectCall(L"UFortQuestManager::SendStatEventWithTags (inlined away, a destructor)", Site.Site, reinterpret_cast<void*>(&DestroyTagsCall));
         }
         else if (Site.Site != Site.Gather)
         {

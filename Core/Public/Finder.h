@@ -949,7 +949,8 @@ namespace Finder
         // The call that gathers the source and context tags for a quest manager (GetSourceAndContextTags), or null.
         uint8_t* Gather = nullptr;
         // Where the send was. The code up to Resume frees Freed's memory (mov rcx, [Freed]; test rcx, rcx; jz; call Free), to be
-        // done by what takes its place. Without Resume it is a call that takes the send after it.
+        // done by what takes its place. Without Resume it is a call that takes the send after it, or, with Freed, the call of Freed's
+        // destructor, which takes it before.
         uint8_t* Site = nullptr;
         uint8_t* Resume = nullptr;
         FSenderLocal Freed;
@@ -965,6 +966,8 @@ namespace Finder
         int32_t Member = -1;
         // WeakSpot and ScoreBuildingEvent: the register (its number) the target object is in, or -1 for 16.00's.
         int32_t TargetRegister = -1;
+        // Land (how it landed) and ScoreBuildingEvent (the event): the register it is in, or -1 for 16.00's.
+        int32_t FlagRegister = -1;
     };
     const std::vector<FInlinedStatEventSite>& InlinedStatEventSites();
     // AFortPlayerController::GetQuestManager's slot, as the stripped senders call it (dl 2: ESubGame::Invalid), or -1.

@@ -31,6 +31,7 @@
 #include "Natives.h"
 #include "ObjectLayout.h"
 #include "Player/FortPlayerController.h"
+#include "Player/FortPlayerControllerPvE.h"
 #include "Player/FortPlayerControllerZone.h"
 #include "Quests/FortQuestManager.h"
 #include "ReflectionParams.h"
@@ -818,7 +819,13 @@ void AFortPlayerPawn::RefreshHarvestingToolCosmetic()
         // Out of the list, as the game's own cleanup of an ability's weapon does it; it is gone once the client holds the new one.
         Weapons.RemoveAt(Index);
         Weapon->SetLifeSpan(3.0f);
-        if (bHeld)
+        AFortPlayerControllerPvE* const ControllerPvE = Cast<AFortPlayerControllerPvE>(reinterpret_cast<UObject*>(PlayerController));
+        if (ControllerPvE && Finder::IsCampaignPickaxeFromLoadout())
+        {
+            // The item follows the loadout too; the client equips the new one.
+            ControllerPvE->RefreshHarvestingWeapon();
+        }
+        else if (bHeld)
         {
             EquipWeaponDefinition(Tool, ItemGuid);
         }

@@ -1004,6 +1004,8 @@ namespace Finder
     bool ResolveAthenaHeroLive();
     // Natives::AFortPlayerController_GetAthenaLoadoutWithOverridesInternal, once (logged).
     bool ResolveAthenaLoadoutWithOverridesLive();
+    // Whether Save the World's harvesting tool item is the loadout's pickaxe: between 10.40 (no) and 12.60 (yes). Logged once.
+    bool IsCampaignPickaxeFromLoadout();
     // The offset of the hero weak pointer AFortPlayerControllerAthena::GetOrInitializeHero returns while it holds a hero
     // (12.50 +0x1A24; no reflected member), or -1. Logged once.
     ptrdiff_t AthenaControllerHeroOffset();

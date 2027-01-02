@@ -1833,7 +1833,7 @@ void AFortPlayerController::ApplyHeroAbilityKitItems(const UFortHero* Hero)
 #endif
 }
 
-void AFortPlayerController::ApplyHarvestingTool()
+void AFortPlayerController::ApplyHarvestingTool(bool bReplace)
 {
 #if WITH_SERVER_CODE
     AFortInventory* Inventory = WorldInventory;
@@ -1868,6 +1868,19 @@ void AFortPlayerController::ApplyHarvestingTool()
         UE_LOG(LogFort, Warning, TEXT("ApplyHarvestingTool: no harvesting tool for level %d"), Level);
         return;
     }
+    // The item is the loadout's pickaxe, whose icon and rarity the quickbar shows (#1300). The equip still gives the weapon the
+    // stats of the attribute's tool (GetGameplayHarvestingToolDefinitionForCampaign, 14.60 0x2B653C0), and the client slots any
+    // harvesting item (UpdateQuickBarPickaxe, 0x2D55A60). Best guess: Epic's grant is stripped.
+    if (Finder::IsCampaignPickaxeFromLoadout() && AFortPlayerControllerAthena::HasCosmeticLoadout())
+    {
+        // Declared on the Battle Royale controller, a member of AFortPlayerController (14.60 +0x1948).
+        UAthenaPickaxeItemDefinition* const Pickaxe = reinterpret_cast<AFortPlayerControllerAthena*>(this)->GetCosmeticLoadout()->Pickaxe;
+        UFortWeaponItemDefinition* const PickaxeWeapon = Pickaxe ? static_cast<UFortWeaponItemDefinition*>(Pickaxe->WeaponDefinition) : nullptr;
+        if (PickaxeWeapon && PickaxeWeapon->ItemType == EFortItemType::GetWeaponHarvest())
+        {
+            HarvestingTool = PickaxeWeapon;
+        }
+    }
 
     bool bHasHarvestingTool = false;
     TArray<FGuid> ReplacedItems;
@@ -1882,7 +1895,7 @@ void AFortPlayerController::ApplyHarvestingTool()
             continue;
         }
 
-        if (Definition == HarvestingTool)
+        if (Definition == HarvestingTool && !bReplace)
         {
             bHasHarvestingTool = true;
         }

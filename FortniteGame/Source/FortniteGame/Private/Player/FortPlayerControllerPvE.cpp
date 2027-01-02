@@ -50,7 +50,8 @@ void AFortPlayerControllerPvE::RefreshHarvestingWeapon()
     AFortInventory* const Inventory = WorldInventory;
     const bool bHeldItem = Held && Inventory && Inventory->FindWorldItem(HeldItem);
 
-    ApplyHarvestingTool();
+    // A loadout's pickaxe stays the same item at any level: given anew, for a weapon with the clamped level's stats.
+    ApplyHarvestingTool(Finder::IsCampaignPickaxeFromLoadout());
 
     // The tool in the player's hand was replaced: they hold the new one.
     if (!bHeldItem || Inventory->FindWorldItem(HeldItem) || !FindStaticFunction_ClientEquipItem())
@@ -94,6 +95,7 @@ void AFortPlayerControllerPvE::HookNatives()
         Refresh->SetNativeFunc(&execRefreshHarvestingWeapon);
     }
     UE_LOG(LogFortPlayerController, Log, TEXT("Finder: AFortPlayerControllerPvE::RefreshHarvestingWeapon %s"), bStripped ? L"is stripped, restored" : L"is native in this build");
+    Finder::IsCampaignPickaxeFromLoadout();
 #endif
 }
 

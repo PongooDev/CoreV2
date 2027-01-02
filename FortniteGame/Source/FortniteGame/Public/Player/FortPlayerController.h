@@ -362,7 +362,8 @@ public:
     // StrongMyHero, so the detour must hand the original's result back. On a void build the callers ignore it.
     bool TrySetHeroImplementation(const UFortHero* NewHero, bool bUserRequested, bool bForceRespawn);
     void ApplyHeroAbilityKitItems(const UFortHero* Hero);
-    void ApplyHarvestingTool();
+    // bReplace: a tool the player already has is given anew, so that its weapon takes the attribute's stats again.
+    void ApplyHarvestingTool(bool bReplace = false);
     void ServerExecuteInventoryItem_Implementation(FGuid ItemGuid);
     // bTrash: 11.10's ServerAttemptInventoryDrop (CL-9901083) can ask for the item to be destroyed instead.
     void ServerSpawnInventoryDrop_Implementation(const FGuid& ItemGuid, int32_t Count, bool bTrash = false);

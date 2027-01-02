@@ -24310,6 +24310,31 @@ bool Finder::ResolveAthenaLoadoutWithOverridesLive()
     return true;
 }
 
+bool Finder::IsCampaignPickaxeFromLoadout()
+{
+    static bool bSearched = false;
+    static bool bFromLoadout = false;
+    if (bSearched)
+    {
+        return bFromLoadout;
+    }
+    bSearched = true;
+
+    // The equip gives a harvesting weapon the stats and abilities of the HarvestingTool attribute's tool, whatever its item
+    // is: EquipWeaponDefinition in 10.40 and 12.61, FindOrCreateWeaponForDefinition from 14.50 (14.60 0x2ABF3E0).
+    uintptr_t Equip = FunctionOf(L"GameplayHarvestingToolDefinition is nullptr in AFortPawn::FindOrCreateWeaponForDefinition(...).  Unable to get correct pickaxe data.");
+    if (!Equip)
+    {
+        Equip = FunctionOf(L"GameplayHarvestingToolDefinition is nullptr in AFortPawn::EquipWeaponDefinition(...).  Unable to get correct pickaxe data.");
+    }
+    // SetCosmeticLoadout (14.60 0x2B970A0) flags a changed pickaxe, on the server and in the campaign only. 10.40 doesn't.
+    const uintptr_t PickaxeChange = FunctionOf(L"SetCosmeticLoadout: Pickaxe changing from %s to %s for player controller %s.");
+    bFromLoadout = Equip && PickaxeChange;
+    Log::Info(L"Finder: Save the World's harvesting tool item is {} (equip 0x{:X}, pickaxe change 0x{:X})", bFromLoadout ? L"the loadout's pickaxe" : L"the gameplay tool",
+        Equip ? Equip - Finder::ImageBase() : 0, PickaxeChange ? PickaxeChange - Finder::ImageBase() : 0);
+    return bFromLoadout;
+}
+
 static bool IsDisp32AccessAnyBase(uintptr_t Site, uint8_t Opcode, int32_t Reg, ptrdiff_t Displacement);
 
 ptrdiff_t Finder::AthenaControllerHeroOffset()

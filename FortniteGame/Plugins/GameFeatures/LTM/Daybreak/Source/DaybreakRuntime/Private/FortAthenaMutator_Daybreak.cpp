@@ -16,6 +16,7 @@
 #include "EnvQueryContext_Daybreak.h"
 #include "Finder.h"
 #include "Athena/Mutators/FortAthenaMutator_AdHocSquads.h"
+#include "Athena/Mutators/FortAthenaMutator_EQSActorSpawner.h"
 #include "FortAthenaMutator_ArsenicCore.h"
 #include "GameFramework/Controller.h"
 #include "GameFramework/GameStateBase.h"
@@ -1019,5 +1020,7 @@ void AFortAthenaMutator_Daybreak::HookVTables()
     UE_LOG(LogDaybreak, Log, TEXT("Finder: AFortAthenaMutator_Daybreak's server half is stripped, restored (phase slot 0x%X, restart 0x%X, win check 0x%X, spawn locations +0x%X, the actors' context %d, the parts %d)"),
         PhaseIndex, RestartIndex, WinIndex, SpawnTransformsOffset, bContexts ? 1 : 0, bParts ? 1 : 0);
     AFortAthenaMutator_AdHocSquads::HookVTables(RestartIndex);
+    // Only here, where its one tested user is: 16.00 to 16.30 lost the same.
+    AFortAthenaMutator_EQSActorSpawner::HookVTables();
 #endif
 }

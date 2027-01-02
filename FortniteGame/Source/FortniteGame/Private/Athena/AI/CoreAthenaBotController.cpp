@@ -16946,17 +16946,17 @@ static void WPTick(UWorld* World)
             Pawn && Pawn->GetVehicleActor() ? L" in a vehicle" : L"", State ? static_cast<int32_t>(State->Place) : -1, State ? static_cast<int32_t>(static_cast<uint8_t>(State->TeamIndex)) : -1, static_cast<const TArray<AFortPlayerControllerAthena*>&>(GameMode->AlivePlayers).Num());
         if (M && T % 60 == 0) for (int32_t Type = 0; Type < 10; ++Type) SM1LOG("DB  type %d: %s", Type, *DBList(M->GetGameplayActors(static_cast<EDaybreakGameplayActorType>(Type)), 2));
     }
+    if ((BStep >= 2 || T > 120) && !DBPlayers) { DBPlayers = 1; SM1LOG("DB the match may start, B step %d", BStep); }
+    FSM1Account& B = SM1Accounts[1]; AFortPlayerControllerAthena* const PB = SM1ControllerOf(B); if (PB && PB->IsDisconnecting()) PB->bIsDisconnecting = false; AFortPlayerPawnAthena* const PawnB = SM1PawnOf(PB);
+    if (BStep == 0 && Step == 2) { const wchar_t* const Found = wcsstr(GetCommandLineW(), B.Option); B.Id = Found ? FString(Found + wcslen(B.Option)).Left(32) : FString(); SM1Login(World, GameMode, B); BStep = 1; }
+    else if (BStep == 1 && PB && T % 6 == 0) { SM1Rpc(reinterpret_cast<UObject*>(PB), L"ServerSetClientHasFinishedLoading", [](Reflection::FParams& P) { return P.Set(L"bInHasFinishedLoading", true); }); SM1Rpc(reinterpret_cast<UObject*>(PB), L"ServerLoadingScreenDropped", NCAny); SM1Rpc(reinterpret_cast<UObject*>(PB), L"ServerReadyToStartMatch", NCAny); BStep = 2; }
+    else if (BStep == 2 && PawnB) { SM1Rpc(reinterpret_cast<UObject*>(PB), L"ServerAcknowledgePossession", [&](Reflection::FParams& Q) { return Q.Set(L"P", reinterpret_cast<APawn*>(PawnB)); }); SM1Rpc(reinterpret_cast<UObject*>(PB), L"ServerClientPawnLoaded", [](Reflection::FParams& Q) { return Q.Set(L"bIsPawnLoaded", true); }); NCWalk(PawnB); BStep = 3; }
     if (T % 20 == 0) EscBotProbe(World, Pawn);
     { static int32_t E = 0, EN = 0; if (M && static_cast<uint8_t>(M->DaybreakPhase) == 2 && Pawn && ++E > 120 && T >= EN) { // TEST ONLY
         if (E < 100000) { E = 100000; if (AFortPlayerPawnAthena* const Near = EscNearBot(World)) { const FVector At = Near->GetTransform().Translation; SM1LOG("ESC A goes to the bot: %d", reinterpret_cast<AActor*>(Pawn)->TeleportTo(At + FVector(400.0f, 0.0f, 150.0f), FRotator()) ? 1 : 0); } EN = T + 4; }
         else if (E < 100004) { DBSquads(World, PA, PB ? PB : PA, 1); E = 200000; EN = T + 10; }
         else if (E < 200004) { DBSquads(World, PA, PB ? PB : PA, 0); E = 300000; EN = T + 60; }
         else if (E < 300004) { SM1LOG("ESC A goes 12000 away: %d", reinterpret_cast<AActor*>(Pawn)->TeleportTo(Pawn->GetTransform().Translation + FVector(12000.0f, 0.0f, 3000.0f), FRotator()) ? 1 : 0); E = 400000; EN = T + 100000; } } }
-    if ((BStep >= 2 || T > 120) && !DBPlayers) { DBPlayers = 1; SM1LOG("DB the match may start, B step %d", BStep); }
-    FSM1Account& B = SM1Accounts[1]; AFortPlayerControllerAthena* const PB = SM1ControllerOf(B); if (PB && PB->IsDisconnecting()) PB->bIsDisconnecting = false; AFortPlayerPawnAthena* const PawnB = SM1PawnOf(PB);
-    if (BStep == 0 && Step == 2) { const wchar_t* const Found = wcsstr(GetCommandLineW(), B.Option); B.Id = Found ? FString(Found + wcslen(B.Option)).Left(32) : FString(); SM1Login(World, GameMode, B); BStep = 1; }
-    else if (BStep == 1 && PB && T % 6 == 0) { SM1Rpc(reinterpret_cast<UObject*>(PB), L"ServerSetClientHasFinishedLoading", [](Reflection::FParams& P) { return P.Set(L"bInHasFinishedLoading", true); }); SM1Rpc(reinterpret_cast<UObject*>(PB), L"ServerLoadingScreenDropped", NCAny); SM1Rpc(reinterpret_cast<UObject*>(PB), L"ServerReadyToStartMatch", NCAny); BStep = 2; }
-    else if (BStep == 2 && PawnB) { SM1Rpc(reinterpret_cast<UObject*>(PB), L"ServerAcknowledgePossession", [&](Reflection::FParams& Q) { return Q.Set(L"P", reinterpret_cast<APawn*>(PawnB)); }); SM1Rpc(reinterpret_cast<UObject*>(PB), L"ServerClientPawnLoaded", [](Reflection::FParams& Q) { return Q.Set(L"bIsPawnLoaded", true); }); NCWalk(PawnB); BStep = 3; }
     switch (Step)
     {
     case 9:

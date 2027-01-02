@@ -8025,7 +8025,7 @@ bool AFortGameModeAthena::ReadyToStartMatch_Implementation()
         {
             return false;
         }
-        bool DBPlayersReady(); if (TestPath[0] && !DBPlayersReady()) { return false; } // TEST ONLY
+        bool DBPlayersReady(); if (!DBPlayersReady()) { return false; } // TEST ONLY
         // A match that starts with no players is an orphaned server to HandleMatchHasStarted, whose check then ends it
         // OrphanedServerCheckTime later (10 minutes into a headless 11.00 match), mid-match; at 0 it isn't armed.
         if (Member_OrphanedServerCheckTime.IsAvailable())

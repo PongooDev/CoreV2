@@ -23816,6 +23816,8 @@ static bool ResolveInlinedStatEvents(uintptr_t SourceAndContextTags)
         int32_t TargetRegister = -1;
         // The same for its event or flag.
         int32_t FlagRegister = -1;
+        // The same for the controller.
+        int32_t ControllerRegister = -1;
     };
     constexpr int32_t A = AnyByte;
     static const FSender Tagged[] =
@@ -23899,6 +23901,19 @@ static bool ResolveInlinedStatEvents(uintptr_t SourceAndContextTags)
             { 0x48, 0x8D, 0x8F, A, A, A, A, 0x48, 0x8B, 0x01, 0x48, 0x8D, 0x55, TargetTagsFrame, 0xFF, 0x50, 0x10, 0x4C, 0x8D, 0x45, A, 0x49, 0x8B, 0xCF, 0x48, 0x8D, 0x54, 0x24, A },
             { 0x41, 0xB0, 0x01, 0x48, 0x8D, 0x54, 0x24, A, 0x48, 0x8B, 0xCB, 0xE8 }, {} },
         { ESender::Interact, L"Interact", EPlace::Call, { 0x4C, 0x8D, 0x44, 0x24, A, 0x48, 0x8B, 0xC8, 0x48, 0x8D, 0x54, 0x24, A }, { 0x48, 0x8B, 0xCF, 0xE8 }, {} },
+        // 16.40 (CL-16218553): Land 0x1DFD0DC's piece at 0x35CAF9C, at 0x35CB274; LauncherInteract 0x45A61EC at 0x45A648E, the launcher r14;
+        // DownOrElim 0x45F1F20 at 0x45F269F; Interact 0x481DF2C at 0x481E253.
+        { ESender::Land, L"Land and Visit", EPlace::Context,
+            { 0x48, 0x8B, 0xC8, 0x48, 0x83, 0x65, A, 0x00, 0x4C, 0x89, 0x75, A, 0x4C, 0x89, 0x75, A, 0x4C, 0x89, 0x75, A, 0x4C, 0x89, 0x75, A },
+            { 0x48, 0x8B, 0xCF, 0xE8, A, A, A, A, 0x48, 0x8B, 0xC8, 0xE8, A, A, A, A, 0x48, 0x8B, 0xF0 }, {} },
+        { ESender::LauncherInteract, L"a launcher's Interact", EPlace::First,
+            { 0x49, 0x8D, 0x8E, A, A, A, A, 0x45, 0x33, 0xC9, 0x48, 0x8B, 0x01, 0x4C, 0x8D, 0x44, 0x24, A, 0x48, 0x8D, 0x54, 0x24, TargetTagsStack, 0xFF, 0x50, A, 0x4C, 0x8D, 0x44, 0x24, A,
+                0x48, 0x8B, 0xCB, 0x48, 0x8D, 0x54, 0x24, A },
+            { 0x49, 0x8B, 0xCE, 0xE8 }, {}, -1, 14 },
+        { ESender::DownOrElim, L"DownOrElim", EPlace::Context,
+            { 0x48, 0x8D, 0x8F, A, A, A, A, 0x48, 0x8B, 0x01, 0x48, 0x8D, 0x55, TargetTagsFrame, 0xFF, 0x50, 0x10, 0x4C, 0x8D, 0x45, A, 0x49, 0x8B, 0xCF, 0x48, 0x8D, 0x54, 0x24, A },
+            { 0x48, 0x8B, 0x03, 0x48, 0x8D, 0x54, 0x24, A, 0x41, 0xB0, 0x01, 0x48, 0x8B, 0xCB, 0xFF, 0x90 }, {} },
+        { ESender::Interact, L"Interact", EPlace::Call, { 0x4C, 0x8D, 0x45, A, 0x48, 0x8B, 0xC8, 0x48, 0x8D, 0x54, 0x24, A }, { 0x48, 0x8B, 0xCF, 0xE8 }, {} },
     };
     // The rest get the context tags alone; the source's and the target's are the ones the score event after them is given (15.50
     // gives the quest manager the same): AFortGameModeZone::Killed, 0x4674590 at 0x4674BC8 (the controller rsi, the pawn rdi, the
@@ -23939,6 +23954,10 @@ static bool ResolveInlinedStatEvents(uintptr_t SourceAndContextTags)
     static const FSender TeamEvent = { ESender::ScoreTeamEvent, L"ScoreTeamEvent's", EPlace::First,
         { 0x48, 0x8D, 0x4D, SourceTagsFrame, 0xC7, 0x44, 0x24, 0x30, 0x01, 0x00, 0x00, 0x00, 0x48, 0x89, 0x4C, 0x24, 0x20, 0x4C, 0x8D, 0x4D, TargetTagsFrame, 0x48, 0x8B, 0xC8, 0x4D, 0x8B, 0xC4, 0x8A, 0xD3 },
         { 0x48, 0x8B, 0x4D, A }, {} };
+    // 16.40 (CL-16218553): 0x495FFCC at 0x4960153, the controller rbx, the event sil.
+    static const FSender TeamEventLater = { ESender::ScoreTeamEvent, L"ScoreTeamEvent's", EPlace::First,
+        { 0x48, 0x8D, 0x4D, SourceTagsFrame, 0xC7, 0x44, 0x24, 0x30, 0x01, 0x00, 0x00, 0x00, 0x48, 0x89, 0x4C, 0x24, 0x20, 0x4C, 0x8D, 0x4D, TargetTagsFrame, 0x48, 0x8B, 0xC8, 0x4D, 0x8B, 0xC4, 0x40, 0x8A, 0xD6 },
+        { 0x48, 0x8D, 0x4D, A }, {}, -1, -1, 6, 3 };
 
     // The context tags' getter: GetSourceAndContextTags calls it last but for its own appends, and the kills' gathering has only it.
     // It is the callee of that function that the call before Kill's score event goes to.
@@ -24007,12 +24026,13 @@ static bool ResolveInlinedStatEvents(uintptr_t SourceAndContextTags)
             Site.Sender = Sender.Sender;
             Site.TargetRegister = Sender.TargetRegister;
             Site.FlagRegister = Sender.FlagRegister;
+            Site.ControllerRegister = Sender.ControllerRegister;
             if (!MatchSender(Call - Sender.Before.size(), Sender.Before, Site) || !MatchSender(Call + 5, Sender.After, Site))
             {
                 continue;
             }
             // lea r8, [context tags] and lea rdx, [source tags], or lea rdx, [context tags]: the last before the call.
-            for (uintptr_t At = Call - 4; At > Call - 0x80 && &Sender != &TeamEvent; --At)
+            for (uintptr_t At = Call - 4; At > Call - 0x80 && Sender.Sender != ESender::ScoreTeamEvent; --At)
             {
                 Finder::FSenderLocal Local;
                 if (!Site.ContextTags.bFound && DecodeLocal(At, bSourceToo ? 0x4C : 0x48, 0x8D, bSourceToo ? 0 : 2, Local))
@@ -24214,7 +24234,10 @@ static bool ResolveInlinedStatEvents(uintptr_t SourceAndContextTags)
             Find(Sender, ContextCalls, false);
         }
     }
-    Find(TeamEvent, Finder::CallsTo(ScoreEvent, false), false);
+    if (const std::vector<uintptr_t> ScoreCalls = Finder::CallsTo(ScoreEvent, false); !Find(TeamEvent, ScoreCalls, false, !Destructor) && Destructor)
+    {
+        Find(TeamEventLater, ScoreCalls, false);
+    }
 
     if (!Missing.empty())
     {

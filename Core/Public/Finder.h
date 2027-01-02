@@ -991,6 +991,8 @@ namespace Finder
         int32_t TargetRegister = -1;
         // Land (how it landed) and ScoreBuildingEvent (the event): the register it is in, or -1 for 16.00's.
         int32_t FlagRegister = -1;
+        // The same for the controller whose quest manager gets the event.
+        int32_t ControllerRegister = -1;
     };
     const std::vector<FInlinedStatEventSite>& InlinedStatEventSites();
     // AFortPlayerController::GetQuestManager's slot, as the stripped senders call it (dl 2: ESubGame::Invalid), or -1.

@@ -5776,14 +5776,17 @@ static void SendInlinedStatEvents(const Finder::FInlinedStatEventSite& Site, con
         break;
     case ESender::ScoreTeamEvent:
         // With the game mode's own context tags.
-        if ((QuestManager = QuestManagerOf(Registers.Rdi)) != nullptr)
+    {
+        const DWORD64 Controller = Site.ControllerRegister >= 0 ? (&Registers.Rax)[Site.ControllerRegister] : Registers.Rdi;
+        if ((QuestManager = QuestManagerOf(Controller)) != nullptr)
         {
-            UWorld* const World = Object(Registers.Rdi)->GetWorld();
+            UWorld* const World = Object(Controller)->GetWorld();
             AFortGameMode* const GameMode = World ? Cast<AFortGameMode>(reinterpret_cast<UObject*>(World->GetAuthGameMode())) : nullptr;
             const FGameplayTagContainer* const GameContextTags = GameMode ? &static_cast<const FGameplayTagContainer&>(GameMode->GameContextTags) : nullptr;
-            SendInlinedStatEvent(QuestManager, Site.Sender, static_cast<uint8_t>(Registers.Rbx), Object(Registers.R12), TargetTags, SourceTags, GameContextTags);
+            SendInlinedStatEvent(QuestManager, Site.Sender, static_cast<uint8_t>(FlagOr(Registers.Rbx)), Object(Registers.R12), TargetTags, SourceTags, GameContextTags);
         }
         break;
+    }
     case ESender::ScoreBuildingEvent:
         QuestManager = QuestManagerOf(Registers.Rdi);
         Send(static_cast<uint8_t>(FlagOr(Registers.R15)), TargetOr(Registers.R14));

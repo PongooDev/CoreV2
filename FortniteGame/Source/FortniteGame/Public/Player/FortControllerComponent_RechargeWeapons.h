@@ -17,8 +17,11 @@ struct FCachedRechargeAmmoData
     DefineUProperty(float, ServerStartTime)
     DefineUProperty(float, ChargeRate)
     DefineUProperty(int32_t, AmountToRecharge)
+    // 16.30 on: the uses are the clip's rounds, not the stack (WID_Ground_Hook_Gun_Recharge_VR_Ore_T03).
+    DefineUProperty(bool, bShouldRechargeAmmoToClip)
 
 public:
+    bool ShouldRechargeAmmoToClip() const { return Member_bShouldRechargeAmmoToClip.IsAvailable() && bShouldRechargeAmmoToClip; }
     static bool IsAvailable() { return Member_ServerStartTime.IsAvailable() && Member_ChargeRate.IsAvailable() && Member_AmountToRecharge.IsAvailable(); }
 
 private:

@@ -183,6 +183,12 @@ void AFortInventory::UpdateWorldItemLoadedAmmo(UFortWorldItem* WorldItem, int32_
         ItemList.MarkItemDirty(*ReplicatedEntry);
     }
     HandleInventoryLocalUpdate();
+    // A weapon that recharges its clip (16.30) tells its component of the shot from its own code (B_Prj_Hook_Athena calls
+    // OnWeaponConsumedAmmo), and that leaves the tick off.
+    if (UFortControllerComponent_RechargeWeapons* const RechargeWeapons = UFortControllerComponent_RechargeWeapons::Get(Cast<AFortPlayerController>(GetOwner())))
+    {
+        RechargeWeapons->ResumeRecharge(ItemEntry.ItemGuid);
+    }
 #endif
 }
 

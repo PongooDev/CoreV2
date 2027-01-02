@@ -10,12 +10,14 @@
 #include "Log.h"
 #include "Logging/LogMacros.h"
 #include "Math/UnrealMathUtility.h"
-#include "ReflectionParams.h"
+#include "Pawns/FortPlayerPawn.h"
 #include "Player/FortPlayerController.h"
+#include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
+#include "Weapons/FortWeapon.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortPlayerController, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogFortPlayerController)
@@ -132,7 +134,34 @@ void UFortControllerComponent_RechargeWeapons::HandleRechargeAmmo(const FGuid& I
     {
         return;
     }
-    Inventory->UpdateWorldItemCount(WorldItem, NewCount);
+    if (Data->ShouldRechargeAmmoToClip())
+    {
+        // A weapon the pawn has out keeps its own count, and its ModAmmo passes it on to the item.
+        AFortWeapon* Weapon = nullptr;
+        if (const AFortPlayerPawn* const Pawn = Cast<AFortPlayerPawn>(Controller->GetPawn()))
+        {
+            for (AFortWeapon* const Candidate : static_cast<const TArray<AFortWeapon*>&>(Pawn->CurrentWeaponList))
+            {
+                if (Candidate && Candidate->ItemEntryGuid == ItemGuid)
+                {
+                    Weapon = Candidate;
+                    break;
+                }
+            }
+        }
+        if (Weapon)
+        {
+            Weapon->ModAmmo(NewCount - Count);
+        }
+        if (static_cast<FFortItemEntry&>(WorldItem->ItemEntry).LoadedAmmo != NewCount)
+        {
+            Inventory->UpdateWorldItemLoadedAmmo(WorldItem, NewCount);
+        }
+    }
+    else
+    {
+        Inventory->UpdateWorldItemCount(WorldItem, NewCount);
+    }
     const UFortItemDefinition* const ItemDefinition = static_cast<FFortItemEntry&>(WorldItem->ItemEntry).ItemDefinition;
     UE_LOG(LogFortPlayerController, Log, TEXT("HandleRechargeAmmo: %s's %s is back at %d of %d"), *Controller->GetName(), ItemDefinition ? *ItemDefinition->GetName() : TEXT("None"), NewCount, MaxStackSize);
 #endif
@@ -236,12 +265,35 @@ void UFortControllerComponent_RechargeWeapons::HookVTables()
     // OnWeaponConsumedAmmo is the virtual before ClientItemStartedRecharging_Implementation (slots 133 and 134 on 12.61, 13.00
     // and 13.20). Its three calls: GetOwnerRole, GetAmmoStackInfo and, with bForce (mov r8b, 1), the start of the recharge.
     UFunction* const ClientStarted = FindStaticFunction_ClientItemStartedRecharging();
-    const int32_t ConsumedIndex = ClientStarted ? Finder::ImplementationIndex(ClientStarted) - 1 : -1;
-    const uintptr_t Consumed = ConsumedIndex > 0 ? reinterpret_cast<uintptr_t>(VTable[ConsumedIndex]) : 0;
+    int32_t ConsumedIndex = ClientStarted ? Finder::ImplementationIndex(ClientStarted) - 1 : -1;
+    uintptr_t Consumed = ConsumedIndex > 0 ? reinterpret_cast<uintptr_t>(VTable[ConsumedIndex]) : 0;
+    const auto GetCalls = [](uintptr_t Function)
+    {
+        const bool bInText = Function >= Finder::TextBegin() && Function < Finder::TextEnd();
+        return bInText ? Finder::DecodedDirectCalls(Function) : decltype(Finder::DecodedDirectCalls(Function)){};
+    };
+    const auto IsStartForced = [](const auto& Calls, size_t Count)
+    {
+        const uint8_t* const Start = Calls.size() == Count ? reinterpret_cast<const uint8_t*>(Calls.back().first) : nullptr;
+        return Start && Start[-9] == 0x41 && Start[-8] == 0xB0 && Start[-7] == 0x01;
+    };
     const bool bInText = Consumed >= Finder::TextBegin() && Consumed < Finder::TextEnd();
-    const auto Calls = bInText ? Finder::DecodedDirectCalls(Consumed) : decltype(Finder::DecodedDirectCalls(Consumed)){};
-    const uint8_t* const Start = Calls.size() == 3 ? reinterpret_cast<const uint8_t*>(Calls[2].first) : nullptr;
-    const bool bStartForced = Start && Start[-9] == 0x41 && Start[-8] == 0xB0 && Start[-7] == 0x01;
+    auto Calls = GetCalls(Consumed);
+    bool bStartForced = IsStartForced(Calls, 3);
+    // 16.00 (0x454EE00) on has it among the component's other virtuals, slot 0x8B on 16.20 (0x47AEA50) and 16.30 (0x487CA88),
+    // those two with the role read in place, so two calls; the slot before the client's is another, empty one.
+    for (int32_t Index = ConsumedIndex - 1; !bStartForced && Index >= 0x40 && Index >= ConsumedIndex - 0x10; --Index)
+    {
+        const uintptr_t Candidate = reinterpret_cast<uintptr_t>(VTable[Index]);
+        auto CandidateCalls = GetCalls(Candidate);
+        if (IsStartForced(CandidateCalls, 2) || IsStartForced(CandidateCalls, 3))
+        {
+            Calls = CandidateCalls;
+            Consumed = Candidate;
+            ConsumedIndex = Index;
+            bStartForced = true;
+        }
+    }
     const UScriptStruct* const DataStruct = FCachedRechargeAmmoData::StaticStruct();
     const bool bCoreBodies = !bStartForced && bInText && UseCoreBodies(Consumed);
     if ((!bStartForced && !bCoreBodies) || !DataStruct || !FCachedRechargeAmmoData::IsAvailable() || !Member_WeaponToRechargeDataMap.IsAvailable()
@@ -277,8 +329,8 @@ void UFortControllerComponent_RechargeWeapons::HookVTables()
     else
     {
         OnWeaponConsumedAmmoNative = reinterpret_cast<decltype(OnWeaponConsumedAmmoNative)>(Consumed);
-        GetAmmoStackInfo = reinterpret_cast<decltype(GetAmmoStackInfo)>(Calls[1].second);
-        StartRecharge = reinterpret_cast<decltype(StartRecharge)>(Calls[2].second);
+        GetAmmoStackInfo = reinterpret_cast<decltype(GetAmmoStackInfo)>(Calls[Calls.size() - 2].second);
+        StartRecharge = reinterpret_cast<decltype(StartRecharge)>(Calls.back().second);
     }
     void* const Stripped = VTable[TickIndex];
     TickComponentOG = reinterpret_cast<decltype(TickComponentOG)>(Stripped);

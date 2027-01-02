@@ -11391,6 +11391,11 @@ void* Finder::FindServicePrice()
 
 void* Finder::InternalConvertPawn()
 {
+    // 13.40 and older have no characters to hire.
+    if (!FindObject<UClass>(nullptr, L"/Script/FortniteGame.FortPawnComponent_Convert"))
+    {
+        return nullptr;
+    }
     // 15.00 (CL-14835335) 0x246D380 (component, pawn, the pawn's component): the only one that binds OnConvertedPawnDied.
     void* const Function = SingleFunctionNaming(L"&UFortPawnComponent_Convert::OnConvertedPawnDied");
     Function ? Log::Info(L"Finder: UFortPawnComponent_Convert::InternalConvertPawn at +0x{:X}", reinterpret_cast<uintptr_t>(Function) - ImageBase())

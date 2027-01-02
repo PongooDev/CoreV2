@@ -52,7 +52,6 @@ void UAthenaSpecialActorComponent::RegisterSpecialActor()
 
     const FSlateBrush& MinimapBrush = SpecialActorMinimapIconBrush;
     const FSlateBrush& CompassBrush = SpecialActorCompassIconBrush;
-    const FGameplayTagContainer& Tags = RenderTags;
     InitData.SpecialActorRef = Owner;
     InitData.UniqueID = FName(*FString::Printf(TEXT("%s_%s"), *Tag.TagName.ToString(), *Owner->GetName()));
     InitData.CategoryTag = Tag;
@@ -61,8 +60,13 @@ void UAthenaSpecialActorComponent::RegisterSpecialActor()
     BrushStruct->CopyScriptStruct(InitData.CompassIconBrush, &CompassBrush);
     InitData.CompassScale = SpecialActorCompassIconScale;
     InitData.bDrawCompassIcon = bUseCompassIcon;
-    InitData.RenderDistance = HasFloatRenderDistance() ? Reflection::AccessMember<float>(this, Member_FloatRenderDistance) : RenderDistance.GetValueAtLevel(0.0f);
-    reinterpret_cast<FGameplayTagContainer*>(InitData.RenderTags)->AppendTags(Tags);
+    // 12.00's and 12.21's keep the constructor's -1, and have StatsToTrack where RenderTags is (12.21 0x1E27190).
+    if (HasRenderLimits())
+    {
+        InitData.RenderDistance = HasFloatRenderDistance() ? Reflection::AccessMember<float>(this, Member_FloatRenderDistance) : RenderDistance.GetValueAtLevel(0.0f);
+        const FGameplayTagContainer& Tags = RenderTags;
+        reinterpret_cast<FGameplayTagContainer*>(InitData.RenderTags)->AppendTags(Tags);
+    }
     if (SpecialActorData->AddActorToReplicationList(InitData) != INDEX_NONE)
     {
         SpecialActorID = InitData.UniqueID;
@@ -130,8 +134,8 @@ const TCHAR* UAthenaSpecialActorComponent::FindMissingMember()
         : !Member_SpecialActorCompassIconBrush.IsAvailable() ? TEXT("SpecialActorCompassIconBrush")
         : !Member_SpecialActorCompassIconScale.IsAvailable() ? TEXT("SpecialActorCompassIconScale")
         : !Member_bUseCompassIcon.IsAvailable() ? TEXT("bUseCompassIcon")
-        : !Member_RenderDistance.IsAvailable() && !HasFloatRenderDistance() ? TEXT("RenderDistance")
-        : !Member_RenderTags.IsAvailable() ? TEXT("RenderTags")
+        : HasRenderLimits() && !Member_RenderDistance.IsAvailable() && !HasFloatRenderDistance() ? TEXT("RenderDistance")
+        : HasRenderLimits() && !Member_RenderTags.IsAvailable() ? TEXT("RenderTags")
         : !Member_SpecialActorID.IsAvailable() ? TEXT("SpecialActorID")
         : !AFortGameStateAthena::HasSpecialActorData() ? TEXT("the game state's SpecialActorData")
         : nullptr;
@@ -140,7 +144,7 @@ const TCHAR* UAthenaSpecialActorComponent::FindMissingMember()
 void UAthenaSpecialActorComponent::HookVTables()
 {
 #if WITH_SERVER_CODE
-    // Each world's UWorld::OnBeforeBeginPlay runs it. The class is older than 15.00's characters: 12.61 to 14.60
+    // Each world's UWorld::OnBeforeBeginPlay runs it. The class is older than 15.00's characters: 12.00 to 14.60
     // (CL-14786821) have it, on their maps' actors.
     static bool bHooked = false;
     if (bHooked || !StaticClass())
@@ -153,7 +157,7 @@ void UAthenaSpecialActorComponent::HookVTables()
         UE_LOG(LogAthenaSpecialActor, Warning, TEXT("Finder: UAthenaSpecialActorComponent: %s isn't there or has another type, so its stripped functions stay and no map shows its actors"), Missing);
         return;
     }
-    if (!HasFloatRenderDistance() && !UFortNPCConversationParticipantComponent::StaticClass())
+    if (Member_RenderDistance.IsAvailable() && !HasFloatRenderDistance() && !UFortNPCConversationParticipantComponent::StaticClass())
     {
         return;
     }

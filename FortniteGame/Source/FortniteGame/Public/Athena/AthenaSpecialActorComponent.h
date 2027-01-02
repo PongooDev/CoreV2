@@ -26,7 +26,9 @@ public:
     DefineUProperty(bool, bUseCompassIcon)
     DefineUStructProperty(FScalableFloat, RenderDistance)
     DefineUProperty(FGameplayTagContainer, RenderTags)
-    // RenderDistance is a plain float in 12.61 to 14.60 and a scalable one from 15.00.
+    // RenderDistance is a plain float in 12.40 to 14.60 and a scalable one from 15.00. 12.00 and 12.21 have neither it nor
+    // RenderTags: their icons show from anywhere.
+    static bool HasRenderLimits() { return HasFloatRenderDistance() || Member_RenderDistance.IsAvailable() || Member_RenderTags.IsAvailable(); }
     static bool HasFloatRenderDistance() { return Member_FloatRenderDistance.IsAvailable(); }
     // The owner's id on the list; none while it isn't there.
     DefineUProperty(FName, SpecialActorID)

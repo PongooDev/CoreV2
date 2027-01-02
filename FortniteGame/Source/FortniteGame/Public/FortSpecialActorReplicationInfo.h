@@ -15,7 +15,7 @@ class APlayerState;
 // types, defaulted as Epic's are (RepInterval 0.5, RepIntervalDev 0.1, scales 1). The members are at 5.40's offsets, and
 // the constructors of 5.41 (0xECFCD0) to 13.20 (0x243E990) write the same ones up to DisplayName; only their raw storage
 // is Core's. After DisplayName the struct grew: 0x178 bytes to 7.40 (0x110A720), 0x180 by 8.51 (0x13A5F80: a float, -1,
-// before StatsToTrack), 0x1A0 by 12.61 (0x1F43180: a tag container between them). Those two are RenderDistance and
+// before StatsToTrack), 0x1A0 by 12.40 (0x1EB5880: a tag container between them). Those two are RenderDistance and
 // RenderTags, by where FSpecialActorRepData's constructor (15.00 0x270AA10) puts them. There bDrawCompassIcon is the first
 // of the three flags before DisplayName, then bReplicateHealth and bReplicateShield.
 struct FSpecialActorInitData
@@ -45,7 +45,7 @@ struct FSpecialActorInitData
     bool bReplicateShield;
     // FText (0x18 bytes).
     alignas(8) uint8_t DisplayName[0x18];
-    // Only where HasRenderDistance, with RenderTags (an FGameplayTagContainer) from 12.61.
+    // Only where HasRenderDistance, with RenderTags (an FGameplayTagContainer) from 12.40.
     float RenderDistance;
     alignas(8) uint8_t RenderTags[0x20];
     // Room for the rest of the build's struct, StatsToTrack (TArray<FSpecialActorSingleStatData>) last, whose place moves

@@ -10935,6 +10935,16 @@ bool Finder::ResolveZoneEndLive(ptrdiff_t MissionInfoOffset, ptrdiff_t ZoneFinis
             FindObjectCall = Call;
         }
     }
+    // 16.30 (CL-16163563 0x4AD80E4) calls GetWorld directly, so more calls come before the first virtual one. The id's (0x4AD815F)
+    // is the one that takes the out value: lea rdx, [rbp+disp8]; call.
+    for (const auto& [Call, Target] : Finder::HasColdPieces() ? RemoveParticipantCalls : decltype(Calls(0)){})
+    {
+        if (FirstVirtual && Call < FirstVirtual && Byte(Call - 4) == 0x48 && Byte(Call - 3) == 0x8D && Byte(Call - 2) == 0x55)
+        {
+            GameSessionId = Target;
+            break;
+        }
+    }
     // 1.10 strips UFortQuestManager::SendEndPrimaryMission: RemoveParticipantAccount (0x6FDCB0) calls the shared empty
     // function in its place, and Core sends the command itself (UFortQuestManager::SendEndPrimaryMission).
     // 2.5's (0xC87370) makes that call (0xC875E0) in a separate piece of the function (0xC87569 to 0xC875FE).

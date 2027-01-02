@@ -4747,3 +4747,39 @@ void AFortAthenaAIBotController::LogWarmupSummary(UWorld* World)
         Bots, WithRanged, RangedInHand, ExampleWeapon ? *ExampleWeapon->GetName() : L"none", Fired, WithEmotes, Stats.WarmupDeaths, Stats.WarmupDeathsByBots, Stats.WarmupDeathsByPlayers, Stats.WarmupRespawns, Stats.Respawns);
 #endif
 }
+
+// TEST ONLY
+#include "Items/FortItem.h"
+void EscBotProbe(UWorld* World, AFortPlayerPawnAthena* Player)
+{
+    static TMap<FString, FVector> Was; static TMap<FString, float> Moved; static TMap<FString, int32_t> Ammo; static int32_t Look = 0; ++Look;
+    int32_t Index = 0;
+    for (AActor* const Actor : UGameplayStatics::GetAllActorsOfClass(World, AFortAthenaAIBotController::StaticClass()))
+    {
+        AFortAthenaAIBotController* const Bot = reinterpret_cast<AFortAthenaAIBotController*>(Actor);
+        if (!Bot->IsAnAthenaGameParticipant()) continue;
+        ++Index;
+        AFortPlayerPawnAthena* const Pawn = Cast<AFortPlayerPawnAthena>(reinterpret_cast<UObject*>(static_cast<APawn*>(reinterpret_cast<AController*>(Bot)->Pawn)));
+        AFortPlayerStateAthena* const State = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(reinterpret_cast<AController*>(Bot)->PlayerState)));
+        UObject* const Board = BlackboardOf(Actor); const FString Name = Actor->GetName();
+        if (!Pawn) { UE_LOG(LogAthenaBots, Log, TEXT("ESC %d bot %s no pawn, team %d squad %d"), Look, *Name.Right(5), State ? (int)(uint8_t)State->TeamIndex : -1, State ? (int)(uint8_t)State->SquadId : -1); continue; }
+        const FVector At = Pawn->GetTransform().GetLocation();
+        float& Total = Moved.FindOrAdd(Name); if (const FVector* const Old = Was.Find(Name)) Total += FVector::Dist(*Old, At); Was.Add(Name, At);
+        AFortWeapon* const Weapon = Pawn->CurrentWeapon; const int32_t Loaded = Weapon ? static_cast<int32_t>(Weapon->AmmoCount) : -1;
+        UObject* const Target = BlackboardObject(Board, FName(L"AIEvaluator_Global_TargetActor"));
+        int32_t Items = -1; if (UProperty* const P = reinterpret_cast<UObject*>(Bot)->GetClass()->FindPropertyByName(FName(L"Inventory"))) { AFortInventory* const Inv = *P->ContainerPtrToValuePtr<AFortInventory*>(Bot); Items = Inv ? static_cast<FFortItemList&>(Inv->Inventory).ReplicatedEntries.Num() : -2; }
+        UE_LOG(LogAthenaBots, Log, TEXT("ESC %d bot %s at %.0f %.0f %.0f moved %.0f, team %d squad %d, landed %d jumped %d bus %d, brain %d alert %d, target %s, %s ammo %d, items %d, hp %.0f%s, leader %.0f"), Look, *Name.Right(5), At.X, At.Y, At.Z, Total,
+            State ? (int)(uint8_t)State->TeamIndex : -1, State ? (int)(uint8_t)State->SquadId : -1, BlackboardBool(Board, FName(L"AIEvaluator_Global_HasEverJumpedFromBusAndLandedKey")), BlackboardBool(Board, FName(L"AIEvaluator_Global_HasEverJumpedFromBusKey")), BlackboardBool(Board, FName(L"AIEvaluator_Global_IsInBus")),
+            IsBrainRunning(Actor) ? 1 : 0, BlackboardEnum(Board, FName(L"AIEvaluator_Global_AlertLevel")), Target ? *Target->GetName() : L"-", Weapon ? *reinterpret_cast<UObject*>(Weapon)->GetClass()->GetName() : L"no weapon", Loaded, Items, Pawn->GetHealth(), Pawn->IsDead() ? L" DEAD" : Pawn->bIsDBNO ? L" DBNO" : L"", Player ? FVector::Dist(At, Player->GetTransform().GetLocation()) : -1.0f);
+    }
+    UE_LOG(LogAthenaBots, Log, TEXT("ESC %d: %d player bots"), Look, Index);
+}
+AFortPlayerPawnAthena* EscNearBot(UWorld* World)
+{
+    for (AActor* const Actor : UGameplayStatics::GetAllActorsOfClass(World, AFortAthenaAIBotController::StaticClass()))
+    {
+        AFortPlayerPawnAthena* const Pawn = reinterpret_cast<AFortAthenaAIBotController*>(Actor)->IsAnAthenaGameParticipant() ? Cast<AFortPlayerPawnAthena>(reinterpret_cast<UObject*>(static_cast<APawn*>(reinterpret_cast<AController*>(Actor)->Pawn))) : nullptr;
+        if (Pawn && !Pawn->IsDead()) return Pawn;
+    }
+    return nullptr;
+}

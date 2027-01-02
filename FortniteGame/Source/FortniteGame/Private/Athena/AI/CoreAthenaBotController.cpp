@@ -16914,6 +16914,7 @@ static void WPQuests(UWorld* World, const wchar_t* When)
 static FString DBLoc(const AActor* A) { const FVector V = A->GetTransform().Translation; return FString::Printf(L"%.0f %.0f %.0f", V.X, V.Y, V.Z); }
 static FString DBList(const TArray<AActor*>& L, int32_t Max = 3) { FString S = FString::Printf(L"%d", L.Num()); for (int32_t I = 0; I < L.Num() && I < Max; ++I) S += L[I] ? FString::Printf(L" [%s %s]", *NameOf(reinterpret_cast<UObject*>(L[I])), *DBLoc(L[I])) : FString(L" null"); return S; }
 static bool DBBool(AActor* Actor, const wchar_t* Name) { UProperty* const P = reinterpret_cast<UObject*>(Actor)->GetClass()->FindPropertyByName(FName(Name, FNAME_Find)); return P && *(reinterpret_cast<const uint8_t*>(Actor) + P->GetOffset_ForInternal()); }
+void EscBotProbe(UWorld* World, AFortPlayerPawnAthena* Player); AFortPlayerPawnAthena* EscNearBot(UWorld* World);
 static void DBSquads(UWorld* World, AFortPlayerControllerAthena* PA, AFortPlayerControllerAthena* PB, int32_t What)
 {
     const TArray<AActor*> Ms = UGameplayStatics::GetAllActorsOfClass(World, AFortAthenaMutator_AdHocSquads::StaticClass()); AFortPlayerStateAthena* const SA = SM1StateOf(PA); AFortPlayerStateAthena* const SB = SM1StateOf(PB);
@@ -16945,6 +16946,12 @@ static void WPTick(UWorld* World)
             Pawn && Pawn->GetVehicleActor() ? L" in a vehicle" : L"", State ? static_cast<int32_t>(State->Place) : -1, State ? static_cast<int32_t>(static_cast<uint8_t>(State->TeamIndex)) : -1, static_cast<const TArray<AFortPlayerControllerAthena*>&>(GameMode->AlivePlayers).Num());
         if (M && T % 60 == 0) for (int32_t Type = 0; Type < 10; ++Type) SM1LOG("DB  type %d: %s", Type, *DBList(M->GetGameplayActors(static_cast<EDaybreakGameplayActorType>(Type)), 2));
     }
+    if (T % 20 == 0) EscBotProbe(World, Pawn);
+    { static int32_t E = 0, EN = 0; if (M && static_cast<uint8_t>(M->DaybreakPhase) == 2 && Pawn && ++E > 120 && T >= EN) { // TEST ONLY
+        if (E < 100000) { E = 100000; if (AFortPlayerPawnAthena* const Near = EscNearBot(World)) { const FVector At = Near->GetTransform().Translation; SM1LOG("ESC A goes to the bot: %d", reinterpret_cast<AActor*>(Pawn)->TeleportTo(At + FVector(400.0f, 0.0f, 150.0f), FRotator()) ? 1 : 0); } EN = T + 4; }
+        else if (E < 100004) { DBSquads(World, PA, PB ? PB : PA, 1); E = 200000; EN = T + 10; }
+        else if (E < 200004) { DBSquads(World, PA, PB ? PB : PA, 0); E = 300000; EN = T + 60; }
+        else if (E < 300004) { SM1LOG("ESC A goes 12000 away: %d", reinterpret_cast<AActor*>(Pawn)->TeleportTo(Pawn->GetTransform().Translation + FVector(12000.0f, 0.0f, 3000.0f), FRotator()) ? 1 : 0); E = 400000; EN = T + 100000; } } }
     if ((BStep >= 2 || T > 120) && !DBPlayers) { DBPlayers = 1; SM1LOG("DB the match may start, B step %d", BStep); }
     FSM1Account& B = SM1Accounts[1]; AFortPlayerControllerAthena* const PB = SM1ControllerOf(B); if (PB && PB->IsDisconnecting()) PB->bIsDisconnecting = false; AFortPlayerPawnAthena* const PawnB = SM1PawnOf(PB);
     if (BStep == 0 && Step == 2) { const wchar_t* const Found = wcsstr(GetCommandLineW(), B.Option); B.Id = Found ? FString(Found + wcslen(B.Option)).Left(32) : FString(); SM1Login(World, GameMode, B); BStep = 1; }

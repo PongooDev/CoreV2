@@ -131,6 +131,13 @@ AFortAthenaMutator_Daybreak* AFortAthenaMutator_Daybreak::GetCurrent()
     return Match.Mutator.Get();
 }
 
+bool AFortAthenaMutator_Daybreak::IsLevelExitVehiclePart(const UFortItemDefinition* Definition)
+{
+    const AFortAthenaMutator_Daybreak* const Mutator = Definition ? GetCurrent() : nullptr;
+    UClass* const PartClass = Mutator && Member_LevelExitVehiclePartsItemDefinitionClass.IsAvailable() ? static_cast<UClass*>(Mutator->LevelExitVehiclePartsItemDefinitionClass) : nullptr;
+    return PartClass && reinterpret_cast<const UObject*>(Definition)->IsA(PartClass);
+}
+
 void AFortAthenaMutator_Daybreak::HandleInitNewPlayer(AController* NewPlayer)
 {
 #if WITH_SERVER_CODE
@@ -584,6 +591,8 @@ void AFortAthenaMutator_Daybreak::StartPlayerBot(AFortAthenaAIBotController* Bot
     State.BotsAtStart.Add(FWeakObjectPtr(BotObject));
     const FTransform& Transform = SpawnTransforms[State.NextSpawnLocation++ % SpawnTransforms.Num()];
     const bool bTeleported = reinterpret_cast<AActor*>(Pawn)->TeleportTo(Transform.Translation, Transform.Rotation.Rotator());
+    // RunToEscape.
+    Bot->StartUsingPowers();
     if (PreventsParticipantDamage())
     {
         KeepPeaceWith(Pawn);
@@ -847,6 +856,12 @@ void AFortAthenaMutator_Daybreak::HandleLevelExitVehicleEscaped(AActor* Vehicle,
         AFortPlayerControllerAthena* const Controller = PlayerState ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(PlayerState->GetOwner())) : nullptr;
         if (!Controller)
         {
+            if (AFortAthenaAIBotController* const Bot = PlayerState ? Cast<AFortAthenaAIBotController>(reinterpret_cast<UObject*>(PlayerState->GetOwner())) : nullptr)
+            {
+                Bot->HandleEscaped();
+                PlayerState->Place = 1;
+                PlayerState->ForceNetUpdate();
+            }
             continue;
         }
         if (UDaybreakPlayerComponent* const PlayerComponent = UDaybreakPlayerComponent::FindFor(reinterpret_cast<AController*>(Controller)))

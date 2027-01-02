@@ -3911,6 +3911,9 @@
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Private\EnvQueryTest_DaybreakWatchTowerOverlap.cpp">
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Private</Filter>
     </ClCompile>
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Private\FortAthenaAIBotController_Daybreak.cpp">
+      <Filter>FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Private</Filter>
+    </ClCompile>
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Private\FortAthenaMutator_Daybreak.cpp">
       <Filter>FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Private</Filter>
     </ClCompile>

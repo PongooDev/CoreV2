@@ -1716,11 +1716,12 @@ static uint8_t ItemTypeOf(const UFortItemDefinition* Definition)
 }
 
 // What goes in a slot: weapons, the consumables among them (11.00's are weapon definitions), the pickaxe and the
-// gadgets that equip a weapon; not the building pieces, which are weapon definitions too.
+// gadgets that equip a weapon; not the building pieces, which are weapon definitions too, nor Impossible Escape's helicopter
+// parts: a bot would fight with one, which throws it away.
 static bool TakesSlot(const UFortItemDefinition* Definition)
 {
     UClass* const WeaponClass = UFortWeaponItemDefinition::StaticClass();
-    return Definition && WeaponClass && !IsBuildingPiece(Definition) && (reinterpret_cast<const UObject*>(Definition)->IsA(WeaponClass) || GadgetWeaponOf(Definition));
+    return Definition && WeaponClass && !IsBuildingPiece(Definition) && !AFortAthenaMutator_Daybreak::IsLevelExitVehiclePart(Definition) && (reinterpret_cast<const UObject*>(Definition)->IsA(WeaponClass) || GadgetWeaponOf(Definition));
 }
 
 static void TossAtFeet(AFortPawn* Pawn, const FFortItemEntry& Entry)
@@ -3379,7 +3380,7 @@ void AFortAthenaAIBotController::UsePowers()
     {
         return;
     }
-    if (RunIntoStormShield() || RunToIntel() || RunToCapturePoint() || RunToSquad())
+    if (RunIntoStormShield() || RunToIntel() || RunToCapturePoint() || RunToEscape() || RunToSquad())
     {
         return;
     }

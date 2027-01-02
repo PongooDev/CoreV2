@@ -1041,6 +1041,7 @@
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Private\DaybreakVehiclePartReplacementComponent.cpp" />
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Private\EnvQueryContext_Daybreak.cpp" />
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Private\EnvQueryTest_DaybreakWatchTowerOverlap.cpp" />
+    <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Private\FortAthenaAIBotController_Daybreak.cpp" />
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Daybreak\Source\DaybreakRuntime\Private\FortAthenaMutator_Daybreak.cpp" />
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Vendetta\Source\VendettaRuntime\Private\EnvQueryContext_VendettaLeadingPlayerLocation.cpp" />
     <ClCompile Include="..\FortniteGame\Plugins\GameFeatures\LTM\Vendetta\Source\VendettaRuntime\Private\FortAthenaMutator_Vendetta.cpp" />

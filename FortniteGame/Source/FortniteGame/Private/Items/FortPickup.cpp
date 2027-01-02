@@ -54,6 +54,9 @@
 
 #include <cmath>
 #include "Logging/LogMacros.h"
+#if WITH_SERVER_CODE
+#include "FortAthenaMutator_Daybreak.h"
+#endif
 
 DEFINE_LOG_CATEGORY_STATIC(LogFortPickup, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogFortPickup)
@@ -2065,7 +2068,7 @@ static void GivePickupToBot(AFortPickup* Pickup, AFortAthenaAIBotController* Bot
         }
         for (UFortWorldItem* Item : NewItems)
         {
-            if (!Bot->SwapForBetterItem(Item))
+            if (!Bot->SwapForBetterItem(Item) || AFortAthenaMutator_Daybreak::IsLevelExitVehiclePart(Entry->ItemDefinition))
             {
                 continue;
             }

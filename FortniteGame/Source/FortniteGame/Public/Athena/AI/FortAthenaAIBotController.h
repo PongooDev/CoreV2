@@ -284,6 +284,8 @@ public:
     UFortAthenaAIEvaluatorComponent* GetAIEvaluatorComponent() const;
     // The UFortAthenaNpcPatrollingComponent of a henchman, boss or Marauder, on the controller or its pawn; null on the others.
     UActorComponent* GetNpcPatrollingComponent();
+    // Core's: the helicopter the bot rides in has reached an exit of Impossible Escape.
+    void HandleEscaped();
 
 private:
     // Core's: one of the bot's powers, where it suits its fight with its target.
@@ -305,6 +307,12 @@ private:
     // Core's: a forced bot that took a player's invite in Impossible Escape stays by that squad's nearest player; whether it is
     // on its way. Epic's GetSquadLeader (16.40 0x430E740) finds only bots, so its FollowSquadLeader evaluator follows no player.
     bool RunToSquad();
+    // Core's, in Impossible Escape: the bot brings the helicopters their parts and rides along with its squad's player; whether
+    // it has something to do there. Epic gave its bots nothing for the mode. In FortAthenaAIBotController_Daybreak.cpp.
+    bool RunToEscape();
+    // Core's: takes a free seat behind the driver's.
+    bool BoardVehicle(AActor* VehicleActor);
+    void StopBehaviorTree();
     // Core's: the capture point the bot goes for (14.20's Marvel Takeover); null in other modes.
     class AHydrogenObjectiveActor* PickCapturePoint();
     // Puts Item in its slot and moves on what was there; the item that ends up without one, null when all have theirs.

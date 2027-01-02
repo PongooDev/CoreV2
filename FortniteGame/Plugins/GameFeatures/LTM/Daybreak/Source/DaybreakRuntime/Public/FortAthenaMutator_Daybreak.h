@@ -23,6 +23,7 @@ class AFortPlayerControllerAthena;
 class AFortPlayerPawn;
 class AFortPlayerPawnAthena;
 class AFortPlayerStateAthena;
+class UFortItemDefinition;
 class APlayerController;
 
 // 16.40's order (/Script/DaybreakRuntime.EDaybreakPhase).
@@ -132,6 +133,8 @@ public:
     static void HookVTables();
     // The match's, null in every other mode.
     static AFortAthenaMutator_Daybreak* GetCurrent();
+    // Core's: whether it is a helicopter's part, in a match of the mode.
+    static bool IsLevelExitVehiclePart(const UFortItemDefinition* Definition);
 
     static void HandleInitNewPlayerForAll(APlayerController* NewPlayer);
     void HandleInitNewPlayer(AController* NewPlayer);

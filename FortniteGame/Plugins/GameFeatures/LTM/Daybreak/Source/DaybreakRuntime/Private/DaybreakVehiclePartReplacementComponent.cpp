@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "DaybreakVehiclePartReplacementComponent.h"
+#include "Athena/AI/FortAthenaAIBotController.h"
 #include "Finder.h"
 #include "GameFramework/Actor.h"
 #include "GameFramework/Controller.h"
@@ -18,6 +19,17 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogDaybreakVehiclePart, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogDaybreakVehiclePart)
+
+// A player's, or one of the player bots'.
+static AFortInventory* InventoryOf(UObject* Controller)
+{
+    if (const AFortPlayerController* const Player = Cast<AFortPlayerController>(Controller))
+    {
+        return Player->WorldInventory;
+    }
+    const AFortAthenaAIBotController* const Bot = Cast<AFortAthenaAIBotController>(Controller);
+    return Bot ? static_cast<AFortInventory*>(Bot->Inventory) : nullptr;
+}
 
 static UFortWorldItem* FindItemOf(AFortInventory* Inventory, const UFortItemDefinition* Definition)
 {
@@ -49,8 +61,8 @@ bool UDaybreakVehiclePartReplacementComponent::AttemptInstallVehiclePart(AActor*
 {
 #if WITH_SERVER_CODE
     TArray<UFortItemDefinition*>& Required = ItemsRequiredToRepairVehicle;
-    AFortPlayerController* const Controller = PlayerState ? Cast<AFortPlayerController>(reinterpret_cast<UObject*>(PlayerState->GetOwner())) : nullptr;
-    AFortInventory* const Inventory = Controller ? static_cast<AFortInventory*>(Controller->WorldInventory) : nullptr;
+    UObject* const Controller = PlayerState ? reinterpret_cast<UObject*>(PlayerState->GetOwner()) : nullptr;
+    AFortInventory* const Inventory = InventoryOf(Controller);
     UFortWorldItem* const Item = VehicleItemDefinition && Required.Contains(VehicleItemDefinition) ? FindItemOf(Inventory, VehicleItemDefinition) : nullptr;
     if (!Item || GetOwner()->Role != ROLE_Authority)
     {
@@ -61,7 +73,7 @@ bool UDaybreakVehiclePartReplacementComponent::AttemptInstallVehiclePart(AActor*
     GetOwner()->FlushNetDormancy();
     GetOwner()->ForceNetUpdate();
     const int32_t NumberOfPartsStillNeeded = GetTotalPartsNeeded();
-    UE_LOG(LogDaybreakVehiclePart, Log, TEXT("Impossible Escape: %s installs %s in %s, %d parts to go"), *reinterpret_cast<UObject*>(Controller)->GetName(),
+    UE_LOG(LogDaybreakVehiclePart, Log, TEXT("Impossible Escape: %s installs %s in %s, %d parts to go"), *Controller->GetName(),
         *reinterpret_cast<UObject*>(VehicleItemDefinition)->GetName(), *reinterpret_cast<UObject*>(GetOwner())->GetName(), NumberOfPartsStillNeeded);
     // FDaybreakOnVehiclePartAdded: the helicopter's Blueprint repairs itself with the last part, the mutator tells the players.
     struct

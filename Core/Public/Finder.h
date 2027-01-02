@@ -1231,6 +1231,9 @@ namespace Finder
     // AFortGameModeAthena::RemoveFromAliveBots and CheckWinConditionOnPlayerRemoval (Natives), where the first passes the
     // second no finisher (12.00 to 15.30). False elsewhere: from 15.50 it passes the bot's own FinisherPawn.
     bool ResolveRemoveFromAliveBotsLive();
+    // AFortGameModeAthena::RemoveFromAliveBots (Natives' signature) as the server bot manager calls it, on the builds whose
+    // manager does (read on 16.40: 0x456B7D0, called at 0x4620673); 0 without it.
+    uintptr_t RemoveFromAliveBotsOfManager();
     // From 6.01: the player state's own store of a death and FDeathInfo::DeathCircumstance's value for a pawn (Natives),
     // the two calls the pawn's DBNO handling makes for the FDeathInfo it builds on the stack, after ToDeathCause (which
     // ResolveAthenaPawnDiedLive found). The offsets are the player state's: its DeathInfo, and DeathInfo's DeathCause,

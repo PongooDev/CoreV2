@@ -40139,6 +40139,21 @@ bool Finder::ResolveStartEndGamePhaseTeamLive()
     return true;
 }
 
+uintptr_t Finder::RemoveFromAliveBotsOfManager()
+{
+    // UFortServerBotManagerAthena's step for a bot that is out: mov rcx, [rbx+50h] (CachedGameMode); xor r8d, r8d; mov rdx, rsi; call
+    const uintptr_t Function = FunctionOf(L"Can't update bot count if no GameMode set...");
+    const uintptr_t Site = Function ? FindInstruction(Function, Finder::FunctionEnd(Function), { 0x48, 0x8B, 0x4B, -1, 0x45, 0x33, 0xC0, 0x48, 0x8B, 0xD6, 0xE8 }) : 0;
+    const uintptr_t Target = Site ? Finder::RelativeTarget(Site + 10, 1, 5) : 0;
+    if (!Target || !IsInText(Target))
+    {
+        Log::Info(L"Finder: AFortGameModeAthena::RemoveFromAliveBots not found from the server bot manager");
+        return 0;
+    }
+    Log::Info(L"Finder: AFortGameModeAthena::RemoveFromAliveBots at 0x{:X}, from the server bot manager", Target - Finder::ImageBase());
+    return Target;
+}
+
 bool Finder::ResolveRemoveFromAliveBotsLive()
 {
     static bool bSearched = false;

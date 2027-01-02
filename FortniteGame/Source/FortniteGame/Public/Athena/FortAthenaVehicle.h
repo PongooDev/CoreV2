@@ -5,7 +5,6 @@
 #include "GameplayTagContainer.h"
 #include "Math/Quat.h"
 #include "Math/Vector.h"
-#include "Misc/Optional.h"
 #include "Containers/Array.h"
 #include "Containers/Map.h"
 #include "StructArray.h"
@@ -258,7 +257,6 @@ public:
     void EjectAllPlayers();
     // VehicleAttributes' member of that name, if it has one.
     void SetVehicleAttribute(const FName& AttributeName, float Value);
-    TOptional<float> GetVehicleAttribute(const FName& AttributeName) const;
     static bool HasVehicleAttributes();
     bool IsInWater() const;
     // How deep the vehicle is under the surface of the water it is in, IFortVehicleInterface's (13.40).

@@ -17,11 +17,9 @@
 #include "Athena/AthenaMarkerComponent.h"
 #include "Athena/FortAthenaExitCraft.h"
 #include "Athena/FortAthenaMapInfo.h"
-#include "Athena/FortAthenaVehicle.h"
 #include "Athena/FortControllerComponent_IndicatedActorManagement.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
-#include "Athena/FortHoagieVehicle.h"
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/FortPlayerPawnAthena.h"
 #include "Athena/FortPlaylistAthena.h"
@@ -122,7 +120,6 @@
 #include "UObject/UObjectGlobals.h"
 #include "UObject/UObjectIterator.h"
 #include "UObject/WeakObjectPtr.h"
-#include "Vehicles/FortCharacterVehicle.h"
 #include "Weapons/FortWeapon.h"
 #include "Templates/Tuple.h"
 
@@ -999,7 +996,6 @@ static constexpr FCoreCheat CoreCheats[] = {
     { L"Match", L"BringDownWall", L"bringdownwall", L"Food Fight: the barrier comes down", ECheatMode::BattleRoyale },
     { L"Match", L"CheatMountExitVan", L"cheatmountexitvan", L"The Getaway: to the nearest van", ECheatMode::BattleRoyale },
     { L"Match", L"SetVehicleFuel", L"setvehiclefuel <amount>", L"the fuel of the car you're in", ECheatMode::BattleRoyale },
-    { L"Match", nullptr, L"vehiclespeed <multiplier | reset>", L"the top speed of the vehicle you're in", ECheatMode::BattleRoyale },
     { L"Match", nullptr, L"infinitegas [on | off]", L"the vehicle you're in uses no fuel", ECheatMode::BattleRoyale },
     { L"Match", L"TeleportToBountyTarget", L"teleporttobountytarget", L"next to the player you hunt for a bounty", ECheatMode::BattleRoyale },
     { L"Match", L"Collection_ShowNpcCount", L"collection_shownpccount", L"how many characters you have met", ECheatMode::BattleRoyale },
@@ -9564,179 +9560,6 @@ void UFortCheatManager::SetVehicleFuel(float FuelAmount)
     }
     Car->SetFuel(FMath::Clamp(FuelAmount, 0.0f, Car->GetFuelCapacity()));
     Reply(FString::Printf(TEXT("Your car has %.0f of %.0f fuel"), Car->GetFuel(), Car->GetFuelCapacity()));
-#endif
-}
-
-#if WITH_SERVER_CODE
-// The car's gears as the build has them, by GearIndex: its Gears, and what the game itself changed of them (GearInfos).
-static TArray<FRuntimeGearInfo> GetOwnGears(AFortDagwoodVehicle* Car)
-{
-    TArray<FRuntimeGearInfo> OwnGears;
-    UArrayProperty* const Gears = static_cast<UArrayProperty*>(FindReflected(Car->GetClass(), L"Gears", CASTCLASS_UArrayProperty));
-    UArrayProperty* const ReverseGears = static_cast<UArrayProperty*>(FindReflected(Car->GetClass(), L"ReverseGears", CASTCLASS_UArrayProperty));
-    UProperty* const Inner = Gears ? static_cast<UProperty*>(Gears->Inner) : nullptr;
-    const UScriptStruct* const GearStruct = Inner && Inner->GetClass()->HasAnyCastFlag(CASTCLASS_UStructProperty) ? static_cast<UStructProperty*>(Inner)->Struct : nullptr;
-    UProperty* const TopSpeed = FindReflected(GearStruct, L"TopSpeed", CASTCLASS_UFloatProperty);
-    UProperty* const MinSpeed = FindReflected(GearStruct, L"MinSpeed", CASTCLASS_UFloatProperty);
-    UProperty* const PushForce = FindReflected(GearStruct, L"PushForce", CASTCLASS_UFloatProperty);
-    if (!ReverseGears || !TopSpeed || !MinSpeed || !PushForce)
-    {
-        return OwnGears;
-    }
-    const int32_t NumReverseGears = ReverseGears->ContainerPtrToValuePtr<FScriptArray>(Car)->Num();
-    FScriptArray& GearArray = *Gears->ContainerPtrToValuePtr<FScriptArray>(Car);
-    for (int32_t Index = 0; Index < GearArray.Num(); ++Index)
-    {
-        void* const Gear = static_cast<uint8_t*>(GearArray.GetData()) + static_cast<size_t>(Index) * Inner->ElementSize;
-        OwnGears.Add(FRuntimeGearInfo{ NumReverseGears + Index, *TopSpeed->ContainerPtrToValuePtr<float>(Gear), *MinSpeed->ContainerPtrToValuePtr<float>(Gear), *PushForce->ContainerPtrToValuePtr<float>(Gear) });
-    }
-    // 16.20 renames the member.
-    UProperty* Modifiers = FindReflected(Car->GetClass(), L"DagwoodRuntimeModifiedProperties", CASTCLASS_UStructProperty);
-    Modifiers = Modifiers ? Modifiers : FindReflected(Car->GetClass(), L"RuntimeModifiedProperties", CASTCLASS_UStructProperty);
-    UArrayProperty* const GearInfos = Modifiers ? static_cast<UArrayProperty*>(FindReflected(static_cast<UStructProperty*>(Modifiers)->Struct, L"GearInfos", CASTCLASS_UArrayProperty)) : nullptr;
-    if (GearInfos && static_cast<UProperty*>(GearInfos->Inner)->ElementSize == sizeof(FRuntimeGearInfo))
-    {
-        for (const FRuntimeGearInfo& Changed : *GearInfos->ContainerPtrToValuePtr<TArray<FRuntimeGearInfo>>(Modifiers->ContainerPtrToValuePtr<void>(Car)))
-        {
-            for (FRuntimeGearInfo& Gear : OwnGears)
-            {
-                Gear = Gear.GearIndex == Changed.GearIndex ? Changed : Gear;
-            }
-        }
-    }
-    return OwnGears;
-}
-
-// TopSpeedScale only moves the speed at which the last gear stops pushing (16.00 0x42711A4). The air holds a car at about that
-// speed anyway: its drag is 0.0001 x speed^2 (cm/s, UFortPhysicsVehicleConfigs' DragCoefficient2, 16.00 0x4267DB0) and the Whiplash's
-// last gear pushes 600, so 84 km/h of its 90 (16.20's assets). For Multiplier times the speed the push has to be Multiplier^2 times, in the
-// gears before the last too: off the road the limit and the push are both a fraction, and the car never gets to the last one.
-static bool ScaleGears(AFortDagwoodVehicle* Car, float Multiplier)
-{
-    // What each car had before the first "vehiclespeed": GearInfos has Core's own gears after it.
-    static TMap<FWeakObjectPtr, TArray<FRuntimeGearInfo>> OwnGearsByCar;
-    const FWeakObjectPtr Key(reinterpret_cast<const UObject*>(Car));
-    if (!OwnGearsByCar.Contains(Key))
-    {
-        OwnGearsByCar.Add(Key, GetOwnGears(Car));
-    }
-    const TArray<FRuntimeGearInfo>& OwnGears = *OwnGearsByCar.Find(Key);
-    if (OwnGears.Num() == 0)
-    {
-        return false;
-    }
-    const int32_t Last = OwnGears.Num() - 1;
-    for (int32_t Index = 0; Index <= Last; ++Index)
-    {
-        FRuntimeGearInfo Gear = OwnGears[Index];
-        if (Multiplier > 1.0f)
-        {
-            Gear.PushForce = FMath::Max(Gear.PushForce, OwnGears[Last].PushForce * Multiplier * Multiplier);
-        }
-        else
-        {
-            // Only the last gear has the limit, so the car has to be in it by then. The limit itself is TopSpeedScale's.
-            Gear.MinSpeed *= Multiplier;
-            Gear.TopSpeed *= Index < Last ? Multiplier : 1.0f;
-        }
-        Car->ServerAddRuntimeGearsInfo(Gear);
-        UE_LOG(LogFortCheats, Log, TEXT("VehicleSpeed: %s gear %d: %.0f to %.0f km/h, push %.0f (its own %.0f to %.0f, %.0f)"), *Car->GetName(), Gear.GearIndex, Gear.MinSpeed, Gear.TopSpeed, Gear.PushForce,
-            OwnGears[Index].MinSpeed, OwnGears[Index].TopSpeed, OwnGears[Index].PushForce);
-    }
-    return true;
-}
-#endif
-
-void UFortCheatManager::VehicleSpeed(const FString& Arguments)
-{
-#if WITH_SERVER_CODE
-    constexpr float MaxMultiplier = 20.0f;
-    const FString Word = Trim(Arguments).ToLower();
-    const bool bReset = Word.Equals(TEXT("reset")) || Word.Equals(TEXT("off"));
-    TOptional<float> Multiplier = bReset ? TOptional<float>(1.0f) : ParseMultiplier(Word, MaxMultiplier);
-    APawn* const Pawn = LivePawnOf(GetPlayerController());
-    AFortPlayerPawn* const PlayerPawn = Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(Pawn));
-    FString Done = bReset ? FString(TEXT("The vehicle has its own top speed again"))
-        : FString::Printf(TEXT("The vehicle's top speed is %.2fx its own (vehiclespeed reset: its own again)"), Multiplier.Get(1.0f));
-    const FString Usage = FString::Printf(TEXT("Usage: vehiclespeed <0.05-%.0f | reset>, \"vehiclespeed 2\" doubles the top speed of the vehicle you're in"), MaxMultiplier);
-
-    // The B.R.U.T.E. is the driver's pawn and walks by its movement set, as in "speed".
-    if (PlayerPawn && AFortCharacterVehicle::StaticClass() && PlayerPawn->IsA(AFortCharacterVehicle::StaticClass()))
-    {
-        if (!Multiplier || !AFortPawn::FindStaticFunction_SetMovementSpeedMultiplier())
-        {
-            Reply(Multiplier ? FString(TEXT("This build's game has no speed the server can set for this vehicle")) : Usage);
-            return;
-        }
-        SetPlayerSpeedMultiplier(PlayerPawn, Multiplier.GetValue());
-        UE_LOG(LogFortCheats, Log, TEXT("VehicleSpeed: %s drives %s at %.2fx"), *GetNameSafe(GetPlayerController()), *PlayerPawn->GetName(), Multiplier.GetValue());
-        Reply(Done);
-        return;
-    }
-
-    AFortAthenaVehicle* const Vehicle = PlayerPawn && AFortAthenaVehicle::StaticClass() ? Cast<AFortAthenaVehicle>(reinterpret_cast<UObject*>(PlayerPawn->GetVehicleActor())) : nullptr;
-    if (!Vehicle)
-    {
-        Reply(Multiplier ? FString(TEXT("vehiclespeed needs you in a vehicle")) : Usage);
-        return;
-    }
-    // The driver's game drives the vehicle, so only what replicates to it counts: VehicleAttributes, by whose TopSpeedScale both
-    // sides multiply the last gear's top speed (16.00 0x42711A4) and a plane's (0x425C9D4), and a car's runtime gears. A car in the
-    // async physics uses neither by itself: the driver's CoreClient.dll puts them in (AFortDagwoodVehicle::ApplyRuntimeGears). The other
-    // vehicles' gears and every vehicle's configs are each game's own class defaults, and the Choppa flies by its own alone.
-    static const FName TopSpeedScale(L"TopSpeedScale");
-    const TOptional<float> Current = Vehicle->GetVehicleAttribute(TopSpeedScale);
-    if (!Current)
-    {
-        Reply(TEXT("This build's game takes no top speed from the server: vehiclespeed needs a later build"));
-        return;
-    }
-    if (AFortHoagieVehicle::StaticClass() && Vehicle->IsA(AFortHoagieVehicle::StaticClass()))
-    {
-        Reply(TEXT("The Choppa flies at its own game's speed: the server can't set it"));
-        return;
-    }
-    if (!Multiplier)
-    {
-        Reply(FString::Printf(TEXT("The vehicle's top speed is %.2fx its own. %s"), Current.GetValue(), *Usage));
-        return;
-    }
-    AFortDagwoodVehicle* const Car = AFortDagwoodVehicle::HasServerAddRuntimeGearsInfo() ? Cast<AFortDagwoodVehicle>(Vehicle) : nullptr;
-    // Core's limit: 5 already gives the Whiplash's last gear 15000, near four times the push of its first.
-    constexpr float MaxCarMultiplier = 5.0f;
-    const bool bTooFast = Car && Multiplier.GetValue() > MaxCarMultiplier;
-    if (bTooFast)
-    {
-        Multiplier = MaxCarMultiplier;
-    }
-    if (Car && ScaleGears(Car, Multiplier.GetValue()))
-    {
-        Done = bReset ? Done : FString::Printf(TEXT("The car's top speed is %.2fx its own%s (vehiclespeed reset: its own again). The driver needs the newest CoreClient.dll for it"), Multiplier.GetValue(), bTooFast ? TEXT(", the most a car takes") : TEXT(""));
-    }
-    else if (Multiplier.GetValue() > 1.0f)
-    {
-        Done = FString::Printf(TEXT("The vehicle's speed limit is %.2fx its own, but the server can't make its engine stronger on this build, so it may not get faster (vehiclespeed reset: its own again)"), Multiplier.GetValue());
-    }
-    // The set's too, which an effect on the vehicle (ice) writes back from.
-    UProperty* const SetProperty = FindReflected(Vehicle->GetClass(), L"VehicleMovementSet", CASTCLASS_UObjectProperty);
-    UObject* const MovementSet = SetProperty ? *SetProperty->ContainerPtrToValuePtr<UObject*>(Vehicle) : nullptr;
-    UProperty* const Attribute = MovementSet ? FindReflected(MovementSet->GetClass(), L"TopSpeedScale", CASTCLASS_UStructProperty) : nullptr;
-    if (Attribute && Attribute->ElementSize >= FGameplayAttributeData::StaticStruct()->GetPropertiesSize())
-    {
-        FGameplayAttributeData& Data = *Attribute->ContainerPtrToValuePtr<FGameplayAttributeData>(MovementSet);
-        Data.BaseValue = Multiplier.GetValue();
-        Data.CurrentValue = Multiplier.GetValue();
-    }
-    Vehicle->SetVehicleAttribute(TopSpeedScale, Multiplier.GetValue());
-    if (Car)
-    {
-        // The server's own car, which the driver's states correct.
-        Car->ApplyRuntimeGears();
-    }
-    Vehicle->ForceNetUpdate();
-    UE_LOG(LogFortCheats, Log, TEXT("VehicleSpeed: %s's %s has TopSpeedScale %.2f (was %.2f)"), *GetNameSafe(GetPlayerController()), *Vehicle->GetName(),
-        Vehicle->GetVehicleAttribute(TopSpeedScale).Get(0.0f), Current.GetValue());
-    Reply(Done);
 #endif
 }
 

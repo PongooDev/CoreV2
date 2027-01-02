@@ -6,7 +6,6 @@
 #include "CrashLog.h"
 #include "Diagnostics.h"
 #include "Finder.h"
-#include "FortDagwoodVehicle.h"
 #include "GameThread.h"
 #include "Hooks.h"
 #include "Log.h"
@@ -131,7 +130,6 @@ static void Start()
         UFortCheatManager::StartSpeedView();
         ABuildingSMActor::HookClientVTables();
         ABuildingFoundation::HookClientNatives();
-        AFortDagwoodVehicle::HookClientNatives();
     });
 
     Log::Info(L"Core Client startup complete");

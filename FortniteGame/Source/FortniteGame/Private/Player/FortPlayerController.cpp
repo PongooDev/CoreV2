@@ -4262,8 +4262,7 @@ void AFortPlayerController::RunServerCheat(const FString& Msg)
     // "toggleunlimitedhealth"), which the game's flips without a word, and "buildwith", whose material and level never
     // reached the pieces (its client runs it too) and which answered nothing, and "switchteam [team]" (#1279), whose
     // exec has no parameter. "showenemies [on | off]" (#1279) marks the living enemies for them alone (12.00+).
-    // "vehiclespeed <multiplier | reset>" (#1293) changes the top speed of the vehicle they are in, and "infinitegas
-    // [on | off]" (#1293) keeps it from using fuel.
+    // "infinitegas [on | off]" (#1293) keeps the vehicle they are in from using fuel.
     // "spawnbosses" (#1293) puts the season's bosses at their own places (12.00+).
     // "killscore <kills>" (or "setkillscore"; Core-Backend #145) sets their kill count, for trying what reads it.
     // "stoptimer [on | off]" and "resumetimer" (#186) stop and resume Save the World's mission timer, for every player
@@ -4311,7 +4310,6 @@ void AFortPlayerController::RunServerCheat(const FString& Msg)
         { L"sethealthpercent", &UFortCheatManager::HealthPercent },
         { L"toggleinfinitedurability", &UFortCheatManager::InfiniteDurability },
         { L"speed", &UFortCheatManager::Speed },
-        { L"vehiclespeed", &UFortCheatManager::VehicleSpeed },
         { L"infinitegas", &UFortCheatManager::InfiniteGas },
         { L"buildwith", &UFortCheatManager::BuildWith },
         { L"teleportto", &UFortCheatManager::TeleportTo },

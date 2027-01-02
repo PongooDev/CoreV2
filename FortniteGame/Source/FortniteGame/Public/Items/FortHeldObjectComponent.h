@@ -46,7 +46,7 @@ public:
     DefineUProperty(FVector, MovementVelocity)
 };
 
-// What makes an actor a physics object (held objects from 16.00, CL-15685441: the Spire's runestone).
+// What makes an actor a physics object (a held object can have one from 14.20 on; 16.00, CL-15685441: the Spire's runestone).
 class UFortPhysicsObjectComponent : public UActorComponent
 {
     DefineUnrealClass(UFortPhysicsObjectComponent, FortniteGame)
@@ -115,7 +115,7 @@ public:
     DefineUProperty(TWeakObjectPtr<AFortWeapon>, GrantedWeapon)
     DefineUProperty(UProjectileMovementComponent*, ProjectileMovementComponent)
     DefineOptionalUProperty(EAttachmentRule, PlayerAttachmentScaleRule)
-    // 16.00 (CL-15685441): BeginPlay finds it on the owner.
+    // From 14.20 (14.60 CL-14786821 +0x228). 16.00 (CL-15685441): BeginPlay finds it on the owner.
     DefineOptionalUProperty(UFortPhysicsObjectComponent*, PhysicsObjectComponent)
     // 16.00 (CL-15685441): the projectile that carries an object that isn't one itself, the Irwin chicken (B_Prj_NugGuide).
     DefineOptionalUProperty(TSubclassOf<AFortProjectileBase>, GuideProjectileClass)
@@ -184,6 +184,6 @@ private:
     AFortPlayerPawn* GetOwningPawn() const;
     void SetOwningPawn(AFortPlayerPawn* Pawn);
     AFortPlayerController* GetOwningController() const;
-    // Core's name: the holder's bHoldingObject, from 16.00 on (the builds with a PhysicsObjectComponent).
+    // Core's name: the holder's bHoldingObject (in every build looked at from 11.31 to 16.00).
     static void SetHoldingObject(AFortPlayerController* Controller, bool bHolding);
 };

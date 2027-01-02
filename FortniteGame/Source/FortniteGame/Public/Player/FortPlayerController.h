@@ -182,8 +182,10 @@ public:
     // magazine kept full; Core's client keeps its own count of the magazine full only while the server's is (#155).
     DefineBitfieldUProperty(bInfiniteAmmo)
     static bool HasInfiniteAmmoFlag() { return Member_bInfiniteAmmo.IsAvailable(); }
-    // Replicated: OnRep_HoldingObject (21.40 0x14AB79830, 16.00 0x4E332BC) pushes the owning client's HeldObjectsInputComponent
-    // (drop, throw and place), and its DropCarriedObject sends ServerDropCarriedObject only while it is set.
+    // Replicated: OnRep_HoldingObject (21.40 0x14AB79830, 16.00 0x4E332BC, 14.60 0x329CD30, 12.60 0x239D940) pushes the owning
+    // client's HeldObjectsInputComponent, the only one that binds "AlternateInteractPlace" (the put-down key the HUD shows; 14.60
+    // 0x2B7D320 sends Event.PlaceHeldObject, GA_HeldObject_Place_Component's trigger). 14.60's and 16.00's DropCarriedObject
+    // sends ServerDropCarriedObject only while it is set.
     DefineBitfieldUProperty(bHoldingObject)
     static bool HasHoldingObject() { return Member_bHoldingObject.IsAvailable(); }
     DefineBitfieldUProperty(bCheatGhost)

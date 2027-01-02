@@ -110,8 +110,9 @@ void UFortPhysicsSimulationLibrary::StartSimulatingPhysicsObject(UFortPhysicsObj
 void UFortHeldObjectComponent::SetHoldingObject(AFortPlayerController* Controller, bool bHolding)
 {
 #if WITH_SERVER_CODE
-    // Best guess at the place: only stripped code writes it in any build.
-    if (Controller && Member_PhysicsObjectComponent.IsAvailable() && AFortPlayerController::HasHoldingObject())
+    // Best guess at the place: only stripped code writes it in any build. Every build with the flag needs it, physics object
+    // or not: 12.60's OnRep_HoldingObject (0x239D940) pushes the HeldObjectsInputComponent from it as 14.60's does.
+    if (Controller && AFortPlayerController::HasHoldingObject())
     {
         Controller->bHoldingObject = bHolding;
         Controller->ForceNetUpdate();

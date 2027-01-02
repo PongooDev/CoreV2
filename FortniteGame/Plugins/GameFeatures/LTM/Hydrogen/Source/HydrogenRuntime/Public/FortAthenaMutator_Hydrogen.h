@@ -137,6 +137,8 @@ private:
     DECLARE_FUNCTION(execEndGame);
     static void BeginPlayHK(AFortAthenaMutator_Hydrogen* This);
     static void OnGamePhaseChangedHK(AFortAthenaMutator_Hydrogen* This, uint8_t NewPhase);
+    // From 15.20, where the UFunction is AFortAthenaMutator_GameModeBase's.
+    static void OnGamePhaseStepChangedHK(AFortAthenaMutator_Hydrogen* This, const void* SafeZoneInterface, uint8_t GamePhaseStep);
 
     // Unreflected: the nodes of the path (+0x530), read by GotoNextStormShieldNode and GetTimeToNextNode. It fills the gap
     // between DefaultRespawnCameraActorClass and HydrogenCapturePointsPathsIndex. Null where that gap isn't there.

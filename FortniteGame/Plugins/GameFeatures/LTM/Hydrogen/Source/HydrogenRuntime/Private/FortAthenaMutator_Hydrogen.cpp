@@ -740,6 +740,11 @@ void AFortAthenaMutator_Hydrogen::OnGamePhaseChangedHK(AFortAthenaMutator_Hydrog
 #endif
 }
 
+void AFortAthenaMutator_Hydrogen::OnGamePhaseStepChangedHK(AFortAthenaMutator_Hydrogen* This, const void* SafeZoneInterface, uint8_t GamePhaseStep)
+{
+    This->OnGamePhaseStepChanged(GamePhaseStep);
+}
+
 void AFortAthenaMutator_Hydrogen::HookVTables()
 {
 #if WITH_SERVER_CODE
@@ -788,7 +793,26 @@ void AFortAthenaMutator_Hydrogen::HookVTables()
     HydrogenBeginPlay = reinterpret_cast<decltype(HydrogenBeginPlay)>(VTable[BeginPlayIndex]);
     HydrogenOnGamePhaseChanged = reinterpret_cast<decltype(HydrogenOnGamePhaseChanged)>(VTable[PhaseIndex]);
     // Their execs are the build's shared stubs: each gets a native of its own.
-    FindStaticFunction_OnGamePhaseStepChanged()->SetNativeFunc(&execOnGamePhaseStepChanged);
+    UFunction* const StepFunction = FindStaticFunction_OnGamePhaseStepChanged();
+    if (StepFunction->GetOuter() == reinterpret_cast<UObject*>(StaticClass()))
+    {
+        StepFunction->SetNativeFunc(&execOnGamePhaseStepChanged);
+    }
+    else
+    {
+        // 15.20 (CL-15070882) has one UFunction on AFortAthenaMutator_GameModeBase, which Team Rumble's mutator and others use too,
+        // and its exec (0x30EB110) calls a virtual (slot 0x1D8), empty in the base and here (0x9DBAF0).
+        const std::vector<int32_t> StepCalls = Finder::DecodedVirtualCallDisplacements(reinterpret_cast<uintptr_t>(StepFunction->GetNativeFunc()));
+        const int32_t StepIndex = StepCalls.size() == 1 && StepCalls.front() % 8 == 0 ? StepCalls.front() / 8 : -1;
+        if (StepIndex > 0 && Finder::IsStubFunction(Finder::Unthunk(reinterpret_cast<uintptr_t>(VTable[StepIndex]))))
+        {
+            Hooks::SwapVTable(L"AFortAthenaMutator_Hydrogen::OnGamePhaseStepChanged", VTable, StepIndex, reinterpret_cast<void*>(&OnGamePhaseStepChangedHK));
+        }
+        else
+        {
+            UE_LOG(LogFortLTMHydrogen, Warning, TEXT("Finder: AFortAthenaMutator_Hydrogen::OnGamePhaseStepChanged's slot not found, the circle sets out with the safe zones' phase"));
+        }
+    }
     FindStaticFunction_PositionHydrogenStormShield()->SetNativeFunc(&execPositionHydrogenStormShield);
     FindStaticFunction_TickHydrogenStormShield()->SetNativeFunc(&execTickHydrogenStormShield);
     FindStaticFunction_AddBonusVictoryPointsForLockedCapturePoints()->SetNativeFunc(&execAddBonusVictoryPointsForLockedCapturePoints);

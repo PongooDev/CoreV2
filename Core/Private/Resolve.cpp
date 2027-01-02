@@ -28781,7 +28781,8 @@ static bool ContainsDisp32(uintptr_t Begin, uintptr_t End, int32_t Displacement)
 // 0x108-0x10A), and a walk that stopped there never reached AFortPawn::EquipDefaultWeapon (1.8 slot 0x133 = 0x7D9370,
 // 1.7.2 0x137 = 0x783300) or AFortPlayerPawn::EquipLastWeapon (0x18E: 1.8 0x7D93A0, 1.7.2 0x7CA430). Both came back -1,
 // so the pawn kept no weapon when an ability weapon such as Goin' Commando's minigun went away (#115).
-static int32_t UniqueSlotReferencing(void** VTable, size_t MaxSize, std::initializer_list<ptrdiff_t> Offsets, bool bNeedsCall)
+// bColdPieces: a split function's cold pieces count too, towards the size as well (16.00 on, Finder::HasColdPieces).
+static int32_t UniqueSlotReferencing(void** VTable, size_t MaxSize, std::initializer_list<ptrdiff_t> Offsets, bool bNeedsCall, bool bColdPieces = false)
 {
     int32_t Found = -1;
     uintptr_t FoundFunction = 0;
@@ -28801,7 +28802,20 @@ static int32_t UniqueSlotReferencing(void** VTable, size_t MaxSize, std::initial
         {
             continue;
         }
-        const bool bReferencesAll = std::all_of(Offsets.begin(), Offsets.end(), [&](ptrdiff_t Offset) { return ContainsDisp32(Function, End, static_cast<int32_t>(Offset)); });
+        std::vector<std::pair<uintptr_t, uintptr_t>> Pieces = bColdPieces ? Finder::FunctionChunks(Function) : std::vector<std::pair<uintptr_t, uintptr_t>>();
+        if (Pieces.empty())
+        {
+            Pieces.emplace_back(Function, End);
+        }
+        size_t Size = 0;
+        for (const auto& [PieceBegin, PieceEnd] : Pieces)
+        {
+            Size += PieceEnd - PieceBegin;
+        }
+        const bool bReferencesAll = Size < MaxSize && std::all_of(Offsets.begin(), Offsets.end(), [&](ptrdiff_t Offset)
+        {
+            return std::any_of(Pieces.begin(), Pieces.end(), [Offset](const auto& Piece) { return ContainsDisp32(Piece.first, Piece.second, static_cast<int32_t>(Offset)); });
+        });
         if (bReferencesAll && (!bNeedsCall || FindRawCall(Function, End)))
         {
             if (FoundFunction)
@@ -30235,6 +30249,12 @@ bool Finder::ResolveWeaponAmmoLive(ptrdiff_t AmmoCountOffset, ptrdiff_t ItemEntr
     if (Index < 0)
     {
         Index = UniqueSlotReferencing(WeaponVTable, 0x100, { AmmoCountOffset, ItemEntryGuidOffset }, true);
+    }
+    // 16.00 (CL-15685441, slot 0x104, 0x1854B3C) has the server's part, the only one reading either member, in a cold piece
+    // (0x3195C72). 16.10 (0x4CCD2A0), 16.20 (0x4DC24B4) and 16.30 (0x4E81B2C) have it in one piece again.
+    if (Index < 0 && Finder::HasColdPieces())
+    {
+        Index = UniqueSlotReferencing(WeaponVTable, 0x100, { AmmoCountOffset, ItemEntryGuidOffset }, true, true);
     }
     if (Index < 0)
     {

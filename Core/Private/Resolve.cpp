@@ -31663,7 +31663,9 @@ uint8_t* Finder::ResolveMarkKicked(ptrdiff_t MyPlayerInfoOffset)
     // the log in a cold piece of it.
     const bool bCallGone = !Call && Finder::HasColdPieces();
     const uintptr_t LogoutLog = Call || bCallGone ? First(Finder::StringRefs(L"Notify player log out: end zone %d, no player info %d, abandoned %d, tutorial %d")) : 0;
-    const uintptr_t Logout = bCallGone && LogoutLog ? LogoutLog - 0x80 : Finder::FunctionStart(LogoutLog);
+    // 16.30 (CL-16163563) has the log in a function of its own, called at 0x1246801 (what StringRefs gives): the compares (0x124676A,
+    // 0x1246774) lie a little further before it.
+    const uintptr_t Logout = bCallGone && LogoutLog ? LogoutLog - (Byte(LogoutLog) == 0xE8 ? 0xA0 : 0x80) : Finder::FunctionStart(LogoutLog);
     const uintptr_t LogoutEnd = bCallGone ? LogoutLog : Logout ? Finder::FunctionEnd(Logout) : 0;
     const auto ByteCompare = [](uintptr_t Address) -> int32_t
     {

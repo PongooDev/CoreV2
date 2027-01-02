@@ -29414,6 +29414,12 @@ bool Finder::ResolveVehicleDamageableParts(ptrdiff_t DamageablePartsOffset)
         Configs = FindInstruction(OnRep, OnRep + 0x60, { 0x4C, 0x8D, 0xB1, -1, -1, -1, -1, 0x49, 0x8B, 0x06, 0x49, 0x8B, 0xCE, 0xFF, 0x50, -1 });
         ConfigsCall = Configs + 13;
     }
+    if (!Configs && IsInText(OnRep) && Finder::HasColdPieces())
+    {
+        // 16.40 (CL-16218553, 0xFDFFF8): lea r12, [rcx+interface]; mov rax, [r12]; mov rcx, r12; call [rax+38h].
+        Configs = FindInstruction(OnRep, OnRep + 0x60, { 0x4C, 0x8D, 0xA1, -1, -1, -1, -1, 0x49, 0x8B, 0x04, 0x24, 0x49, 0x8B, 0xCC, 0xFF, 0x50, -1 });
+        ConfigsCall = Configs + 14;
+    }
 
     // HandleDamaged (13.00 slot 0x198 0x1D0B760; 13.20 0x1D85850), with the hit it read from the effect context, unless
     // bLeakingFuel is set: lea rdx, [rsp+Hit]; mov rcx, this; call [rax+E48h]; test al, al; je; mov rax, [this];
@@ -29560,10 +29566,11 @@ int32_t Finder::VehiclePreviousLinearVelocityOffset()
 {
     // PutToSleep (13.00 slot 0x126, 0x1D10EF0): or byte ptr [rbx+disp32], 40h (asleep), then, at its end, PreviousLinearVelocity =
     // FVector::ZeroVector: movsd xmm0, [ZeroVector]; movsd [rbx+Offset], xmm0; mov eax, [ZeroVector.Z]; mov [rbx+Offset+8], eax.
-    // 13.30 (0x1DF3820) keeps the asleep flag in bit 01h, 16.20 (CL-15987165 0x156AA38) in bit 02h, 12.00 (0x1775C10) in bit 20h.
+    // 13.30 (0x1DF3820) keeps the asleep flag in bit 01h, 16.20 (CL-15987165 0x156AA38) in bit 02h, 12.00 (0x1775C10) in bit 20h,
+    // 16.40 (CL-16218553 0xF50AB4) in bit 04h.
     int32_t Offset = -1;
     void** const VTable = CdoVTable(L"/Script/FortniteGame.FortAthenaVehicle");
-    for (const int AsleepBit : { 0x40, 0x01, 0x02, 0x20 })
+    for (const int AsleepBit : { 0x40, 0x01, 0x02, 0x20, 0x04 })
     {
         FirstVTableIndexWhere(VTable, [&Offset, AsleepBit](uintptr_t Entry)
         {

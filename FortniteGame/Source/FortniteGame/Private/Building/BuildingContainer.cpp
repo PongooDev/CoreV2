@@ -1659,13 +1659,8 @@ void ABuildingContainer::HookVTables()
         // kept PostUpdate's Super call goes to the stripped ABuildingSMActor::PostUpdate, as the other buildings' do.
         else if (InitializeTierGroupDataIndex >= 0)
         {
-            // 3.2's stub (0xA2A550) is mov rax, [rcx]; jmp [rax+GetWorld]: a leaf with no unwind entry, so
-            // Finder::IsGetWorldStub (which needs the function's end) does not see it.
             const uintptr_t InitializeTierGroupData = reinterpret_cast<uintptr_t>(VTable[InitializeTierGroupDataIndex]);
-            const int32_t GetWorld = Natives::UObject_GetWorldIndex >= 0 || Finder::ResolveObjectGetWorld() ? Natives::UObject_GetWorldIndex * static_cast<int32_t>(sizeof(void*)) : -1;
-            const bool bGetWorldTail = GetWorld > 0
-                && Finder::BodyIs(InitializeTierGroupData, { 0x48, 0x8B, 0x01, 0x48, 0xFF, 0xA0, static_cast<uint8_t>(GetWorld), static_cast<uint8_t>(GetWorld >> 8), static_cast<uint8_t>(GetWorld >> 16), static_cast<uint8_t>(GetWorld >> 24) });
-            if (bGetWorldTail || Finder::IsStubFunction(InitializeTierGroupData) || Finder::IsGetWorldStub(InitializeTierGroupData, 0))
+            if (Finder::IsGetWorldTail(InitializeTierGroupData) || Finder::IsStubFunction(InitializeTierGroupData) || Finder::IsGetWorldStub(InitializeTierGroupData, 0))
             {
                 Hooks::SwapVTable(L"ABuildingContainer::InitializeTierGroupData", VTable, InitializeTierGroupDataIndex, reinterpret_cast<void*>(&InitializeTierGroupDataHK));
             }

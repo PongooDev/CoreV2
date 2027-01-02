@@ -1690,6 +1690,8 @@ namespace Finder
     // UFortPickupInstigatorRegistryComponent::AddPickupInstigator ("return INDEX_NONE"). Null when it isn't stripped.
     uint8_t* ItemListAddPickupInstigatorCall(UFunction* OnRepItemListData, UFunction* AddPickupInstigator);
     bool IsGetWorldStub(uintptr_t Function, uintptr_t Super);
+    // A stripped function whose whole body is a jump to GetWorld.
+    bool IsGetWorldTail(uintptr_t Function);
     // The stripped ABuildingContainer::SpawnLoot that logs its call before IsGetWorldStub's body; 0 when the build has none.
     uintptr_t LoggedSpawnLootStub();
     // 12.40+: the step that gives a MarkerStream entry its UFortWorldMarker (UAthenaMarkerComponent* this, FFortWorldMarkerData*

@@ -31221,6 +31221,27 @@ uint8_t* Finder::ItemListAddPickupInstigatorCall(UFunction* OnRepItemListData, U
 // 2.4.2 leaves these: ABuildingContainer::SpawnLoot is `if (Role == ROLE_Authority) GetWorld(); return false;`
 // (0x4B29A0) and its PostUpdate calls the stripped ABuildingSMActor::PostUpdate (0x4AA8B0), then tail-jumps to
 // GetWorld (0x4AA840).
+// AActor::GetWorld, which 16.30 (CL-16163563 0xC30D50) calls directly where older builds go through the vtable.
+static uintptr_t ActorGetWorld()
+{
+    static const uintptr_t Function = Finder::HasColdPieces() && (Natives::UObject_GetWorldIndex >= 0 || Finder::ResolveObjectGetWorld())
+        ? VTableEntry(CdoVTable(L"/Script/Engine.Actor"), Natives::UObject_GetWorldIndex) : 0;
+    return Function;
+}
+
+bool Finder::IsGetWorldTail(uintptr_t Function)
+{
+    if (!IsInText(Function) || (Natives::UObject_GetWorldIndex < 0 && !Finder::ResolveObjectGetWorld()))
+    {
+        return false;
+    }
+    // 3.2's (0xA2A550) is mov rax, [rcx]; jmp [rax+GetWorld], 16.30's (CL-16163563 0x46EA9BC) jmp AActor::GetWorld: leaves with
+    // no unwind entry, so IsGetWorldStub, which needs the function's end, doesn't see them.
+    const int32_t GetWorld = Natives::UObject_GetWorldIndex * static_cast<int32_t>(sizeof(void*));
+    return (Finder::BodyIs(Function, { 0x48, 0x8B, 0x01, 0x48, 0xFF, 0xA0 }) && *reinterpret_cast<const int32_t*>(Function + 6) == GetWorld)
+        || (ActorGetWorld() && Byte(Function) == 0xE9 && Finder::RelativeTarget(Function, 1, 5) == ActorGetWorld());
+}
+
 bool Finder::IsGetWorldStub(uintptr_t Function, uintptr_t Super)
 {
     if (!IsInText(Function) || (Natives::UObject_GetWorldIndex < 0 && !Finder::ResolveObjectGetWorld()))
@@ -31248,7 +31269,11 @@ bool Finder::IsGetWorldStub(uintptr_t Function, uintptr_t Super)
     }
     for (uintptr_t Call = FindRawCall(Function, End); Call; Call = FindRawCall(Call + 5, End))
     {
-        if (!Super || Finder::RelativeTarget(Call, 1, 5) != Super)
+        if (ActorGetWorld() && Finder::RelativeTarget(Call, 1, 5) == ActorGetWorld())
+        {
+            ++GetWorldCalls;
+        }
+        else if (!Super || Finder::RelativeTarget(Call, 1, 5) != Super)
         {
             return false;
         }
@@ -31281,6 +31306,14 @@ uintptr_t Finder::LoggedSpawnLootStub()
                     return 0;
                 }
                 GetWorldCall = Address;
+            }
+        }
+        // 16.30 (CL-16163563 0x47CA1B4) calls AActor::GetWorld directly (0x47CA25E), then mov rbx, [rsp+78h]; xor al, al.
+        for (uintptr_t Call = !GetWorldCall && ActorGetWorld() ? FindRawCall(Function, End) : 0; Call; Call = FindRawCall(Call + 5, End))
+        {
+            if (Finder::RelativeTarget(Call, 1, 5) == ActorGetWorld())
+            {
+                return FindInstruction(Call + 5, std::min(Call + 12, End), { 0x32, 0xC0 }) ? Function : 0;
             }
         }
         // xor al, al right after the world's call: the result is always false, no loot. 16.00 (CL-15685441, 0x4498B30,

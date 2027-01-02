@@ -39554,6 +39554,14 @@ bool Finder::ResolveAthenaPawnDiedLive(ptrdiff_t PlaceOffset, ptrdiff_t SecondsA
                 bStaticDeathCause = true;
                 return true;
             }
+            // 16.30 (CL-16163563 0x46860C9) has it on rsp: call ToDeathCause (0x469A378); mov [rsp+61h], al; mov ebx, 1; ...; mov [rsp+60h], bl.
+            if (Finder::HasColdPieces() && DeathInfoDBNOOffset + 1 == DeathCauseOffset && Byte(Site + 5) == 0x88 && Byte(Site + 6) == 0x44 && Byte(Site + 7) == 0x24
+                && FindInstructionInRange(Site + 9, Site + 0x10, { 0xBB, 0x01, 0x00, 0x00, 0x00 }) && FindInstructionInRange(Site + 9, Site + 0x30, { 0x88, 0x5C, 0x24, static_cast<uint8_t>(Byte(Site + 8) - 1) }))
+            {
+                GetDeathCause = Finder::RelativeTarget(Site, 1, 5);
+                bStaticDeathCause = true;
+                return true;
+            }
             // 16.10 (CL-15913292, 0x443A548): call ToDeathCause (0x4450F24); mov [rbp-7Fh], al; xor ebx, ebx; mov eax, 1; ...; mov
             // [rbp-80h], al.
             if (Finder::HasColdPieces() && DeathInfoDBNOOffset + 1 == DeathCauseOffset && Byte(Site + 5) == 0x88 && Byte(Site + 6) == 0x45

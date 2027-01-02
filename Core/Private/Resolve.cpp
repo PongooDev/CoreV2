@@ -35791,6 +35791,11 @@ bool Finder::ResolveAddToAlivePlayersLive()
     }
     if (!Add)
     {
+        // 16.40 (CL-16218553, 0x45477A0).
+        Add = FunctionOf(L"FortGameModeAthena::AddToAlivePlayers: Player [%s] PC [%s] doesn't have a valid PvP team, and won't be added to the alive players list.");
+    }
+    if (!Add)
+    {
         Log::Error(L"Finder: AFortGameModeAthena::AddToAlivePlayers not found");
         return false;
     }
@@ -36077,6 +36082,13 @@ static bool IsDisp32AccessAnyBase(uintptr_t Site, uint8_t Opcode, int32_t Reg, p
 }
 
 static const wchar_t* const RemoveFromAlivePlayersLog = L"FortGameModeAthena: RemoveFromAlivePlayers called for Player [%s] who wasn't in the AlivePlayers list.";
+
+static uintptr_t RemoveFromAlivePlayers()
+{
+    // 16.40 (CL-16218553, 0x456BA44) words its line anew.
+    const uintptr_t Function = FunctionOf(RemoveFromAlivePlayersLog);
+    return Function ? Function : FunctionOf(L"FortGameModeAthena::RemoveFromAlivePlayers: called for Player [%s] PC [%s] who wasn't in the AlivePlayers list.");
+}
 
 bool Finder::ResolveMatchStatsLive()
 {
@@ -36427,7 +36439,7 @@ int32_t Finder::StrippedAthenaPawnDiedIndex(ptrdiff_t MarkerComponentOffset, ptr
     // win had no StartEndGamePhase to end the match with (CoreV2 #270).
     uintptr_t MapCursorRemoval = 0;
     const uintptr_t AthenaEnd = Finder::FunctionStart(Athena) == Athena ? Finder::FunctionEnd(Athena) : 0;
-    const uintptr_t Remove = FunctionOf(RemoveFromAlivePlayersLog);
+    const uintptr_t Remove = RemoveFromAlivePlayers();
     // A short function that never calls RemoveFromAlivePlayers.
     const auto IsShortWithoutRemove = [Remove](uintptr_t Function)
     {
@@ -39543,7 +39555,7 @@ bool Finder::ResolveAthenaPawnDiedLive(ptrdiff_t PlaceOffset, ptrdiff_t SecondsA
 
     // AFortGameModeAthena::RemoveFromAlivePlayers (1.9.1 0x4325C0, 1.9 0x433200) logs this, and its last call is the solo
     // win (1.9.1 0x438B50, after "is the last player alive.  Starting end game.").
-    const uintptr_t Remove = FunctionOf(RemoveFromAlivePlayersLog);
+    const uintptr_t Remove = RemoveFromAlivePlayers();
     const std::vector<std::pair<uintptr_t, uintptr_t>> RemoveCalls = CallsOf(Remove);
     uintptr_t SoloWin = RemoveCalls.empty() ? 0 : RemoveCalls.back().second;
 

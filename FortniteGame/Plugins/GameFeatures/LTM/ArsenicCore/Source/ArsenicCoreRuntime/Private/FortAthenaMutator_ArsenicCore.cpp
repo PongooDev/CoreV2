@@ -999,7 +999,9 @@ void AFortAthenaMutator_ArsenicCore::HookVTables()
     const int32_t NoRespawningIndex = FindSlotByString(VTable, L"AFortAthenaMutator_ArsenicCore::AFortGameModeAthena_OnPawnDeathNoRespawning: Failed: Input DeadPawn is null", PhaseIndex);
     const int32_t RestartIndex = FindSlotByString(VTable, L"AFortAthenaMutator_ArsenicCore::FortGameModeAthena_OnFinishRestartPlayer: Failed: RestartedPlayer is null.", PhaseIndex);
     const int32_t WinIndex = FindSlotByString(VTable, L"AFortAthenaMutator_ArsenicCore::FortGameModeAthena_CheckWinConditionOnPlayerRemoval: Failed: There are no teams with participating members!", PhaseIndex);
-    const int32_t LogoutIndex = FindSlotByString(VTable, L"AFortAthenaMutator_ArsenicCore::AFortGameModeAthena_OnLogout: Player %s is on unhandled team %d", PhaseIndex);
+    int32_t LogoutIndex = FindSlotByString(VTable, L"AFortAthenaMutator_ArsenicCore::AFortGameModeAthena_OnLogout: Player %s is on unhandled team %d", PhaseIndex);
+    // 16.40 (CL-16218553 0x3C83550, slot 0x11A) renames it, and counts the same.
+    LogoutIndex = LogoutIndex >= 0 ? LogoutIndex : FindSlotByString(VTable, L"AFortAthenaMutator_ArsenicCore::AFortGameModeAthena_HandleLogout: Player %s is on unhandled team %d", PhaseIndex);
     // The squads' array is the member before PopulationTracker: the death's body reads its Num.
     const int32_t SquadsNum = static_cast<int32_t>(Member_PopulationTracker.GetOffsetChecked()) - 8;
     bool bReadsSquads = false;

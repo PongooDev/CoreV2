@@ -3532,6 +3532,21 @@ void AFortMinigame::HookPersistence()
         {
             JoinSite = Site;
         }
+        // 16.40 (CL-16218553 0x4A82B45) doesn't wait either where PlayerSaveComponent has the player's "savepoint" record already (0x4879AA0),
+        // so the store is further on: jz near; ...; mov byte ptr [player+bIsWaitingForPersistence], 1; jmp; then the join, where the jz goes.
+        else if (Target == Required && Finder::HasColdPieces() && Finder::IsReadable(Code, 13) && Code[5] == 0x84 && Code[6] == 0xC0 && Code[7] == 0x0F && Code[8] == 0x84)
+        {
+            const int32_t Distance = *reinterpret_cast<const int32_t*>(Code + 9);
+            const uint8_t* const Joins = Code + 13 + Distance;
+            if (Distance > 6 && Distance < 0x200 && Joins[-6] == 0xC6 && (Joins[-5] & 0xF8) == 0x40 && Joins[-4] == FMinigamePlayer::WaitingForPersistenceOffset() && Joins[-3] == 1 && Joins[-2] == 0xEB)
+            {
+                JoinSite = Site;
+                for (const auto& [LaterSite, LaterTarget] : JoinCalls)
+                {
+                    Join = !Join && LaterSite >= reinterpret_cast<uintptr_t>(Joins) && LaterSite < reinterpret_cast<uintptr_t>(Joins) + 0x10 ? LaterTarget : Join;
+                }
+            }
+        }
         else if (JoinSite && !Join && Site > JoinSite && Site < JoinSite + 0x20)
         {
             Join = Target;

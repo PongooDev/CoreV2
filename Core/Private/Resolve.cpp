@@ -26728,9 +26728,11 @@ uint8_t* Finder::SpawnBotConfigureCall(uint8_t OverrideMask)
             bPassesBotData = (Byte(At) & 0xFB) == 0x48 && Byte(At + 1) == 0x89 && (Byte(At + 2) & 0xC7) == 0x44 && Byte(At + 3) == 0x24 && Byte(At + 4) == 0x78;
         }
         bool bChoosesLoadout = false;
-        for (uintptr_t At = Site - 0x90; bPassesBotData && At + 4 <= Site && !bChoosesLoadout; ++At)
+        for (uintptr_t At = Site - 0x90; bPassesBotData && At + 8 <= Site && !bChoosesLoadout; ++At)
         {
-            bChoosesLoadout = Byte(At) == 0x24 && Byte(At + 1) == OverrideMask && Byte(At + 2) == 0xF6 && Byte(At + 3) == 0xD8;
+            // 16.30 (CL-16163563 0x46B324D) stores rcx between the two: and al, 8; mov [rbp-68h], rcx; neg al.
+            const uintptr_t Negate = Byte(At + 2) == 0x48 && Byte(At + 3) == 0x89 && (Byte(At + 4) & 0xC7) == 0x45 ? At + 6 : At + 2;
+            bChoosesLoadout = Byte(At) == 0x24 && Byte(At + 1) == OverrideMask && Byte(Negate) == 0xF6 && Byte(Negate + 1) == 0xD8;
         }
         if (bChoosesLoadout)
         {

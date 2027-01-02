@@ -35,6 +35,7 @@
 #include "Player/FortPlayerController.h"
 #include "Player/FortPlayerState.h"
 #include "STW/FortGameModePvE.h"
+#include "TimerManager.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
 #include "UObject/Class.h"
@@ -101,6 +102,10 @@ static TMap<FName, float> RolledRandomUpgradeChances;
 
 // The containers whose random upgrade waits for the match's playlist data (WaitForRandomUpgrade).
 static TArray<FWeakObjectPtr> PlaylistWaitingUpgrades;
+
+// The containers whose own PostUpdate rolls their random upgrade this frame (RollsOwnRandomUpgrade), and their world.
+static TArray<FWeakObjectPtr> OwnRolledUpgrades;
+static FWeakObjectPtr OwnRolledUpgradesWorld;
 
 // The containers whose tier group changed before the match's playlist data was in (execSetSearchLootTierGroup).
 static TArray<FWeakObjectPtr> PlaylistWaitingTierGroups;
@@ -806,6 +811,63 @@ static void RollWaitingRandomUpgrades(UWorld* World)
     UE_LOG(LogFortBuilding, Log, TEXT("Rare containers: %d of the %d that waited for the match's playlist are upgraded"), Upgraded, Rolled.Num());
 }
 
+// True when the container's own PostUpdate rolls the random upgrade right after InitializeTierGroupData: the match's playlist
+// data is loaded already, as for a level that streams in during the match. The roll is intact (16.20 0x46FAE16 calls
+// 0x46F196C; 21.40's ABuildingContainer::AthenaPostApplyPlaylistDataTables), so a roll here too gave it twice the odds.
+static bool RollsOwnRandomUpgrade(ABuildingContainer* Container)
+{
+    UWorld* const World = Container->GetWorld();
+    if (!World || !CanRollRandomUpgrade(Container) || Container->Role != ROLE_Authority || !AFortGameStateAthena::HasPlaylistDataLoadState() || !AFortGameModeAthena::GetCurrent(Container))
+    {
+        return false;
+    }
+    AFortGameStateAthena* const GameState = Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState()));
+    return GameState && GameState->bPlaylistDataIsLoaded;
+}
+
+static void PickTiersOfOwnRolledUpgrades(UWorld* World)
+{
+    if (!World || OwnRolledUpgradesWorld.Get() != World)
+    {
+        return;
+    }
+    TArray<FWeakObjectPtr> Rolled = OwnRolledUpgrades;
+    OwnRolledUpgrades.Empty();
+    int32_t Upgraded = 0;
+    for (const FWeakObjectPtr& WeakContainer : Rolled)
+    {
+        ABuildingContainer* const Container = static_cast<ABuildingContainer*>(WeakContainer.Get());
+        if (Container && Container->GetWorld() == World && !Container->IsPendingKill() && !Container->bDestroyed && !Container->LootTestingData
+            && !static_cast<FName>(Container->ContainerLootTierKey).IsNone() && !Container->IsAlreadySearched(nullptr) && IsRandomUpgradeApplied(Container))
+        {
+            PickLootTierFromNewGroup(Container);
+            ++Upgraded;
+        }
+    }
+    if (Upgraded > 0)
+    {
+        UE_LOG(LogFortBuilding, Log, TEXT("Rare containers: %d of %d that came in after the match's playlist are upgraded"), Upgraded, Rolled.Num());
+    }
+}
+
+// The container's own roll only changes its tier group. What followed it, likely InitializeTierGroupData(New, true), is
+// stripped, and nothing the game calls is left after PostUpdate's roll: the tier and its mesh set are picked on the next tick.
+static void PickTierAfterOwnRandomUpgrade(ABuildingContainer* Container)
+{
+    RolledRandomUpgradeChances.FindOrAdd(static_cast<FName>(Container->SearchLootTierGroup)) = GetRandomUpgradeChance(Container);
+    UWorld* const World = Container->GetWorld();
+    if (OwnRolledUpgrades.Num() == 0 || OwnRolledUpgradesWorld.Get() != World)
+    {
+        OwnRolledUpgrades.Empty();
+        OwnRolledUpgradesWorld = World;
+        World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([WeakWorld = FWeakObjectPtr(World)]()
+        {
+            PickTiersOfOwnRolledUpgrades(static_cast<UWorld*>(WeakWorld.Get()));
+        }));
+    }
+    OwnRolledUpgrades.Add(FWeakObjectPtr(Container));
+}
+
 // Picks a container's tier again after its Blueprint changed its tier group.
 static void RollChangedTierGroup(ABuildingContainer* Container)
 {
@@ -1197,7 +1259,12 @@ void ABuildingContainer::InitializeTierGroupData(EFortBuildingPersistentState St
     // their tier again (this function's bInitializeAgain) is stripped. It is rolled here instead, ahead of the tier that
     // picks the mesh set; the clients get that from ReplicatedLootTier and AltMeshIdx (OnRep_LootTier, 11.01 0x14D89F0).
     // A world created before its match's playlist is known rolls it as that playlist comes (RollWaitingRandomUpgrades).
-    if (State == EFortBuildingPersistentState::GetNew() && !WaitForRandomUpgrade(this))
+    // One that comes in later is rolled by its own PostUpdate, and only its tier is left to Core.
+    if (State == EFortBuildingPersistentState::GetNew() && RollsOwnRandomUpgrade(this))
+    {
+        PickTierAfterOwnRandomUpgrade(this);
+    }
+    else if (State == EFortBuildingPersistentState::GetNew() && !WaitForRandomUpgrade(this))
     {
         ApplyRandomUpgrade(this);
     }

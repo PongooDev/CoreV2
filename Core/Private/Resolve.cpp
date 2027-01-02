@@ -29464,6 +29464,28 @@ int32_t Finder::VehicleSpringHitResultOffset(int32_t SpringsOffset)
         }
         return false;
     });
+    if (Offset >= 0)
+    {
+        return Offset;
+    }
+
+    // 13.20 (CL-13777676) alone: slot 0x181 (0x1D78760) calls 0x1D7E380, which has the trace inlined (0x1D7E8E0): mov rdi, [r14+Springs]; the
+    // new FHitResult on the stack; lea rbx, [rdi+HitResult]; add rbx, r12.
+    FirstVTableIndexWhere(CdoVTable(L"/Script/FortniteGame.FortAthenaVehicle"), [&](uintptr_t Entry)
+    {
+        for (const auto& [Site, Target] : Finder::DecodedDirectCalls(Entry))
+        {
+            const uintptr_t End = IsInText(Target) && FunctionStart(Target) == Target ? FunctionEnd(Target) : 0;
+            const uintptr_t Springs = End ? FindInstruction(Target, End, { 0x49, 0x8B, -1, Offset0, Offset1, Offset2, Offset3, 0x48, 0x8D, 0x8D, -1, -1, 0x00, 0x00, 0x0F, 0x57, 0xC0 }) : 0;
+            const uintptr_t Hit = Springs ? FindInstruction(Springs, Springs + 0x50, { 0x48, 0x8D, -1, -1, -1, 0x00, 0x00, 0x49, 0x03 }) : 0;
+            if (Hit)
+            {
+                Offset = *reinterpret_cast<const int32_t*>(Hit + 3);
+                return true;
+            }
+        }
+        return false;
+    });
     return Offset;
 }
 

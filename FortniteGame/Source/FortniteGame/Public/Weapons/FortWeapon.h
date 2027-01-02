@@ -127,6 +127,10 @@ private:
     // AFortWeapon::ClearMobileProjectileTrajectory (21.40 0x14B2FDDA0), and what its calls in OnUnEquip and EndPlay run instead.
     static inline void (*ClearMobileProjectileTrajectory)(AFortWeapon* This) = nullptr;
     static void OnUnEquipRemoveAbilities(AFortWeapon* This);
+    // Core's: the owner's OnWeaponUnEquippedDelegate, which the abilities hear before they go.
+    static inline UFunction* HandleOwnerWeaponUnEquippedFunction = nullptr;
+    DECLARE_FUNCTION(execHandleOwnerWeaponUnEquipped);
+    void HandleOwnerWeaponUnEquipped();
     static void EndPlayRemoveAbilities(AFortWeapon* This);
 };
 

@@ -3,11 +3,13 @@
 #include "AbilitySystemBlueprintLibrary.h"
 #include "AbilitySystemComponent.h"
 #include "Athena/FortGameModeAthena.h"
+#include "Engine/World.h"
 #include "FortKismetLibrary.h"
 #include "Pawns/FortPawn.h"
 #include "Hooks.h"
 #include "Items/FortItemDefinition.h"
 #include "Templates/Casts.h"
+#include "TimerManager.h"
 #include "Weapons/FortProjectileAthena.h"
 #include "Finder.h"
 #include "Natives.h"
@@ -197,7 +199,60 @@ void AFortWeapon::RemoveGrantedAbilities(EFortWeaponAbilityRemovalReason Reason)
 void AFortWeapon::OnUnEquipRemoveAbilities(AFortWeapon* This)
 {
     ClearMobileProjectileTrajectory(This);
-    This->RemoveGrantedAbilities(EFortWeaponAbilityRemovalReason::GetUnequipped());
+    AFortPawn* const Pawn = Cast<AFortPawn>(static_cast<APawn*>(This->Instigator));
+    if (!HandleOwnerWeaponUnEquippedFunction || !Pawn || This->Role != ROLE_Authority || This->bActorIsBeingDestroyed)
+    {
+        This->RemoveGrantedAbilities(EFortWeaponAbilityRemovalReason::GetUnequipped());
+        return;
+    }
+    if (!This->ShouldRemoveGrantedAbilities(EFortWeaponAbilityRemovalReason::GetUnequipped()))
+    {
+        return;
+    }
+    // The pawn broadcasts OnWeaponUnEquippedDelegate right after this (14.60 CL-14786821, EquipWeapon 0x2AD4880 and
+    // UnEquipWeapon 0x2AF2CA0), before the next weapon's OnEquip, and the abilities have to hear it first: one that isn't
+    // active is pending kill once cleared (OnRemoveAbility 0xA5A6B0). Iron Man's repulsors end their hover there
+    // (GA_HighTower_Tomato_Repulsors_Boost's UnEquippedRemoveGE); without it the low gravity stayed on after a swap
+    // (#1310). Bound last, so it runs after theirs. Best guess: 21.40's RemoveGrantedAbilities (0x14B333790) has no
+    // caller left that would show Epic's order.
+    FMulticastScriptDelegate& Unequipped = Pawn->OnWeaponUnEquippedDelegate;
+    Unequipped.RemoveDynamic(This, HandleOwnerWeaponUnEquippedFunction->GetFName());
+    Unequipped.AddDynamic(This, HandleOwnerWeaponUnEquippedFunction->GetFName());
+    // One way of putting a weapon away doesn't broadcast (14.60 0x2B2E000).
+    const FWeakObjectPtr WeakWeapon(This);
+    This->GetWorld()->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([WeakWeapon]()
+    {
+        AFortWeapon* const Weapon = static_cast<AFortWeapon*>(WeakWeapon.Get());
+        AFortPawn* const Owner = Weapon ? Cast<AFortPawn>(static_cast<APawn*>(Weapon->Instigator)) : nullptr;
+        if (Owner && static_cast<FMulticastScriptDelegate&>(Owner->OnWeaponUnEquippedDelegate).IsAlreadyBound(Weapon, HandleOwnerWeaponUnEquippedFunction->GetFName()))
+        {
+            Weapon->HandleOwnerWeaponUnEquipped();
+        }
+    }));
+}
+
+DEFINE_FUNCTION(AFortWeapon::execHandleOwnerWeaponUnEquipped)
+{
+    P_FINISH;
+    P_NATIVE_BEGIN;
+    static_cast<AFortWeapon*>(Context)->HandleOwnerWeaponUnEquipped();
+    P_NATIVE_END;
+}
+
+void AFortWeapon::HandleOwnerWeaponUnEquipped()
+{
+#if WITH_SERVER_CODE
+    if (AFortPawn* const Pawn = Cast<AFortPawn>(static_cast<APawn*>(Instigator)))
+    {
+        static_cast<FMulticastScriptDelegate&>(Pawn->OnWeaponUnEquippedDelegate).RemoveDynamic(this, HandleOwnerWeaponUnEquippedFunction->GetFName());
+        // In hand again since (the next tick's call only): OnEquip kept the abilities it found.
+        if (static_cast<AFortWeapon*>(Pawn->CurrentWeapon) == this)
+        {
+            return;
+        }
+    }
+    RemoveGrantedAbilities(EFortWeaponAbilityRemovalReason::GetUnequipped());
+#endif
 }
 
 void AFortWeapon::EndPlayRemoveAbilities(AFortWeapon* This)
@@ -274,6 +329,10 @@ void AFortWeapon::HookAbilityRemoval()
         return;
     }
     const uintptr_t OnUnEquipCall = Calls[0] == EndPlayCall ? Calls[1] : Calls[0];
+    if (AFortPawn::HasOnWeaponUnEquippedDelegate())
+    {
+        HandleOwnerWeaponUnEquippedFunction = StaticClass()->AddNativeFunction(L"HandleOwnerWeaponUnEquipped", &execHandleOwnerWeaponUnEquipped);
+    }
     ClearMobileProjectileTrajectory = reinterpret_cast<decltype(ClearMobileProjectileTrajectory)>(Trajectory);
     const bool bOnUnEquip = Hooks::RedirectCall(L"AFortWeapon::OnUnEquip RemoveGrantedAbilities", reinterpret_cast<uint8_t*>(OnUnEquipCall), reinterpret_cast<void*>(&OnUnEquipRemoveAbilities));
     const bool bEndPlay = Hooks::RedirectCall(L"AFortWeapon::EndPlay RemoveGrantedAbilities", reinterpret_cast<uint8_t*>(EndPlayCall), reinterpret_cast<void*>(&EndPlayRemoveAbilities));

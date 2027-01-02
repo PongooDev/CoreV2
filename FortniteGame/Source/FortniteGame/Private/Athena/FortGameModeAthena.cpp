@@ -6020,6 +6020,12 @@ void AFortGameModeAthena::HandleGamePhaseChanged()
         MakeServerBotManager(this, GameState, false);
         UAthenaNavSystem::RemoveNavigationLocks(GetWorld(), true, L"as the aircraft starts");
     }
+    else if (BotManager && Events.HandledPhase != EAthenaGamePhase::GetWarmup())
+    {
+        // Battle Lab (16.00 CL-15685441, CoreV2 #1303) has neither: its match starts in the safe zones. Without this its
+        // island got no navmesh, and no NPC or animal there could walk (to the bait, or after the player who tamed it).
+        UAthenaNavSystem::RemoveNavigationLocks(GetWorld(), true, L"as the safe zones start without a warmup");
+    }
     if (!Events.PhaseTimer.IsValid())
     {
         SetGameModeTimer(this, Events.PhaseTimer, NextTickDelay, &AfterGamePhaseChanged);

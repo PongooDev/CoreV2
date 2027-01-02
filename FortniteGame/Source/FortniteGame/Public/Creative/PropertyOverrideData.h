@@ -200,7 +200,7 @@ private:
     static void* GetKnownPropertyOverridesCall(UFortMutatorListComponent* This, TMap<FString, FString>* OutProperties, const TMap<FString, FString>& Properties);
     static inline void* (*GetKnownPropertyOverridesOG)(UFortMutatorListComponent* This, TMap<FString, FString>* OutProperties, const TMap<FString, FString>& Properties) = nullptr;
     static void SetIslandPropertyOverridesCall(UFortMutatorListComponent* This, const TMap<FString, FString>& Properties);
-    static inline void (*AddOrUpdatePropertyOverridesOG)(UFortMutatorListComponent* This, const TMap<FString, FString>& Properties) = nullptr;
+    static inline void (*SetIslandPropertyOverridesOG)(UFortMutatorListComponent* This, const TMap<FString, FString>& Properties) = nullptr;
     static bool ApplyScopeSettingsCall(uint8_t* SettingsComponent, FPropertyOverrideData* ScopeData, void* Unused, const void* InventoryItems);
     static inline bool (*ApplyScopeSettingsOG)(uint8_t* SettingsComponent, FPropertyOverrideData* ScopeData, void* Unused, const void* InventoryItems) = nullptr;
     // From the collecting function's rbp: what it collected for AbilitySetOptionData, and its AbilitySetOptions parameter.

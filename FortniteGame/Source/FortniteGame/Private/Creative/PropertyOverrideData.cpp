@@ -1132,11 +1132,11 @@ void* FPropertyOverrideData::GetKnownPropertyOverridesCall(UFortMutatorListCompo
     return Result;
 }
 
-// UFortMutatorListComponent::SetPropertyOverrides, which 16.00 folds into AddOrUpdatePropertyOverrides.
+// UFortMutatorListComponent::SetPropertyOverrides, which 16.00 folds into AddOrUpdatePropertyOverrides (16.30 has it again).
 void FPropertyOverrideData::SetIslandPropertyOverridesCall(UFortMutatorListComponent* This, const TMap<FString, FString>& Properties)
 {
     This->GetMember_PropertyOverrideArray().RevertToDefaults();
-    AddOrUpdatePropertyOverridesOG(This, Properties);
+    SetIslandPropertyOverridesOG(This, Properties);
 }
 
 static void RemoveActorPropertyOverridesCall(UFortActorOptionsComponent* This, const TArray<FString>& Options)
@@ -1205,8 +1205,25 @@ void FPropertyOverrideData::HookInlinedCallSites(UClass* OptionsClass, UClass* M
         return Call ? Finder::RelativeTarget(Call, 1, 5) : 0;
     };
 
-    const uintptr_t IslandWriter = TargetOf(ExecCall(L"/Script/FortniteGame.FortMutatorListComponent:SetPropertyOverrides"));
-    const bool bOneWriter = IslandWriter && IslandWriter == TargetOf(ExecCall(L"/Script/FortniteGame.FortMutatorListComponent:AddOrUpdatePropertyOverrides"));
+    uintptr_t IslandWriter = TargetOf(ExecCall(L"/Script/FortniteGame.FortMutatorListComponent:SetPropertyOverrides"));
+    bool bOneWriter = IslandWriter && IslandWriter == TargetOf(ExecCall(L"/Script/FortniteGame.FortMutatorListComponent:AddOrUpdatePropertyOverrides"));
+    // 16.30 (CL-16163563): SetPropertyOverrides (0x464048C, inlined into its exec 0x50A54D8) keeps a copy of the overrides, calls
+    // AddOrUpdatePropertyOverrides (0x4633DA0) and tells what changed.
+    const auto CallsFunction = [](uintptr_t Caller, uintptr_t Callee)
+    {
+        bool bCalls = false;
+        for (const auto& [Site, Target] : Caller && Callee ? Finder::DecodedDirectCalls(Caller) : std::vector<std::pair<uintptr_t, uintptr_t>>())
+        {
+            bCalls |= Target == Callee;
+        }
+        return bCalls;
+    };
+    if (!bOneWriter && Finder::HasColdPieces())
+    {
+        UFunction* const SetFunction = FindObject<UFunction>(nullptr, L"/Script/FortniteGame.FortMutatorListComponent:SetPropertyOverrides");
+        IslandWriter = TargetOf(ExecCall(L"/Script/FortniteGame.FortMutatorListComponent:AddOrUpdatePropertyOverrides"));
+        bOneWriter = SetFunction && CallsFunction(reinterpret_cast<uintptr_t>(SetFunction->GetNativeFunc()), IslandWriter);
+    }
     // (this, OutProperties, Properties): lea rdx, [rbp+disp8] right before the writer's first call.
     const auto WriterCalls = bOneWriter ? Finder::DecodedDirectCalls(IslandWriter) : std::vector<std::pair<uintptr_t, uintptr_t>>();
     const uintptr_t KnownCall = !WriterCalls.empty() && SetsUpWith(WriterCalls.front().first, { 0x48, 0x8D, 0x55 }, 4) ? WriterCalls.front().first : 0;
@@ -1220,7 +1237,8 @@ void FPropertyOverrideData::HookInlinedCallSites(UClass* OptionsClass, UClass* M
     {
         // 16.20 (CL-15987165 0x4BC45B6) calls a jump to it (0x456E734): SetPropertyOverrides, which only calls the other.
         const bool bJump = Finder::IsReadable(reinterpret_cast<const void*>(Target), 5) && *reinterpret_cast<const uint8_t*>(Target) == 0xE9;
-        UpdateCall = (bJump ? Finder::RelativeTarget(Target, 1, 5) : Target) == IslandWriter && !UpdateCall ? Site : UpdateCall;
+        const uintptr_t Callee = bJump ? Finder::RelativeTarget(Target, 1, 5) : Target;
+        UpdateCall = (Callee == IslandWriter || (Finder::HasColdPieces() && CallsFunction(Callee, IslandWriter))) && !UpdateCall ? Site : UpdateCall;
     }
 
     const uintptr_t OptionsRemoveCall = ExecCall(L"/Script/FortniteGame.FortActorOptionsComponent:RemovePropertyOverrides");
@@ -1254,7 +1272,7 @@ void FPropertyOverrideData::HookInlinedCallSites(UClass* OptionsClass, UClass* M
     Natives::FPropertyOverrideMk2_ImportPropertyData = reinterpret_cast<decltype(Natives::FPropertyOverrideMk2_ImportPropertyData)>(ImportPropertyData);
     Natives::UPlaylistUserOptionBase_GetDefaultOptionValueOffset = GetOptionValueFromNameOffset + 2 * static_cast<int32_t>(sizeof(void*));
     GetKnownPropertyOverridesOG = reinterpret_cast<decltype(GetKnownPropertyOverridesOG)>(TargetOf(KnownCall));
-    AddOrUpdatePropertyOverridesOG = reinterpret_cast<decltype(AddOrUpdatePropertyOverridesOG)>(IslandWriter);
+    SetIslandPropertyOverridesOG = reinterpret_cast<decltype(SetIslandPropertyOverridesOG)>(TargetOf(UpdateCall));
 
     Hooks::RedirectCall(L"UFortMutatorListComponent::AddOrUpdatePropertyOverrides -> FPropertyOverrideData::SetPropertyOverrides", reinterpret_cast<uint8_t*>(KnownCall),
         reinterpret_cast<void*>(&GetKnownPropertyOverridesCall));

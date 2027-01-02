@@ -52,7 +52,6 @@ void UAthenaSpecialActorComponent::RegisterSpecialActor()
 
     const FSlateBrush& MinimapBrush = SpecialActorMinimapIconBrush;
     const FSlateBrush& CompassBrush = SpecialActorCompassIconBrush;
-    const FScalableFloat& Distance = RenderDistance;
     const FGameplayTagContainer& Tags = RenderTags;
     InitData.SpecialActorRef = Owner;
     InitData.UniqueID = FName(*FString::Printf(TEXT("%s_%s"), *Tag.TagName.ToString(), *Owner->GetName()));
@@ -62,7 +61,7 @@ void UAthenaSpecialActorComponent::RegisterSpecialActor()
     BrushStruct->CopyScriptStruct(InitData.CompassIconBrush, &CompassBrush);
     InitData.CompassScale = SpecialActorCompassIconScale;
     InitData.bDrawCompassIcon = bUseCompassIcon;
-    InitData.RenderDistance = Distance.GetValueAtLevel(0.0f);
+    InitData.RenderDistance = HasFloatRenderDistance() ? Reflection::AccessMember<float>(this, Member_FloatRenderDistance) : RenderDistance.GetValueAtLevel(0.0f);
     reinterpret_cast<FGameplayTagContainer*>(InitData.RenderTags)->AppendTags(Tags);
     if (SpecialActorData->AddActorToReplicationList(InitData) != INDEX_NONE)
     {
@@ -123,20 +122,46 @@ UActorComponent* UAthenaSpecialActorComponent::FindHiredSpecialActorHK(AActor* P
     return Component;
 }
 
+const TCHAR* UAthenaSpecialActorComponent::FindMissingMember()
+{
+    return !Member_SpecialActorTag.IsAvailable() ? TEXT("SpecialActorTag")
+        : !Member_SpecialActorMinimapIconBrush.IsAvailable() ? TEXT("SpecialActorMinimapIconBrush")
+        : !Member_SpecialActorMinimapIconScale.IsAvailable() ? TEXT("SpecialActorMinimapIconScale")
+        : !Member_SpecialActorCompassIconBrush.IsAvailable() ? TEXT("SpecialActorCompassIconBrush")
+        : !Member_SpecialActorCompassIconScale.IsAvailable() ? TEXT("SpecialActorCompassIconScale")
+        : !Member_bUseCompassIcon.IsAvailable() ? TEXT("bUseCompassIcon")
+        : !Member_RenderDistance.IsAvailable() && !HasFloatRenderDistance() ? TEXT("RenderDistance")
+        : !Member_RenderTags.IsAvailable() ? TEXT("RenderTags")
+        : !Member_SpecialActorID.IsAvailable() ? TEXT("SpecialActorID")
+        : !AFortGameStateAthena::HasSpecialActorData() ? TEXT("the game state's SpecialActorData")
+        : nullptr;
+}
+
 void UAthenaSpecialActorComponent::HookVTables()
 {
 #if WITH_SERVER_CODE
-    // Each world's UWorld::OnBeforeBeginPlay runs it. The class is older than 15.00: 14.40 (CL-14550713) to 14.60 (CL-14786821)
-    // have it on their actors, without a RenderDistance, and have the characters' component class already. They keep what they had.
+    // Each world's UWorld::OnBeforeBeginPlay runs it. The class is older than 15.00's characters: 12.61 to 14.60
+    // (CL-14786821) have it, on their maps' actors.
     static bool bHooked = false;
-    if (bHooked || !StaticClass() || !HasRenderDistance() || !UFortNPCConversationParticipantComponent::StaticClass())
+    if (bHooked || !StaticClass())
+    {
+        return;
+    }
+    if (const TCHAR* const Missing = FindMissingMember())
+    {
+        bHooked = true;
+        UE_LOG(LogAthenaSpecialActor, Warning, TEXT("Finder: UAthenaSpecialActorComponent: %s isn't there or has another type, so its stripped functions stay and no map shows its actors"), Missing);
+        return;
+    }
+    if (!HasFloatRenderDistance() && !UFortNPCConversationParticipantComponent::StaticClass())
     {
         return;
     }
     bHooked = true;
 
     // Its Activate, Deactivate and OnUnregister (21.40's names, in the order UActorComponent declares them) are stripped to a
-    // jump to their Super (15.00 CL-14835335: slots 0x4E, 0x4F and 0x5A, 0x21A1B50, 0x2283610 and 0x14D7890).
+    // jump to their Super (15.00 CL-14835335: slots 0x4E, 0x4F and 0x5A, 0x21A1B50, 0x2283610 and 0x14D7890; 14.60 the same
+    // slots, 0x2181B30, 0x227F8B0 and 0x1500FE0).
     UObject* const Default = StaticClass()->GetDefaultObject(false);
     UObject* const SuperDefault = UActorComponent::StaticClass()->GetDefaultObject(false);
     void** const VTable = Default ? *reinterpret_cast<void***>(Default) : nullptr;
@@ -173,7 +198,7 @@ void UAthenaSpecialActorComponent::HookVTables()
     const int32_t ActivateIndex = ActivateFunction ? Finder::ImplementationIndex(ActivateFunction) : -1;
     if (Stripped.Num() != 3 || Stripped[0] != ActivateIndex || !AFortSpecialActorReplicationInfo::ResolveNatives())
     {
-        UE_LOG(LogAthenaSpecialActor, Error, TEXT("Finder: UAthenaSpecialActorComponent's Activate (slot 0x%X), Deactivate and OnUnregister aren't the %d stripped slots, or the special actor list's natives aren't found, so no map shows the characters"),
+        UE_LOG(LogAthenaSpecialActor, Error, TEXT("Finder: UAthenaSpecialActorComponent's Activate (slot 0x%X), Deactivate and OnUnregister aren't the %d stripped slots, or the special actor list's natives aren't found, so no map shows its actors"),
             ActivateIndex, Stripped.Num());
         return;
     }

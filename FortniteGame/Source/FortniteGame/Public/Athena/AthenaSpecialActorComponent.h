@@ -11,7 +11,8 @@
 // (AFortSpecialActorReplicationInfo), so every client's map draws the component's icon where the owner is, within
 // RenderDistance of the player. 15.00's characters have one (NPCSpecialActorComponent_C, the speech icon, 75 m by
 // Tandem.MapDisplay.RenderRadius), made by the spawner's conversation data (UFortAthenaAISpawnerDataComponent_
-// AIBotConversation::OnSpawned, 0x1F9F750). It isn't replicated; the list is.
+// AIBotConversation::OnSpawned, 0x1F9F750). 12.61 to 14.60 have no such characters: there it is on Blueprint actors of
+// the map (16.00's fuel pumps carry one, FuelIndicator_C). It isn't replicated; the list is.
 class UAthenaSpecialActorComponent : public UActorComponent
 {
     DefineUnrealClass(UAthenaSpecialActorComponent, FortniteGame)
@@ -25,8 +26,8 @@ public:
     DefineUProperty(bool, bUseCompassIcon)
     DefineUStructProperty(FScalableFloat, RenderDistance)
     DefineUProperty(FGameplayTagContainer, RenderTags)
-    // False on 14.40 to 14.60, whose actors carry the component too.
-    static bool HasRenderDistance() { return Member_RenderDistance.IsAvailable() && Member_RenderTags.IsAvailable(); }
+    // RenderDistance is a plain float in 12.61 to 14.60 and a scalable one from 15.00.
+    static bool HasFloatRenderDistance() { return Member_FloatRenderDistance.IsAvailable(); }
     // The owner's id on the list; none while it isn't there.
     DefineUProperty(FName, SpecialActorID)
 
@@ -37,6 +38,12 @@ public:
     static void HookVTables();
 
 private:
+    // Core's: the first member RegisterSpecialActor and UnregisterSpecialActor use that the build lacks or has in another
+    // shape, null with all of them. Reading such a member ends the server.
+    static const TCHAR* FindMissingMember();
+
+    static inline Reflection::FMemberInfo Member_FloatRenderDistance{ &StaticReflectionOwner, TEXT("RenderDistance"), sizeof(float), Reflection::EMemberKind::Value };
+
     static void ActivateHK(UAthenaSpecialActorComponent* This, bool bReset);
     static void DeactivateHK(UAthenaSpecialActorComponent* This);
     static void OnUnregisterHK(UAthenaSpecialActorComponent* This);

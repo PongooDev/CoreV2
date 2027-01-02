@@ -161,6 +161,8 @@ public:
     // haven't answered yet, or they have it on and ForceNativeBots hasn't run). Until then the game mode makes no server
     // bot manager without a mutator, so a forced mutator still finds none and gets its own.
     bool IsNativeBotsForcePending() const { return !bNativeBotsSettled && (!bHasSettings || bSettingsEnabled); }
+    // For a mode that sets its match up first (Impossible Escape): the forced bots, if the match has any.
+    void PlaceNativeBotsAtStart();
     // Why a match whose playlist places none of Epic's bots has no player bots, for the log. ForceNativeBots says its own.
     void LogNoNativeBots(const UFortPlaylistAthena* Playlist) const;
     // Where Core runs them: the bot controller hears its pawn's death (AFortAthenaAIBotController::BindPossessedPawnDied),
@@ -572,7 +574,9 @@ private:
     // Epic's own bots (11.00+): Force player AIs (or Fill players' teams) puts their mutator on a match's playlist that has
     // none of its own, once per match.
     void ForceNativeBots(bool bMatchPlaylist, bool bChanged);
+    void PlaceNativeBots(AFortGameModeAthena* Athena);
     bool bNativeBotsSettled = false;
+    bool bNativeBotsWaitForStart = false;
     bool bEnabled = false;
     bool bHasSettings = false;
     // The panel's last Force player AIs / Fill switch, which bEnabled doesn't keep on builds with Epic's own bots.

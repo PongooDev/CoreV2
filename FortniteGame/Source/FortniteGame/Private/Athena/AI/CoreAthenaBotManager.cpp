@@ -24,6 +24,9 @@
 #include "Athena/Mutators/FortAthenaMutator_Cobalt.h"
 #include "Athena/Mutators/FortAthenaMutator_Wax.h"
 #include "Athena/Mutators/FortAthenaMutator_Payback.h"
+#if WITH_SERVER_CODE
+#include "FortAthenaMutator_Daybreak.h"
+#endif
 #include "Configuration.h"
 #include "Engine/Level.h"
 #include "Engine/NetDriver.h"
@@ -1262,7 +1265,8 @@ void FCoreAthenaBotManager::ForceNativeBots(bool bMatchPlaylist, bool bChanged)
     // Operation: Payload's teams wait for its end too: Core's restored rounds teleport and hold players only
     // (AFortAthenaMutator_Uranium), and nothing has a bot push the cart.
     UFortPlaylistAthena* const Playlist = GameState->GetCurrentPlaylist();
-    if (Athena->ShouldDeferPlayerTeamPlacementOnPawnDied(nullptr))
+    // Impossible Escape's players fend for themselves until they squad up, and a bot can too: forced there (Core's own).
+    if (Athena->ShouldDeferPlayerTeamPlacementOnPawnDied(nullptr) && !AFortAthenaMutator_Daybreak::GetCurrent())
     {
         const bool bTeams = Playlist && UFortPlaylistAthena::HasTeamSizes() && Playlist->MaxTeamCount > 1;
         UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s, with no place for player bots: none are forced"),
@@ -1284,6 +1288,41 @@ void FCoreAthenaBotManager::ForceNativeBots(bool bMatchPlaylist, bool bChanged)
         UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: Force player AIs came on after %s was made without bots: none are forced this match"), *ExistingManager->GetName());
         return;
     }
+    // Impossible Escape has no warmup: placed now, the mutator asks its one base query (16.40 0x46B5D54, its BeginPlay) before
+    // the navmesh has a tile, and its placement query looks through those no points for the rest of the match. The mode
+    // places it once it is set up (PlaceNativeBotsAtStart); its guards come from a manager without a mutator, as with no bots.
+    if (AFortAthenaMutator_Daybreak::GetCurrent())
+    {
+        bNativeBotsWaitForStart = true;
+        UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: %s places them once it is set up"), Playlist ? *Playlist->GetName() : L"the match");
+        return;
+    }
+    PlaceNativeBots(Athena);
+#endif
+}
+
+void FCoreAthenaBotManager::PlaceNativeBotsAtStart()
+{
+#if WITH_SERVER_CODE
+    AFortGameModeAthena* const Athena = GetGameMode();
+    if (!bNativeBotsWaitForStart || !Athena)
+    {
+        return;
+    }
+    bNativeBotsWaitForStart = false;
+    PlaceNativeBots(Athena);
+    // The mutator's BeginPlay gives itself to the manager that is there (the build's SetBotMutator, 16.40 0x46231D4).
+    UObject* const Manager = Athena->GetServerBotManager();
+    if (Manager && UFortServerBotManagerAthena::IsAvailable() && Manager->IsA(UFortServerBotManagerAthena::StaticClass()))
+    {
+        reinterpret_cast<UFortServerBotManagerAthena*>(Manager)->StartBotMutatorServicesNextTick();
+    }
+#endif
+}
+
+void FCoreAthenaBotManager::PlaceNativeBots(AFortGameModeAthena* Athena)
+{
+#if WITH_SERVER_CODE
     constexpr int32_t FullMatchBots = 100;
     if (!AFortAthenaMutator_Bots::SpawnPhoebeMutator(Athena, Settings.Count > 0 ? Settings.Count : FullMatchBots))
     {

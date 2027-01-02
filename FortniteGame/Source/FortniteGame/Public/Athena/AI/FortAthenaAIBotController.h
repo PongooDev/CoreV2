@@ -302,6 +302,9 @@ private:
     // Core's: a Marvel Takeover bot goes to a capture point its team lacks and stays on it; whether it is on its way. Nothing in
     // Epic's bots knows of capture points.
     bool RunToCapturePoint();
+    // Core's: a forced bot that took a player's invite in Impossible Escape stays by that squad's nearest player; whether it is
+    // on its way. Epic's GetSquadLeader (16.40 0x430E740) finds only bots, so its FollowSquadLeader evaluator follows no player.
+    bool RunToSquad();
     // Core's: the capture point the bot goes for (14.20's Marvel Takeover); null in other modes.
     class AHydrogenObjectiveActor* PickCapturePoint();
     // Puts Item in its slot and moves on what was there; the item that ends up without one, null when all have theirs.

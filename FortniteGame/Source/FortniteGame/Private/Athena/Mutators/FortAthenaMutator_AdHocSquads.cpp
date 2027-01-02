@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "Athena/Mutators/FortAthenaMutator_AdHocSquads.h"
 #include "Athena/AI/CoreAthenaBotManager.h"
+#include "Athena/AI/FortAthenaAIBotController.h"
 #include "Athena/AI/FortServerBotManagerAthena.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
@@ -13,6 +14,7 @@
 #include "Finder.h"
 #include "FortAthenaMutator_Daybreak.h"
 #include "FortKismetLibrary.h"
+#include "FortTeamInfo.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
@@ -23,6 +25,7 @@
 #include "Natives.h"
 #include "ReflectionParams.h"
 #include "Templates/Casts.h"
+#include "TimerManager.h"
 #include "UObject/Class.h"
 #include "UObject/UObjectGlobals.h"
 
@@ -39,6 +42,13 @@ static AFortPlayerStateAthena* PlayerStateOf(AController* Controller)
 static UFortControllerComponent_AdHocSquads* ComponentOf(AFortPlayerStateAthena* PlayerState)
 {
     return PlayerState ? UFortControllerComponent_AdHocSquads::FindFor(Cast<AController>(reinterpret_cast<UObject*>(PlayerState->GetOwner()))) : nullptr;
+}
+
+// Core's forced player bots, which Epic's mode never had: they have no controller component (its client half has no use there).
+static AFortAthenaAIBotController* PlayerBotOf(const AFortPlayerStateAthena* PlayerState)
+{
+    AFortAthenaAIBotController* const Bot = PlayerState ? Cast<AFortAthenaAIBotController>(reinterpret_cast<UObject*>(PlayerState->GetOwner())) : nullptr;
+    return Bot && Bot->IsAnAthenaGameParticipant() ? Bot : nullptr;
 }
 
 bool UFortControllerComponent_AdHocSquads::IsAvailable()
@@ -149,13 +159,39 @@ TArray<AFortPlayerStateAthena*> AFortAthenaMutator_AdHocSquads::GetSquadMembers(
     for (APlayerState* const PlayerState : GameState && SquadId != 0 ? static_cast<const TArray<APlayerState*>&>(GameState->PlayerArray) : TArray<APlayerState*>())
     {
         AFortPlayerStateAthena* const AthenaState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(PlayerState));
-        if (AthenaState && static_cast<uint8_t>(AthenaState->SquadId) == SquadId && ComponentOf(AthenaState))
+        if (AthenaState && static_cast<uint8_t>(AthenaState->SquadId) == SquadId && (ComponentOf(AthenaState) || PlayerBotOf(AthenaState)))
         {
             Members.Add(AthenaState);
         }
     }
     return Members;
 }
+
+#if WITH_SERVER_CODE
+// A bot changes team through the build's own step for bots, which takes the team's info and sets the squad too.
+static bool SetBotTeamAndSquad(AFortGameModeAthena* GameMode, AFortGameStateAthena* GameState, AFortPlayerStateAthena* PlayerState, uint8_t NewTeam, uint8_t NewSquad)
+{
+    AFortTeamInfo* Team = nullptr;
+    for (AActor* const Actor : UGameplayStatics::GetAllActorsOfClass(GameMode, AFortTeamInfo::StaticClass()))
+    {
+        AFortTeamInfo* const Candidate = reinterpret_cast<AFortTeamInfo*>(Actor);
+        Team = static_cast<uint8_t>(Candidate->Team) == NewTeam ? Candidate : Team;
+    }
+    if (!Team || !GameMode->PlaceBotOnTeam(PlayerState, Team, NewSquad) || static_cast<uint8_t>(PlayerState->TeamIndex) != NewTeam)
+    {
+        UE_LOG(LogFortAdHocSquads, Warning, TEXT("AdHocSquads: the bot %s couldn't change to team %d%s"), *PlayerState->GetPlayerName(), static_cast<int32_t>(NewTeam), Team ? TEXT("") : TEXT(", which has no info"));
+        return false;
+    }
+    PlayerState->ForceNetUpdate();
+    // The build's AddToTeam leaves a bot out of the private info, where the clients read their squadmates' health.
+    if (AFortTeamPrivateInfo* const TeamPrivate = AFortPlayerState::HasPlayerTeamPrivate() ? static_cast<AFortTeamPrivateInfo*>(PlayerState->PlayerTeamPrivate) : nullptr)
+    {
+        TeamPrivate->AddPlayerState(PlayerState);
+    }
+    GameState->AddPlayerStateToGameMemberInfo(PlayerState);
+    return true;
+}
+#endif
 
 // The build's team change, then the squad, which it leaves alone. Epic's server also told the game of the new squad (the
 // delegate UFortControllerComponent_AdHocSquads::HandleServerSquadChange is bound to, broadcast by PlacePlayerOnTeam, 16.40 0x4566777).
@@ -165,6 +201,10 @@ bool AFortAthenaMutator_AdHocSquads::SetTeamAndSquad(AFortPlayerStateAthena* Pla
     AFortGameModeAthena* const GameMode = AFortGameModeAthena::GetCurrent(this);
     AFortGameStateAthena* const GameState = GetWorld() ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(GetWorld()->GetGameState())) : nullptr;
     AFortPlayerControllerAthena* const Controller = PlayerState ? Cast<AFortPlayerControllerAthena>(reinterpret_cast<UObject*>(PlayerState->GetOwner())) : nullptr;
+    if (GameMode && GameState && NewSquad != 0 && PlayerBotOf(PlayerState))
+    {
+        return SetBotTeamAndSquad(GameMode, GameState, PlayerState, NewTeam, NewSquad);
+    }
     if (!GameMode || !GameState || !Controller || NewSquad == 0)
     {
         return false;
@@ -197,10 +237,10 @@ bool AFortAthenaMutator_AdHocSquads::SetTeamAndSquad(AFortPlayerStateAthena* Pla
 }
 
 // A team and a squad nobody is in.
-bool AFortAthenaMutator_AdHocSquads::PutOnIndividualTeam(AFortPlayerControllerAthena* Controller)
+bool AFortAthenaMutator_AdHocSquads::PutOnIndividualTeam(AController* Controller)
 {
 #if WITH_SERVER_CODE
-    AFortPlayerStateAthena* const PlayerState = PlayerStateOf(reinterpret_cast<AController*>(Controller));
+    AFortPlayerStateAthena* const PlayerState = PlayerStateOf(Controller);
     AFortGameStateAthena* const GameState = GetWorld() ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(GetWorld()->GetGameState())) : nullptr;
     UFortPlaylistAthena* const Playlist = GameState ? GameState->GetCurrentPlaylist() : nullptr;
     if (!PlayerState || !Playlist)
@@ -245,11 +285,11 @@ bool AFortAthenaMutator_AdHocSquads::PutOnIndividualTeam(AFortPlayerControllerAt
 #endif
 }
 
-EAdHocSquads_SquadUpResult AFortAthenaMutator_AdHocSquads::CanSquadUp(AFortPlayerControllerAthena* Instigator, AFortPlayerControllerAthena* Follower) const
+EAdHocSquads_SquadUpResult AFortAthenaMutator_AdHocSquads::CanSquadUp(AController* Instigator, AController* Follower) const
 {
-    AFortPlayerStateAthena* const InstigatorState = PlayerStateOf(reinterpret_cast<AController*>(Instigator));
-    AFortPlayerStateAthena* const FollowerState = PlayerStateOf(reinterpret_cast<AController*>(Follower));
-    if (!InstigatorState || !FollowerState || InstigatorState == FollowerState || !ComponentOf(InstigatorState) || !ComponentOf(FollowerState))
+    AFortPlayerStateAthena* const InstigatorState = PlayerStateOf(Instigator);
+    AFortPlayerStateAthena* const FollowerState = PlayerStateOf(Follower);
+    if (!InstigatorState || !FollowerState || InstigatorState == FollowerState || !ComponentOf(InstigatorState) || (!ComponentOf(FollowerState) && !PlayerBotOf(FollowerState)))
     {
         return EAdHocSquads_SquadUpResult::Failure_OneOrMorePlayersWereNull;
     }
@@ -266,7 +306,7 @@ EAdHocSquads_SquadUpResult AFortAthenaMutator_AdHocSquads::CanSquadUp(AFortPlaye
 #if WITH_SERVER_CODE
     // Impossible Escape's own (EAdHocSquads_SquadUpResult_Custom_Daybreak::Failure_InLevelExitVehicle).
     AFortAthenaMutator_Daybreak* const Daybreak = AFortAthenaMutator_Daybreak::GetCurrent();
-    for (AFortPlayerControllerAthena* const Controller : { Instigator, Follower })
+    for (AController* const Controller : { Instigator, Follower })
     {
         const AFortPlayerPawn* const Pawn = Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(static_cast<APawn*>(Controller->Pawn)));
         if (!Pawn || (Daybreak && Daybreak->FindLevelExitVehicle(Pawn->GetVehicleActor())))
@@ -296,11 +336,16 @@ EAdHocSquads_SquadUpResult AFortAthenaMutator_AdHocSquads::CanSquadUp(AFortPlaye
 bool AFortAthenaMutator_AdHocSquads::SquadUpPlayers(EAdHocSquads_SquadUpResult& OutSquadUpResult, uint8_t& OutNewSharedSquad, AFortPlayerControllerAthena* SquadUpInstigatorPlayerController,
     AFortPlayerControllerAthena* SquadUpFollowerPlayerController)
 {
+    return SquadUp(OutSquadUpResult, OutNewSharedSquad, reinterpret_cast<AController*>(SquadUpInstigatorPlayerController), reinterpret_cast<AController*>(SquadUpFollowerPlayerController));
+}
+
+bool AFortAthenaMutator_AdHocSquads::SquadUp(EAdHocSquads_SquadUpResult& OutSquadUpResult, uint8_t& OutNewSharedSquad, AController* Instigator, AController* Follower)
+{
 #if WITH_SERVER_CODE
     OutNewSharedSquad = 255;
-    OutSquadUpResult = CanSquadUp(SquadUpInstigatorPlayerController, SquadUpFollowerPlayerController);
-    AFortPlayerStateAthena* const InstigatorState = PlayerStateOf(reinterpret_cast<AController*>(SquadUpInstigatorPlayerController));
-    AFortPlayerStateAthena* const FollowerState = PlayerStateOf(reinterpret_cast<AController*>(SquadUpFollowerPlayerController));
+    OutSquadUpResult = CanSquadUp(Instigator, Follower);
+    AFortPlayerStateAthena* const InstigatorState = PlayerStateOf(Instigator);
+    AFortPlayerStateAthena* const FollowerState = PlayerStateOf(Follower);
     if (OutSquadUpResult != EAdHocSquads_SquadUpResult::Success)
     {
         UE_LOG(LogFortAdHocSquads, Log, TEXT("AdHocSquads: %s and %s don't squad up (%d)"), InstigatorState ? *InstigatorState->GetPlayerName() : TEXT("nobody"), FollowerState ? *FollowerState->GetPlayerName() : TEXT("nobody"),
@@ -349,10 +394,16 @@ bool AFortAthenaMutator_AdHocSquads::SquadUpPlayers(EAdHocSquads_SquadUpResult& 
     }
     for (AFortPlayerStateAthena* const Player : Joined)
     {
-        ComponentOf(Player)->ClientOnOwningPlayerJoinedSquad(InstigatorState, false);
+        if (UFortControllerComponent_AdHocSquads* const Component = ComponentOf(Player))
+        {
+            Component->ClientOnOwningPlayerJoinedSquad(InstigatorState, false);
+        }
         for (AFortPlayerStateAthena* const Member : Members)
         {
-            ComponentOf(Member)->ClientOnOtherPlayerJoinedSquad(Player, Member == InstigatorState);
+            if (UFortControllerComponent_AdHocSquads* const Component = ComponentOf(Member))
+            {
+                Component->ClientOnOtherPlayerJoinedSquad(Player, Member == InstigatorState);
+            }
         }
         if (AFortAthenaMutator_Daybreak* const Daybreak = AFortAthenaMutator_Daybreak::GetCurrent())
         {
@@ -400,10 +451,85 @@ bool AFortAthenaMutator_AdHocSquads::PlayerInitiatedSquadInvite(AFortPlayerPawn*
     Invite->InviteStatus = static_cast<uint8_t>(EAdHocSquads_InviteStatus::Inviting);
     Invites.MarkItemDirty(*Invite);
     ForceNetUpdate();
+    // Core's own, for its forced bots: one answers after about the time a player takes to. The invite lasts as long as the emote.
+    FTimerHandle BotAnswerHandle;
+    GetWorld()->GetTimerManager().SetTimer(BotAnswerHandle, FTimerDelegate::CreateUObject(this, &AFortAthenaMutator_AdHocSquads::AnswerInviteWithBot, TWeakObjectPtr<AFortPlayerStateAthena>(PlayerState)), 1.5f, false);
     return true;
 #else
     return false;
 #endif
+}
+
+// Core's own: of the bots in no player's squad, the nearest that a player there would have been told of the invite.
+void AFortAthenaMutator_AdHocSquads::AnswerInviteWithBot(TWeakObjectPtr<AFortPlayerStateAthena> InvitingPlayerState)
+{
+#if WITH_SERVER_CODE
+    AFortPlayerStateAthena* const PlayerState = InvitingPlayerState.Get();
+    AController* const Inviting = PlayerState ? Cast<AController>(reinterpret_cast<UObject*>(PlayerState->GetOwner())) : nullptr;
+    const AActor* const InvitingPawn = Inviting ? reinterpret_cast<const AActor*>(static_cast<APawn*>(Inviting->Pawn)) : nullptr;
+    TStructArray<FAdHocSquad_InviteData>& Entries = static_cast<FAdHocSquad_InviteDataArray&>(InviteDataArray).Entries;
+    bool bInviting = false;
+    for (int32_t Index = 0; Index < Entries.Num(); ++Index)
+    {
+        bInviting = bInviting || (static_cast<AFortPlayerStateAthena*>(Entries[Index].InvitingPlayerState) == PlayerState && static_cast<uint8_t>(Entries[Index].InviteStatus) == static_cast<uint8_t>(EAdHocSquads_InviteStatus::Inviting));
+    }
+    const AFortGameStateAthena* const GameState = GetWorld() ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(GetWorld()->GetGameState())) : nullptr;
+    if (!InvitingPawn || !bInviting || !GameState || !Member_MaxDistInviteNotificationCanBeReceived.IsAvailable())
+    {
+        return;
+    }
+    float Nearest = MaxDistInviteNotificationCanBeReceived.GetValueAtLevel(0.0f);
+    AFortAthenaAIBotController* Answering = nullptr;
+    for (APlayerState* const Other : static_cast<const TArray<APlayerState*>&>(GameState->PlayerArray))
+    {
+        const AFortPlayerStateAthena* const BotState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(Other));
+        AFortAthenaAIBotController* const Bot = PlayerBotOf(BotState);
+        const AFortPlayerPawn* const BotPawn = Bot ? Cast<AFortPlayerPawn>(reinterpret_cast<UObject*>(static_cast<APawn*>(reinterpret_cast<AController*>(Bot)->Pawn))) : nullptr;
+        if (!BotPawn || BotPawn->IsDead() || BotPawn->bIsDBNO || GetSquadMembers(BotState->SquadId).ContainsByPredicate([](AFortPlayerStateAthena* Member) { return ComponentOf(Member) != nullptr; }))
+        {
+            continue;
+        }
+        const float Distance = FVector::Dist(InvitingPawn->GetTransform().GetLocation(), reinterpret_cast<const AActor*>(BotPawn)->GetTransform().GetLocation());
+        if (Distance <= Nearest)
+        {
+            Nearest = Distance;
+            Answering = Bot;
+        }
+    }
+    EAdHocSquads_SquadUpResult Result = EAdHocSquads_SquadUpResult::Failure_Unknown;
+    uint8_t NewSharedSquad = 255;
+    if (Answering && SquadUp(Result, NewSharedSquad, Inviting, reinterpret_cast<AController*>(Answering)))
+    {
+        PlayerSquadInviteEnded(PlayerState, EAdHocSquads_InviteStatus::InviteEnded_APlayerAcceptedTheInvite);
+        // RunToSquad.
+        Answering->StartUsingPowers();
+    }
+#endif
+}
+
+void AFortAthenaMutator_AdHocSquads::HandlePlayerBotSpawned(AFortAthenaAIBotController* Bot)
+{
+#if WITH_SERVER_CODE
+    if (Role == ROLE_Authority && Bot && PlayerBotOf(PlayerStateOf(reinterpret_cast<AController*>(Bot))) && bForceAllPlayersOntoIndividualTeams.GetValueAtLevel(0.0f) > 0.0f)
+    {
+        PutOnIndividualTeam(reinterpret_cast<AController*>(Bot));
+    }
+#endif
+}
+
+AFortPawn* AFortAthenaMutator_AdHocSquads::GetNearestSquadPlayer(const AFortPlayerStateAthena* PlayerState, const FVector& Location) const
+{
+    AFortPawn* Nearest = nullptr;
+    for (AFortPlayerStateAthena* const Member : PlayerState ? GetSquadMembers(PlayerState->SquadId) : TArray<AFortPlayerStateAthena*>())
+    {
+        const AController* const Controller = ComponentOf(Member) ? Cast<AController>(reinterpret_cast<UObject*>(Member->GetOwner())) : nullptr;
+        AFortPawn* const Pawn = Controller ? Cast<AFortPawn>(reinterpret_cast<UObject*>(static_cast<APawn*>(Controller->Pawn))) : nullptr;
+        if (Pawn && !Pawn->IsDead() && (!Nearest || FVector::Dist(Location, Pawn->GetTransform().GetLocation()) < FVector::Dist(Location, Nearest->GetTransform().GetLocation())))
+        {
+            Nearest = Pawn;
+        }
+    }
+    return Nearest;
 }
 
 // The entry stays for the player's next invite: the clients go by its status (16.40 0x44E372C).
@@ -431,16 +557,16 @@ void AFortAthenaMutator_AdHocSquads::HavePlayerLeaveAdHocSquad(AFortPlayerContro
     AFortPlayerStateAthena* const PlayerState = PlayerStateOf(reinterpret_cast<AController*>(LeavingPlayerController));
     UFortControllerComponent_AdHocSquads* const Component = ComponentOf(PlayerState);
     const TArray<AFortPlayerStateAthena*> Members = Component ? GetSquadMembers(PlayerState->SquadId) : TArray<AFortPlayerStateAthena*>();
-    if (Members.Num() <= 1 || !PutOnIndividualTeam(LeavingPlayerController))
+    if (Members.Num() <= 1 || !PutOnIndividualTeam(reinterpret_cast<AController*>(LeavingPlayerController)))
     {
         return;
     }
     Component->ClientOnOwningPlayerLeftSquad(LeaveReason);
     for (AFortPlayerStateAthena* const Member : Members)
     {
-        if (Member != PlayerState)
+        if (UFortControllerComponent_AdHocSquads* const MemberComponent = Member != PlayerState ? ComponentOf(Member) : nullptr)
         {
-            ComponentOf(Member)->ClientOnOtherPlayerLeftSquad(PlayerState, LeaveReason);
+            MemberComponent->ClientOnOtherPlayerLeftSquad(PlayerState, LeaveReason);
         }
     }
 #endif
@@ -465,7 +591,7 @@ uint8_t AFortAthenaMutator_AdHocSquads::OnFinishRestartPlayerHK(AFortAthenaMutat
             Separated.Empty();
         }
         const UObject* const ControllerObject = reinterpret_cast<const UObject*>(RestartedPlayer);
-        if (!Separated.ContainsByPredicate([ControllerObject](const FWeakObjectPtr& Player) { return Player.Get() == ControllerObject; }) && This->PutOnIndividualTeam(Controller))
+        if (!Separated.ContainsByPredicate([ControllerObject](const FWeakObjectPtr& Player) { return Player.Get() == ControllerObject; }) && This->PutOnIndividualTeam(RestartedPlayer))
         {
             Separated.Add(FWeakObjectPtr(ControllerObject));
         }

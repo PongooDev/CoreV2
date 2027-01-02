@@ -11,6 +11,9 @@
 #include "Athena/Mutators/FortAthenaMutator_Cobalt.h"
 #include "Athena/Mutators/FortAthenaMutator_SpawningPolicyData.h"
 #include "Dom/JsonObject.h"
+#if WITH_SERVER_CODE
+#include "FortAthenaMutator_Daybreak.h"
+#endif
 #include "Engine/DataTable.h"
 #include "GameplayTagContainer.h"
 #include "EnvironmentQuery/EnvQuery.h"
@@ -513,6 +516,11 @@ AFortAthenaMutator_Bots* AFortAthenaMutator_Bots::SpawnPhoebeMutator(AFortGameMo
         for (UClass* const OtherClass : OtherMutatorClasses)
         {
             const bool bWinCondition = OtherClass->GetName() == FString(L"FortAthenaMutator_BotsWinCondition");
+            // Impossible Escape ends by its own mutator too.
+            if (bWinCondition && AFortAthenaMutator_Daybreak::GetCurrent())
+            {
+                continue;
+            }
             if (bWinCondition && bPlaylistRespawns)
             {
                 UE_LOG(LogAthenaBots, Log, TEXT("Battle Royale bots: Core's forced Phoebe leaves out %s: %s respawns its players, its own mutators end the match"), *OtherClass->GetName(),

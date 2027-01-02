@@ -26,6 +26,7 @@
 #include "Athena/FortPlayerControllerAthena.h"
 #include "Athena/FortPlayerPawnAthena.h"
 #include "Athena/FortPlayerStateAthena.h"
+#include "Athena/Mutators/FortAthenaMutator_AdHocSquads.h"
 #include "Athena/Mutators/FortAthenaMutator_BasicLimitedLives.h"
 #include "Athena/Mutators/FortAthenaMutator_Bots.h"
 #include "Athena/Mutators/FortAthenaMutator_Crucible.h"
@@ -85,6 +86,7 @@
 #include "Conversation/FortNPCConversationParticipantComponent.h"
 #include "FortAthenaMutator_ArsenicCore.h"
 #include "FortAthenaMutator_Bodyguard.h"
+#include "FortAthenaMutator_Daybreak.h"
 #include "FortAthenaMutator_Vendetta.h"
 #include "VendettaHunterAIBotController.h"
 #include "FortAthenaMutator_CobaltHighTower.h"
@@ -2699,7 +2701,9 @@ bool AFortAthenaAIBotController::RunToObjective(const FVector* Objective, float 
     // fights runs on only once they are farther.
     const float Near = Held->bRunsToObjective ? 2500.0f : 3500.0f;
     bool bEnemyNear = false;
-    AGameStateBase* const GameState = GetWorld() ? GetWorld()->GetGameState() : nullptr;
+    // In Impossible Escape's PvE no participant can hurt another.
+    const AFortAthenaMutator_Daybreak* const Daybreak = AFortAthenaMutator_Daybreak::GetCurrent();
+    AGameStateBase* const GameState = GetWorld() && !(Daybreak && Daybreak->PreventsParticipantDamage()) ? GetWorld()->GetGameState() : nullptr;
     for (APlayerState* const State : GameState ? static_cast<TArray<APlayerState*>&>(GameState->PlayerArray) : TArray<APlayerState*>())
     {
         const AFortPlayerStateAthena* const Other = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(State));
@@ -2888,6 +2892,31 @@ bool AFortAthenaAIBotController::RunToCapturePoint()
     UPrimitiveComponent* const Collision = static_cast<UPrimitiveComponent*>(Point->CaptureCollisionComponent);
     const FVector Extent = Collision ? Collision->GetBounds().BoxExtent : FVector(500.0f, 500.0f, 500.0f);
     return RunToObjective(&Spot, FMath::Max(FMath::Min(Extent.X, Extent.Y) * 0.6f, 150.0f), FMath::Max(Extent.Z, 200.0f), bInStorm);
+#else
+    return false;
+#endif
+}
+
+bool AFortAthenaAIBotController::RunToSquad()
+{
+#if WITH_SERVER_CODE
+    const APawn* const BotPawn = Pawn;
+    if (!AFortAthenaMutator_Daybreak::GetCurrent() || !AFortAthenaMutator_AdHocSquads::IsAvailable() || !BotPawn)
+    {
+        return false;
+    }
+    const AFortPlayerStateAthena* const BotPlayerState = Cast<AFortPlayerStateAthena>(reinterpret_cast<UObject*>(static_cast<APlayerState*>(PlayerState)));
+    const AFortPawn* Player = nullptr;
+    for (AActor* const Mutator : UGameplayStatics::GetAllActorsOfClass(this, AFortAthenaMutator_AdHocSquads::StaticClass()))
+    {
+        Player = static_cast<AFortAthenaMutator_AdHocSquads*>(reinterpret_cast<UObject*>(Mutator))->GetNearestSquadPlayer(BotPlayerState, reinterpret_cast<const AActor*>(BotPawn)->GetTransform().GetLocation());
+    }
+    if (!Player)
+    {
+        return RunToObjective(nullptr, 0.0f);
+    }
+    const FVector Spot = Player->GetTransform().GetLocation();
+    return RunToObjective(&Spot, 1500.0f);
 #else
     return false;
 #endif
@@ -3350,7 +3379,7 @@ void AFortAthenaAIBotController::UsePowers()
     {
         return;
     }
-    if (RunIntoStormShield() || RunToIntel() || RunToCapturePoint())
+    if (RunIntoStormShield() || RunToIntel() || RunToCapturePoint() || RunToSquad())
     {
         return;
     }

@@ -17,9 +17,11 @@
 class AActor;
 class AController;
 class ADaybreakLevelExit;
+class AFortAthenaAIBotController;
 class AFortAthenaVehicle;
 class AFortPlayerControllerAthena;
 class AFortPlayerPawn;
+class AFortPlayerPawnAthena;
 class AFortPlayerStateAthena;
 class APlayerController;
 
@@ -101,6 +103,7 @@ class AFortAthenaMutator_Daybreak : public AFortAthenaMutator_GameModeBase
 public:
     DefineUProperty(UClass*, DaybreakPlayerComponentClass)
     DefineUProperty(uint8_t, DaybreakPhase)
+    DefineUProperty(bool, bPreventAllParticipantOnParticipantDamage)
     DefineUStructProperty(FFortSquadStartSearchParamData, SpawnLocationsSearchParam)
     DefineUStructProperty(FScalableFloat, bAllowDBNORevivalByAnyPlayer)
     DefineUStructProperty(FScalableFloat, bShouldPlayIntro)
@@ -148,6 +151,9 @@ public:
     void HandlePlayerJoinedAdHocSquad(AFortPlayerStateAthena* PlayerState, uint8_t PreviousSquadId, uint8_t NewSquadId);
     // Core's.
     bool ShouldPlayIntro() const;
+    // Core's, for its forced player bots: one has just been given its team.
+    void HandlePlayerBotSpawned(AFortAthenaAIBotController* Bot);
+    bool PreventsParticipantDamage() const;
     // Core's name: Vehicle has reached LevelExit, and everyone in it has escaped.
     void HandleLevelExitVehicleEscaped(AActor* Vehicle, ADaybreakLevelExit* LevelExit);
 
@@ -176,6 +182,8 @@ private:
     void StartNextSpawningPhase();
     void AssignSpawnLocations();
     void TeleportPlayerToSpawnLocation(AController* Controller);
+    void StartPlayerBot(AFortAthenaAIBotController* Bot);
+    void KeepPeaceWith(AFortPlayerPawnAthena* BotPawn);
     void RemoveEscapedVehicle(TWeakObjectPtr<AActor> Vehicle);
     void CheckMatchEnd();
     TArray<AFortPlayerStateAthena*> GetParticipants() const;

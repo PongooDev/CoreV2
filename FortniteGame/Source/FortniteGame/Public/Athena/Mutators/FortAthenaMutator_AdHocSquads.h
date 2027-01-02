@@ -10,7 +10,9 @@
 #include "UObject/Stack.h"
 
 class AController;
+class AFortAthenaAIBotController;
 class AFortAthenaMutator_AdHocSquads;
+class AFortPawn;
 class AFortPlayerControllerAthena;
 class AFortPlayerPawn;
 class AFortPlayerStateAthena;
@@ -117,6 +119,7 @@ public:
     DefineUStructProperty(FScalableFloat, bFollowingPlayerAutomaticallyLeavesCurrentSquadWhenSquadingUp)
     DefineUStructProperty(FScalableFloat, bSquadingUpMergesSquads)
     DefineUStructProperty(FAdHocSquad_InviteDataArray, InviteDataArray)
+    DefineUStructProperty(FScalableFloat, MaxDistInviteNotificationCanBeReceived)
 
     static bool IsAvailable();
     // RestartPlayerIndex: the slot of AFortAthenaMutator::FortGameModeAthena_OnFinishRestartPlayer.
@@ -131,6 +134,11 @@ public:
     void PlayerSquadInviteEnded(AFortPlayerStateAthena* PlayerStateInviting, EAdHocSquads_InviteStatus InviteEndedReason);
     void HavePlayerLeaveAdHocSquad(AFortPlayerControllerAthena* LeavingPlayerController, EAdHocSquads_LeaveSquadReason LeaveReason);
 
+    // Core's forced bots, all three Core's own: a bot gets a team of its own as a player does, and runs after its squad's players.
+    void HandlePlayerBotSpawned(AFortAthenaAIBotController* Bot);
+    AFortPawn* GetNearestSquadPlayer(const AFortPlayerStateAthena* PlayerState, const FVector& Location) const;
+    void AnswerInviteWithBot(TWeakObjectPtr<AFortPlayerStateAthena> InvitingPlayerState);
+
 private:
     DECLARE_FUNCTION(execSquadUpPlayers);
     DECLARE_FUNCTION(execPlayerInitiatedSquadInvite);
@@ -138,9 +146,10 @@ private:
     DECLARE_FUNCTION(execHavePlayerLeaveAdHocSquad);
 
     // Core's, all below.
-    EAdHocSquads_SquadUpResult CanSquadUp(AFortPlayerControllerAthena* Instigator, AFortPlayerControllerAthena* Follower) const;
+    EAdHocSquads_SquadUpResult CanSquadUp(AController* Instigator, AController* Follower) const;
+    bool SquadUp(EAdHocSquads_SquadUpResult& OutSquadUpResult, uint8_t& OutNewSharedSquad, AController* Instigator, AController* Follower);
     TArray<AFortPlayerStateAthena*> GetSquadMembers(uint8_t SquadId) const;
-    bool PutOnIndividualTeam(AFortPlayerControllerAthena* Controller);
+    bool PutOnIndividualTeam(AController* Controller);
     bool SetTeamAndSquad(AFortPlayerStateAthena* PlayerState, uint8_t NewTeam, uint8_t NewSquad);
 
     static uint8_t OnFinishRestartPlayerHK(AFortAthenaMutator_AdHocSquads* This, AController* RestartedPlayer);

@@ -8,6 +8,9 @@
 #include "Logging/LogMacros.h"
 #include "ReflectionParams.h"
 #include "UObject/Class.h"
+#if WITH_SERVER_CODE
+#include "FortAthenaMutator_Daybreak.h"
+#endif
 
 DEFINE_LOG_CATEGORY_STATIC(LogAthenaBots, Log, All);
 CORE_LOG_WITHOUT_EVENT_TAG(LogAthenaBots)
@@ -31,6 +34,10 @@ void UFortAthenaAISpawnerDataComponent_AIBotAffiliation::AssignTeamAndSquad(UFor
     // An int32 out parameter (21.40 0x15323DF40 GetSquadID(int&)), the step takes a byte. 16.00: only the Battle Lab Bot Grenades answer (50).
     const uint8_t SquadId = bHasSquad ? static_cast<uint8_t>(Params.Take<int32_t>(L"OutSquadId")) : 0;
     AssignTeamAndSquadNative(Manager, BotController, bHasSquad ? &SquadId : nullptr);
+    if (AFortAthenaMutator_Daybreak* const Daybreak = AFortAthenaMutator_Daybreak::GetCurrent())
+    {
+        Daybreak->HandlePlayerBotSpawned(BotController);
+    }
 #endif
 }
 

@@ -1,5 +1,7 @@
 #include "pch.h"
 #include "FortAthenaMutator_Daybreak.h"
+#include "Athena/AI/CoreAthenaBotManager.h"
+#include "Athena/AI/FortAthenaAIBotController.h"
 #include "Athena/FortAthenaVehicle.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
@@ -18,6 +20,7 @@
 #include "Finder.h"
 #include "Athena/Mutators/FortAthenaMutator_AdHocSquads.h"
 #include "Athena/Mutators/FortAthenaMutator_EQSActorSpawner.h"
+#include "FortAffiliationFunctionLibrary.h"
 #include "FortAthenaMutator_ArsenicCore.h"
 #include "GameFramework/Controller.h"
 #include "GameFramework/GameStateBase.h"
@@ -64,6 +67,8 @@ struct FDaybreakMatch
     TArray<FWeakObjectPtr> PlayersAtStart;
     // The player states that have had their pawn (IsRespawningAllowed).
     TArray<FWeakObjectPtr> PlayersWithPawn;
+    // Apart from the players, whose start opens CheckMatchEnd.
+    TArray<FWeakObjectPtr> BotsAtStart;
 };
 static FDaybreakMatch Match;
 // The mutator's TArray<FTransform> the spawn queries' context reads (UEnvQueryContext_DaybreakPlayerSpawnLocations).
@@ -528,7 +533,87 @@ void AFortAthenaMutator_Daybreak::HandleStartUpEQSActorSpawningFinished()
     {
         TeleportPlayerToSpawnLocation(Cast<AController>(reinterpret_cast<UObject*>(PlayerState->GetOwner())));
     }
+    // Core's: each comes to HandlePlayerBotSpawned as it is there.
+    if (FCoreAthenaBotManager* const BotManager = FCoreAthenaBotManager::Get())
+    {
+        BotManager->PlaceNativeBotsAtStart();
+    }
 #endif
+}
+
+void AFortAthenaMutator_Daybreak::HandlePlayerBotSpawned(AFortAthenaAIBotController* Bot)
+{
+#if WITH_SERVER_CODE
+    if (!Bot)
+    {
+        return;
+    }
+    // The bot is told of in the middle of its spawn.
+    const TWeakObjectPtr<AFortAthenaMutator_Daybreak> WeakThis(this);
+    const TWeakObjectPtr<AFortAthenaAIBotController> WeakBot(Bot);
+    GetWorld()->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateLambda([WeakThis, WeakBot]()
+    {
+        AFortAthenaMutator_Daybreak* const Mutator = WeakThis.Get();
+        AFortAthenaAIBotController* const SpawnedBot = WeakBot.Get();
+        if (!Mutator || !SpawnedBot || !SpawnedBot->IsAnAthenaGameParticipant())
+        {
+            return;
+        }
+        for (AActor* const Actor : AFortAthenaMutator_AdHocSquads::IsAvailable() ? UGameplayStatics::GetAllActorsOfClass(Mutator, AFortAthenaMutator_AdHocSquads::StaticClass()) : TArray<AActor*>())
+        {
+            static_cast<AFortAthenaMutator_AdHocSquads*>(reinterpret_cast<UObject*>(Actor))->HandlePlayerBotSpawned(SpawnedBot);
+        }
+        Mutator->StartPlayerBot(SpawnedBot);
+    }));
+#endif
+}
+
+// A player's start without the client's part (the synchronized teleport and the intro), once the match is set up.
+void AFortAthenaMutator_Daybreak::StartPlayerBot(AFortAthenaAIBotController* Bot)
+{
+#if WITH_SERVER_CODE
+    FDaybreakMatch& State = MatchOf(this);
+    const TArray<FTransform>& SpawnTransforms = *reinterpret_cast<const TArray<FTransform>*>(reinterpret_cast<const uint8_t*>(this) + SpawnTransformsOffset);
+    AFortPlayerPawnAthena* const Pawn = Bot && Bot->IsAnAthenaGameParticipant() ? Cast<AFortPlayerPawnAthena>(reinterpret_cast<UObject*>(static_cast<APawn*>(reinterpret_cast<AController*>(Bot)->Pawn))) : nullptr;
+    const UObject* const BotObject = reinterpret_cast<const UObject*>(Bot);
+    if (!Pawn || Pawn->IsDead() || SpawnTransforms.Num() == 0 || static_cast<uint8_t>(DaybreakPhase) != static_cast<uint8_t>(EDaybreakPhase::MatchInProgress)
+        || State.BotsAtStart.ContainsByPredicate([BotObject](const FWeakObjectPtr& Started) { return Started.Get() == BotObject; }))
+    {
+        return;
+    }
+    State.BotsAtStart.Add(FWeakObjectPtr(BotObject));
+    const FTransform& Transform = SpawnTransforms[State.NextSpawnLocation++ % SpawnTransforms.Num()];
+    const bool bTeleported = reinterpret_cast<AActor*>(Pawn)->TeleportTo(Transform.Translation, Transform.Rotation.Rotator());
+    if (PreventsParticipantDamage())
+    {
+        KeepPeaceWith(Pawn);
+    }
+    UE_LOG(LogDaybreak, Log, TEXT("Impossible Escape: the bot %s %s %.0f %.0f %.0f"), *BotObject->GetName(), bTeleported ? TEXT("starts at") : TEXT("has no room at"), Transform.Translation.X, Transform.Translation.Y,
+        Transform.Translation.Z);
+#endif
+}
+
+// Other teams are a bot's enemies by their number alone, and it would spend the match shooting at pawns it can't hurt.
+void AFortAthenaMutator_Daybreak::KeepPeaceWith(AFortPlayerPawnAthena* BotPawn)
+{
+#if WITH_SERVER_CODE
+    const AFortGameStateAthena* const GameState = GetWorld() ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(GetWorld()->GetGameState())) : nullptr;
+    for (APlayerState* const PlayerState : GameState ? static_cast<const TArray<APlayerState*>&>(GameState->PlayerArray) : TArray<APlayerState*>())
+    {
+        const AController* const Controller = PlayerState ? PlayerState->GetOwningController() : nullptr;
+        AFortPlayerPawnAthena* const Other = Controller ? Cast<AFortPlayerPawnAthena>(reinterpret_cast<UObject*>(static_cast<APawn*>(Controller->Pawn))) : nullptr;
+        if (Other && Other != BotPawn)
+        {
+            UFortAffiliationFunctionLibrary::ChangeAttitudeBetweenActors(this, reinterpret_cast<AActor*>(BotPawn), reinterpret_cast<AActor*>(Other), EFortFactionAttitude::GetNeutral());
+            UFortAffiliationFunctionLibrary::ChangeAttitudeBetweenActors(this, reinterpret_cast<AActor*>(Other), reinterpret_cast<AActor*>(BotPawn), EFortFactionAttitude::GetNeutral());
+        }
+    }
+#endif
+}
+
+bool AFortAthenaMutator_Daybreak::PreventsParticipantDamage() const
+{
+    return Member_bPreventAllParticipantOnParticipantDamage.IsAvailable() && bPreventAllParticipantOnParticipantDamage;
 }
 
 // Once a match: a player who comes while it is set up, or later (the backfill), goes as its pawn is there.

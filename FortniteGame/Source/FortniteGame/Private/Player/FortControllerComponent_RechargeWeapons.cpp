@@ -36,9 +36,29 @@ void UFortControllerComponent_RechargeWeapons::OnWeaponConsumedAmmo(const FGuid&
     ResumeRecharge(ItemGuid);
 }
 
+const FScriptMapLayout& UFortControllerComponent_RechargeWeapons::GetRechargeDataLayout()
+{
+    static const FScriptMapLayout Layout = FScriptMap::GetScriptLayout(sizeof(FGuid), alignof(FGuid), FCachedRechargeAmmoData::StaticStruct()->GetStructureSize(), FCachedRechargeAmmoData::StaticStruct()->GetMinAlignment());
+    return Layout;
+}
+
+FCachedRechargeAmmoData* UFortControllerComponent_RechargeWeapons::GetRechargeData(const FGuid& ItemGuid) const
+{
+    const FScriptMap& Map = WeaponToRechargeDataMap;
+    for (int32_t Index = 0; Index < Map.GetMaxIndex(); ++Index)
+    {
+        uint8_t* const Pair = Map.IsValidIndex(Index) ? Map.GetData(Index, GetRechargeDataLayout()) : nullptr;
+        if (Pair && *reinterpret_cast<const FGuid*>(Pair) == ItemGuid)
+        {
+            return reinterpret_cast<FCachedRechargeAmmoData*>(Pair + GetRechargeDataLayout().ValueOffset);
+        }
+    }
+    return nullptr;
+}
+
 void UFortControllerComponent_RechargeWeapons::ResumeRecharge(const FGuid& ItemGuid)
 {
-    if (!GetRechargeData().Contains(ItemGuid))
+    if (!GetRechargeData(ItemGuid))
     {
         return;
     }
@@ -65,16 +85,20 @@ void UFortControllerComponent_RechargeWeapons::TickComponent()
 
     // A recharge updates the inventory, which may change the map.
     TArray<FGuid> ItemGuids;
-    for (const TPair<FGuid, FCachedRechargeAmmoData>& Pair : GetRechargeData())
+    const FScriptMap& Map = WeaponToRechargeDataMap;
+    for (int32_t Index = 0; Index < Map.GetMaxIndex(); ++Index)
     {
-        ItemGuids.Add(Pair.Key);
+        if (Map.IsValidIndex(Index))
+        {
+            ItemGuids.Add(*reinterpret_cast<const FGuid*>(Map.GetData(Index, GetRechargeDataLayout())));
+        }
     }
 
     const float Now = GameState->GetServerWorldTimeSeconds();
     bool bRecharging = false;
     for (const FGuid& ItemGuid : ItemGuids)
     {
-        const FCachedRechargeAmmoData* const Data = GetRechargeData().Find(ItemGuid);
+        const FCachedRechargeAmmoData* const Data = GetRechargeData(ItemGuid);
         const bool bCharged = Data && Data->ServerStartTime >= 0.0f && Now - Data->ServerStartTime >= Data->ChargeRate;
         if (bCharged)
         {
@@ -95,7 +119,7 @@ void UFortControllerComponent_RechargeWeapons::HandleRechargeAmmo(const FGuid& I
     AFortPlayerController* const Controller = Cast<AFortPlayerController>(GetOwner());
     AFortInventory* const Inventory = Controller ? static_cast<AFortInventory*>(Controller->WorldInventory) : nullptr;
     UFortWorldItem* const WorldItem = Inventory ? Inventory->FindWorldItem(ItemGuid) : nullptr;
-    const FCachedRechargeAmmoData* const Data = GetRechargeData().Find(ItemGuid);
+    const FCachedRechargeAmmoData* const Data = GetRechargeData(ItemGuid);
     if (!WorldItem || !Data)
     {
         return;
@@ -147,7 +171,7 @@ bool UFortControllerComponent_RechargeWeapons::StartRechargeBody(UFortController
 {
     UWorld* const World = This->GetWorld();
     const AGameStateBase* const GameState = World ? World->GetGameState() : nullptr;
-    FCachedRechargeAmmoData* const Data = This->GetRechargeData().Find(ItemGuid);
+    FCachedRechargeAmmoData* const Data = This->GetRechargeData(ItemGuid);
     if (!GameState || !Data)
     {
         return false;
@@ -220,7 +244,7 @@ void UFortControllerComponent_RechargeWeapons::HookVTables()
     const bool bStartForced = Start && Start[-9] == 0x41 && Start[-8] == 0xB0 && Start[-7] == 0x01;
     const UScriptStruct* const DataStruct = FCachedRechargeAmmoData::StaticStruct();
     const bool bCoreBodies = !bStartForced && bInText && UseCoreBodies(Consumed);
-    if ((!bStartForced && !bCoreBodies) || !DataStruct || DataStruct->GetStructureSize() != sizeof(FCachedRechargeAmmoData) || !FCachedRechargeAmmoData::IsAvailable() || !Member_WeaponToRechargeDataMap.IsAvailable()
+    if ((!bStartForced && !bCoreBodies) || !DataStruct || !FCachedRechargeAmmoData::IsAvailable() || !Member_WeaponToRechargeDataMap.IsAvailable()
         || !FindStaticFunction_SetComponentTickEnabled())
     {
         UE_LOG(LogFortPlayerController, Error, TEXT("Finder: UFortControllerComponent_RechargeWeapons::OnWeaponConsumedAmmo (slot 0x%X) isn't as expected, no item recharges"), ConsumedIndex);

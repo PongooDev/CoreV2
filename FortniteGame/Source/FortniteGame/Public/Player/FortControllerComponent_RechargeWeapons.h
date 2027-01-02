@@ -22,10 +22,9 @@ public:
     static bool IsAvailable() { return Member_ServerStartTime.IsAvailable() && Member_ChargeRate.IsAvailable() && Member_AmountToRecharge.IsAvailable(); }
 
 private:
-    // The map's stride; the members are read by name.
-    alignas(8) uint8_t Storage[0x48];
+    // In the build's own size (0x48; 0x50 with 16.30's bShouldRechargeAmmoToClip), so it only lives in the map: GetRechargeData.
+    FCachedRechargeAmmoData() = delete;
 };
-static_assert(sizeof(FCachedRechargeAmmoData) == 0x48);
 
 // The player controller's recharging items (Weapon.RechargeAmmo on the item or on the player): an item that gives its uses
 // back over time and stays in the inventory at 0 meanwhile, as Ocean's Bottomless Chug Jug (CoreV2 #1202). 13.00
@@ -35,7 +34,7 @@ class UFortControllerComponent_RechargeWeapons : public UFortControllerComponent
 {
     DefineUnrealClass(UFortControllerComponent_RechargeWeapons, FortniteGame)
     DefineUFunction(ClientItemStartedRecharging)
-    // TMap<FGuid, FCachedRechargeAmmoData>: GetRechargeData.
+    // TMap<FGuid, FCachedRechargeAmmoData>: GetRechargeData, GetRechargeDataLayout.
     DefineUProperty(FScriptMap, WeaponToRechargeDataMap)
 
 public:
@@ -53,8 +52,8 @@ public:
     static void HookVTables();
 
 private:
-    using FRechargeDataMap = TMap<FGuid, FCachedRechargeAmmoData>;
-    FRechargeDataMap& GetRechargeData() const { return reinterpret_cast<FRechargeDataMap&>(WeaponToRechargeDataMap); }
+    static const FScriptMapLayout& GetRechargeDataLayout();
+    FCachedRechargeAmmoData* GetRechargeData(const FGuid& ItemGuid) const;
     static void TickComponentHK(UFortControllerComponent_RechargeWeapons* This, float DeltaTime, int32_t TickType, void* ThisTickFunction);
     static inline void (*TickComponentOG)(UFortControllerComponent_RechargeWeapons* This, float DeltaTime, int32_t TickType, void* ThisTickFunction) = nullptr;
     static inline void (*OnWeaponConsumedAmmoNative)(UFortControllerComponent_RechargeWeapons* This, const FGuid& ItemGuid) = nullptr;

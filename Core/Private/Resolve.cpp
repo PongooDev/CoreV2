@@ -37760,6 +37760,41 @@ bool Finder::ResolveAthenaAIServiceLootLive()
     return true;
 }
 
+uint8_t* Finder::RegisterPickupLootServerBotManagerCall()
+{
+    // 15.21 (CL-15083856) 0x204B910: mov rcx, rsi (the world); call 0x9DE240 (`xor eax, eax; ret`); test rax, rax; jz;
+    // mov rdx, [rdi+348h] (the pickup's temporary item); mov rcx, rax; call 0x22173B0 (the manager's item check); test al, al.
+    // The call is at 0x1E27958 on 13.40, 0x203A1F8 on 15.10, 0x204BA68 on 15.21 and 0x22691B8 on 15.50.
+    const uintptr_t Begin = reinterpret_cast<uintptr_t>(Natives::UAthenaAIServiceLoot_RegisterPickupLoot);
+    const uintptr_t End = Begin ? Finder::FunctionEnd(Begin) : 0;
+    uintptr_t Found = 0;
+    for (uintptr_t From = Begin; From && From < End;)
+    {
+        const uintptr_t Site = FindInstructionInRange(From, End,
+            { 0xE8, -1, -1, -1, -1, 0x48, 0x85, 0xC0, 0x74, -1, -1, 0x8B, -1, -1, -1, 0x00, 0x00, 0x48, 0x8B, 0xC8, 0xE8, -1, -1, -1, -1, 0x84, 0xC0 });
+        if (!Site)
+        {
+            break;
+        }
+        From = Site + 1;
+        if (!Finder::BodyIs(Finder::RelativeTarget(Site, 1, 5), { 0x33, 0xC0, 0xC3 }))
+        {
+            continue;
+        }
+        if (Found)
+        {
+            Found = 0;
+            break;
+        }
+        Found = Site;
+    }
+    if (Begin && !Found)
+    {
+        Log::Info(L"Finder: UAthenaAIServiceLoot::RegisterPickupLoot (0x{:X}) has no stripped server bot manager call; left as the build has it", Begin - Finder::ImageBase());
+    }
+    return reinterpret_cast<uint8_t*>(Found);
+}
+
 bool Finder::ResolveAthenaAIServiceManagerLive()
 {
     static bool bSearched = false;

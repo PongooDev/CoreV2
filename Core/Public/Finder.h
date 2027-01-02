@@ -1161,6 +1161,9 @@ namespace Finder
     // 13.40+: UAthenaAIServiceLoot's register functions and octree (Natives::UAthenaAIServiceLoot_*), after
     // ResolvePhoebeLootLive. False on a build without the class.
     bool ResolveAthenaAIServiceLootLive();
+    // 13.40 to 15.50: the stripped UFortServerBotManagerAthena::GetServerBotManager call in UAthenaAIServiceLoot::
+    // RegisterPickupLoot, after ResolveAthenaAIServiceLootLive. Null where there isn't exactly one.
+    uint8_t* RegisterPickupLootServerBotManagerCall();
     // 13.40+: the two steps UAthenaAIServiceManager runs as the playlist's data loads (Natives::UAthenaAIServiceManager_*).
     // False on a build without the class.
     bool ResolveAthenaAIServiceManagerLive();

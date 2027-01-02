@@ -49,6 +49,7 @@ public:
     // Core's: registers what World spawns from now on, and what it spawned since LookForExistingLootActors ran. From
     // UFortServerBotManagerAthena::StartBotMutatorServices, with or without a bots mutator.
     static void StartTrackingSpawnedLoot(UWorld* World);
+    static void HookCallSites();
 
 private:
     void RemoveLootActor(AActor& LootActor);

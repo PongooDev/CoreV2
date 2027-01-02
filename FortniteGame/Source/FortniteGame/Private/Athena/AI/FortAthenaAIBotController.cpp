@@ -18,6 +18,7 @@
 #include "Athena/AI/FortAthenaNPCLoopStateComponent.h"
 #include "Athena/AI/FortServerBotManagerAthena.h"
 #include "Athena/AI/FortAthenaAISpawnerDataComponent_AIBotAffiliation.h"
+#include "Athena/AI/Systems/AthenaAIServiceLoot.h"
 #include "Athena/FortAthenaMapInfo.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
@@ -3950,7 +3951,7 @@ void AFortAthenaAIBotController::HookCallSites()
         && Finder::ResolvePhoebeLootLive(*reinterpret_cast<void***>(PickUpLootDefault), ServiceDefault ? *reinterpret_cast<void***>(ServiceDefault) : nullptr, 0x70,
             Member_PlayerBotPawn.GetOffsetChecked(), Member_Inventory.GetOffsetChecked()))
     {
-        Finder::ResolveAthenaAIServiceLootLive();
+        UAthenaAIServiceLoot::HookCallSites();
         if (Natives::AFortAthenaAIBotController_DropItemsOnDeathCall)
         {
             Hooks::RedirectCall(L"AFortPlayerController::DropItemsAsPickups", Natives::AFortAthenaAIBotController_DropItemsOnDeathCall,

@@ -5,6 +5,7 @@
 #include "Engine/World.h"
 #include "Finder.h"
 #include "GameFramework/Actor.h"
+#include "Hooks.h"
 #include "Items/FortPickup.h"
 #include "Kismet/GameplayStatics.h"
 #include "Log.h"
@@ -142,6 +143,20 @@ void FAILootOctree::FindLootActors(const FVector& Center, const FVector& Extent,
             }
         }
     }
+}
+
+void UAthenaAIServiceLoot::HookCallSites()
+{
+#if WITH_SERVER_CODE
+    // RegisterPickupLoot asks the server bot manager whether its bots may use the pickup's item (15.21 0x22173B0: with
+    // UseCustomSupportedItemList what SupportedItemTags has, else weapons, ammo, resources and some consumables). Without a
+    // manager it skips the question and every pickup is loot.
+    uint8_t* const Call = Finder::ResolveAthenaAIServiceLootLive() && UFortServerBotManagerAthena::StaticClass() ? Finder::RegisterPickupLootServerBotManagerCall() : nullptr;
+    if (Call)
+    {
+        Hooks::RedirectCall(L"UAthenaAIServiceLoot::RegisterPickupLoot GetServerBotManager", Call, reinterpret_cast<void*>(&UFortServerBotManagerAthena::GetServerBotManager));
+    }
+#endif
 }
 
 void UAthenaAIServiceLoot::RegisterPickupLoot(AFortPickup& Pickup)

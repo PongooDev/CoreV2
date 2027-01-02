@@ -34948,8 +34948,9 @@ bool Finder::ResolvePickupCanInteractLive(ptrdiff_t PickedUpOffset)
     // movzx ecx, byte ptr [rsi]; mov r12, rax; cmp ecx, [rsp+24h] (0x2619AD8), 0x100 bytes in.
     // 16.30 (CL-16163563, slot 6 0x11D6FCC) has the comparison in a function: mov edx, [rsp+24h]; mov rcx, r15; mov [rsp+28h], rax;
     // call 0xDBA5E4 (movzx eax, byte ptr [rcx]; cmp eax, edx; sete al; ret), and bPickedUp 0x13C bytes in.
+    // 16.40 (CL-16218553, slot 6 0xF147A4) compares in place again (0xF1492A), and has bPickedUp 0x196 bytes in.
     // 15.10 (CL-15014719, slot 4 0x28ABA20) does so from rbp: movzx ecx, byte ptr [rbp+0]; mov r12, rax; cmp ecx, [rsp+38h].
-    for (const auto& [Window, bFromRbp] : { std::pair{ uintptr_t(0x60), false }, std::pair{ uintptr_t(0xA0), false }, std::pair{ uintptr_t(0xA0), true }, std::pair{ uintptr_t(0x140), true }, std::pair{ uintptr_t(Finder::HasColdPieces() ? 0x150 : 0), true } })
+    for (const auto& [Window, bFromRbp] : { std::pair{ uintptr_t(0x60), false }, std::pair{ uintptr_t(0xA0), false }, std::pair{ uintptr_t(0xA0), true }, std::pair{ uintptr_t(0x140), true }, std::pair{ uintptr_t(Finder::HasColdPieces() ? 0x150 : 0), true }, std::pair{ uintptr_t(Finder::HasColdPieces() ? 0x1A0 : 0), true } })
     for (int32_t Index = 2; Window && InterfaceVTable && PickedUpDisplacement > 0 && Index < 0x10 && CanInteractIndex < 0; ++Index)
     {
         const uintptr_t Entry = VTableEntry(InterfaceVTable, Index);
